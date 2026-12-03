@@ -153,7 +153,9 @@ The regression suite requires PowerShell 7 or later, Git, and Pester 6.2 or late
 
 ```powershell
 Import-Module Pester -MinimumVersion 6.2.0 -MaximumVersion 6.99.99
-Invoke-Pester -Path .\Tests\Install-AgentInstruction.Tests.ps1 -Output Detailed
+Invoke-Pester -Path .\Tests -Output Detailed
 ```
 
-On Windows, symbolic-link tests may require Developer Mode or elevated privileges. Pester reports tests that cannot run as skipped, with the reason; they are not counted as passed.
+Each `Install-AgentInstruction.*.Tests.ps1` file can also be run by passing its path to `Invoke-Pester`. The shared temporary repository, filesystem fixture, and snapshot helpers are under `Tests\TestHelpers\`.
+
+The suite mocks only the installer-side symbolic-link creation failure; the remaining filesystem operations in that scenario are real. Successful symbolic-link installation and link/junction safety integration tests use real filesystem objects. On Windows, symbolic-link creation may require Developer Mode or elevated privileges; those integration tests are skipped with the specific creation error when unavailable. Junction integration cases are Windows-specific and are skipped on other platforms.
