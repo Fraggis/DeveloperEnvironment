@@ -8,7 +8,12 @@ param(
     [string]$InstructionFile,
 
     [Parameter(Mandatory)]
-    [string]$Destination
+    [string]$Destination,
+
+    [ValidateSet('Copy', 'SymbolicLink')]
+    [string]$InstallMode = 'Copy',
+
+    [switch]$ReplaceExisting
 )
 
 Set-StrictMode -Version Latest
@@ -166,6 +171,12 @@ function ConvertTo-GitExcludePattern {
     return '/' + ($escaped -join '/')
 }
 
+function Test-BytesEqual {
+    param([byte[]]$First, [byte[]]$Second)
+
+    return [Convert]::ToBase64String($First) -ceq [Convert]::ToBase64String($Second)
+}
+
 # Resolve and validate the target Git repository.
 if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
     throw "Project directory does not exist: $ProjectPath"
@@ -243,8 +254,30 @@ $destinationDirectories = @(Get-MissingDirectory $destinationDirectory)
 
 # Inspect the destination entry, including broken symbolic links.
 $existingItem = Get-ExistingItem $destinationPath
+$sourceBytes = $null
+$originalDestinationBytes = $null
+$needsCopy = $false
 
-if ($null -ne $existingItem) {
+if ($InstallMode -eq 'Copy') {
+    $sourceBytes = [IO.File]::ReadAllBytes($sourcePath)
+    if ($null -eq $existingItem) {
+        $needsCopy = $true
+    }
+    else {
+        if ($existingItem.PSIsContainer -or
+            ($existingItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Copy destination is not a regular file: $destinationPath"
+        }
+        $originalDestinationBytes = [IO.File]::ReadAllBytes($destinationPath)
+        if (-not (Test-BytesEqual $sourceBytes $originalDestinationBytes)) {
+            if (-not $ReplaceExisting) {
+                throw "Destination contains a different file; use -ReplaceExisting to authorize replacement: $destinationPath"
+            }
+            $needsCopy = $true
+        }
+    }
+}
+elseif ($null -ne $existingItem) {
     if ($existingItem.LinkType -ne 'SymbolicLink') {
         throw "Destination already exists and is not a symbolic link: $destinationPath"
     }
@@ -302,13 +335,17 @@ $excludeText = $utf8.GetString($originalBytes).TrimStart($utf8Bom)
 $alreadyExcluded = @($excludeText -split "`n" |
     Where-Object { $_.TrimEnd("`r") -ceq $excludePattern }).Count -gt 0
 
-$needsLink = $null -eq $existingItem
+$needsLink = $InstallMode -eq 'SymbolicLink' -and $null -eq $existingItem
 $needsExclude = -not $alreadyExcluded
 $actions = [Collections.Generic.List[string]]::new()
 if ($needsLink) { $actions.Add("Create symbolic link to $sourcePath") }
+if ($needsCopy) {
+    if ($null -eq $existingItem) { $actions.Add("Copy $sourcePath") }
+    else { $actions.Add("Replace existing file with copy of $sourcePath") }
+}
 if ($needsExclude) { $actions.Add("Add exclusion $excludePattern to $excludePath") }
 
-if (($needsLink -or $needsExclude) -and -not $PSCmdlet.ShouldProcess(
+if (($needsLink -or $needsCopy -or $needsExclude) -and -not $PSCmdlet.ShouldProcess(
         $destinationPath,
         ($actions -join '; ')
     )) {
@@ -318,12 +355,16 @@ if (($needsLink -or $needsExclude) -and -not $PSCmdlet.ShouldProcess(
 
 $createdDirectories = [Collections.Generic.List[string]]::new()
 $linkCreated = $false
+$copyCreated = $false
+$copyModified = $false
+$createdCopyVerified = $false
+$copyStream = $null
 $excludeCreated = $false
 $excludeModified = $false
 $excludeStream = $null
 $expectedBytes = $null
 try {
-    # Open an existing exclude file before creating a link to detect access failures early.
+    # Open an existing exclude file before installation to detect access failures early.
     if ($needsExclude -and $null -ne $excludeItem) {
         $excludeStream = [IO.File]::Open(
             $excludePath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None
@@ -354,6 +395,37 @@ try {
         $linkCreated = $true
     }
 
+    if ($needsCopy) {
+        Assert-SafeDestinationParent -RepositoryRoot $projectRoot -Path $destinationPath
+        $fileMode = if ($null -eq $existingItem) { [IO.FileMode]::CreateNew } else { [IO.FileMode]::Open }
+        $copyStream = [IO.File]::Open(
+            $destinationPath, $fileMode, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None
+        )
+        if ($null -eq $existingItem) {
+            $copyCreated = $true
+        }
+        else {
+            $item = Get-ExistingItem $destinationPath
+            if ($null -eq $item -or $item.PSIsContainer -or
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Copy destination is no longer a regular file: $destinationPath"
+            }
+            $buffer = [IO.MemoryStream]::new()
+            try {
+                $copyStream.CopyTo($buffer)
+                if (-not (Test-BytesEqual $buffer.ToArray() $originalDestinationBytes)) {
+                    throw "Copy destination changed during installation: $destinationPath"
+                }
+            }
+            finally { $buffer.Dispose() }
+        }
+        $copyModified = $true
+        $copyStream.Position = 0
+        $copyStream.SetLength(0)
+        $copyStream.Write($sourceBytes, 0, $sourceBytes.Length)
+        $copyStream.Flush()
+    }
+
     if ($needsExclude) {
         foreach ($directory in $excludeDirectories) {
             New-Item -ItemType Directory -Path $directory -Confirm:$false -WhatIf:$false | Out-Null
@@ -376,10 +448,32 @@ try {
         $excludeStream = $null
     }
 
+    if ($InstallMode -eq 'Copy') {
+        if ($null -ne $copyStream) {
+            $copyStream.Position = 0
+            $buffer = [IO.MemoryStream]::new()
+            try {
+                $copyStream.CopyTo($buffer)
+                $destinationBytes = $buffer.ToArray()
+            }
+            finally { $buffer.Dispose() }
+        }
+        else {
+            $destinationBytes = [IO.File]::ReadAllBytes($destinationPath)
+        }
+        if (-not (Test-BytesEqual $destinationBytes ([IO.File]::ReadAllBytes($sourcePath)))) {
+            throw "Copied file does not match the source: $destinationPath"
+        }
+    }
+
     $gitDestination = $relativeDestination.Replace([IO.Path]::DirectorySeparatorChar, '/')
     & git -C $projectRoot check-ignore --quiet -- $gitDestination
     if ($LASTEXITCODE -ne 0) {
         throw "Git does not ignore the destination (check-ignore exit $LASTEXITCODE): $gitDestination"
+    }
+    if ($null -ne $copyStream) {
+        $copyStream.Dispose()
+        $copyStream = $null
     }
 }
 catch {
@@ -441,6 +535,46 @@ catch {
             Remove-Item -LiteralPath $destinationPath -Force -Confirm:$false -WhatIf:$false
         }
         catch { $rollbackErrors.Add("Could not remove created symbolic link: $($_.Exception.Message)") }
+    }
+    if ($null -ne $copyStream) {
+        try {
+            if ($copyCreated) {
+                $copyStream.Position = 0
+                $buffer = [IO.MemoryStream]::new()
+                try {
+                    $copyStream.CopyTo($buffer)
+                    $createdCopyBytes = $buffer.ToArray()
+                    $createdCopyVerified = $true
+                }
+                finally { $buffer.Dispose() }
+            }
+            elseif ($copyModified) {
+                $copyStream.Position = 0
+                $copyStream.SetLength(0)
+                $copyStream.Write($originalDestinationBytes, 0, $originalDestinationBytes.Length)
+                $copyStream.Flush()
+            }
+        }
+        catch { $rollbackErrors.Add("Could not restore existing file: $($_.Exception.Message)") }
+        finally {
+            $copyStream.Dispose()
+            $copyStream = $null
+        }
+    }
+    if ($copyCreated) {
+        try {
+            if (-not $createdCopyVerified) {
+                throw 'The new copy could not be verified for removal.'
+            }
+            $item = Get-ExistingItem $destinationPath
+            if ($null -eq $item -or $item.PSIsContainer -or
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                -not (Test-BytesEqual ([IO.File]::ReadAllBytes($destinationPath)) $createdCopyBytes)) {
+                throw 'The created file has changed; refusing to remove it.'
+            }
+            Remove-Item -LiteralPath $destinationPath -Force -Confirm:$false -WhatIf:$false
+        }
+        catch { $rollbackErrors.Add("Could not remove created copy: $($_.Exception.Message)") }
     }
     for ($index = $createdDirectories.Count - 1; $index -ge 0; $index--) {
         try { [IO.Directory]::Delete($createdDirectories[$index], $false) }

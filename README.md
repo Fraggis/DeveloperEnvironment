@@ -30,18 +30,18 @@ AgentInstructions/
 
 The installer activates an instruction file in a target Git repository using two mechanisms:
 
-1. Creates a symbolic link in the target project's instruction directory.
-2. Adds that link's repository-relative path to `.git/info/exclude`.
+1. Creates a regular copy (the default) or an optional symbolic link in the target project's instruction directory.
+2. Adds its repository-relative path to Git's local `info/exclude` file.
 
-The symbolic link points to the canonical instruction file in this repository.
+The copy is a snapshot of the canonical instruction file in this repository. A symbolic link points to the canonical file instead.
 
 This provides several benefits:
 
 - Instructions are maintained in one location.
-- Changes are immediately visible to projects using the symbolic link.
+- Changes are immediately visible to projects using a symbolic link; copies must be updated explicitly.
 - The target repository's tracked files remain unchanged.
 - The exclusion is local to the Git checkout and is not committed.
-- Installation can be repeated without creating duplicate links or exclusions.
+- Installation can be repeated without creating duplicate files or exclusions.
 
 The target project must support the instruction file's format and location. For GitHub Copilot, this normally means placing the file under `.github/instructions/`.
 
@@ -51,7 +51,7 @@ The installer requires PowerShell 7 or later and Git. Run it from this repositor
 
 ### Destination as a directory
 
-When the destination is an existing directory, or a path ending in a directory separator, the installer places the symbolic link inside it using the source file's name.
+When the destination is an existing directory, or a path ending in a directory separator, the installer places the copy inside it using the source file's name.
 
 Example:
 
@@ -68,14 +68,14 @@ Result:
 llvm-project/
 └── .github/
     └── instructions/
-        └── llvm-test-verification.instructions.md  -> symbolic link
+        └── llvm-test-verification.instructions.md  (regular copy)
 ```
 
 A directory does not need to exist beforehand. The installer creates it.
 
 ### Destination as a file
 
-When the destination is a file path, the installer uses that exact path for the symbolic link. This also allows the destination filename to differ from the source filename.
+When the destination is a file path, the installer uses that exact path. This also allows the destination filename to differ from the source filename.
 
 Example:
 
@@ -92,7 +92,9 @@ Example:
 |---|---|
 | `ProjectPath` | Path to the target Git repository. |
 | `InstructionFile` | Source instruction file in this repository, or an absolute path to one. |
-| `Destination` | Repository-relative directory or file path for the symbolic link. |
+| `Destination` | Repository-relative directory or file path for the installation. |
+| `InstallMode` | `Copy` (default) or `SymbolicLink`. Use `-InstallMode Copy` to select copying explicitly, or `-InstallMode SymbolicLink` for a link. |
+| `ReplaceExisting` | Authorize replacing an existing different regular file in Copy mode. Never replaces links or other reparse points. |
 
 A trailing slash or backslash explicitly identifies a directory destination when that directory does not yet exist.
 
@@ -114,11 +116,23 @@ Edit the canonical file in this repository.
 
 Projects using its symbolic link see the updated contents automatically. The installer does not need to be run again unless the link is missing or needs to be recreated.
 
+Copies do not synchronize automatically. To update a copy, rerun the installer with the same destination and `-InstallMode Copy -ReplaceExisting`:
+
+```powershell
+.\Scripts\Install-AgentInstruction.ps1 `
+    -ProjectPath "<project-directory>" `
+    -InstructionFile ".\llvm\llvm-test-verification.instructions.md" `
+    -Destination ".github\instructions\" `
+    -InstallMode Copy -ReplaceExisting
+```
+
+`-ReplaceExisting` authorizes replacement of any different regular file at that destination; inspect it first. An identical copy needs no authorization. Use `-WhatIf` to preview or `-Confirm` to request confirmation.
+
 ## Removing an instruction
 
 To deactivate an instruction:
 
-1. Remove the symbolic link from the target project's instruction directory.
+1. Remove the installed copy or symbolic link from the target project's instruction directory.
 2. Remove its corresponding exclusion entry from `.git/info/exclude`.
 
 Do not delete the canonical instruction file unless it is no longer needed by any project.
@@ -129,7 +143,7 @@ Git's local `info/exclude` file is not committed. Linked worktrees normally shar
 
 Symbolic links on Windows may require Developer Mode or elevated privileges.
 
-The installer deliberately refuses to overwrite existing files or symbolic links that point to a different target. Resolve such conflicts manually before retrying.
+By default, the installer refuses to overwrite a different file. Copy mode replaces one only with `-ReplaceExisting`; it never replaces a link. SymbolicLink mode refuses ordinary files, broken links, and links pointing elsewhere. Resolve those conflicts manually before retrying.
 
 Destination parent directories must not be symbolic links, junctions, or other reparse points, even when they point inside the repository. The installer checks the destination before making changes and attempts to remove only items it created if installation fails. If rollback cannot be completed, it reports the remaining errors. Run it only when other processes are not concurrently changing the destination or exclusion file; path checks and filesystem operations are not atomic.
 

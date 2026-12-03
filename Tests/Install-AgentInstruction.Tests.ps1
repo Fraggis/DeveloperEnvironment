@@ -24,7 +24,7 @@ Describe 'Install-AgentInstruction' {
         }
 
         function Invoke-TestInstaller([string]$Repo, [string]$Destination) {
-            & $installer -ProjectPath $Repo -InstructionFile $source -Destination $Destination -Confirm:$false
+            & $installer -ProjectPath $Repo -InstructionFile $source -Destination $Destination -InstallMode SymbolicLink -Confirm:$false
         }
 
         function Get-Snapshot([string]$Repo) {
@@ -93,6 +93,187 @@ Describe 'Install-AgentInstruction' {
         finally {
             $env:GIT_CONFIG_NOSYSTEM = $previousGitConfigNoSystem
             $env:GIT_CONFIG_GLOBAL = $previousGitConfigGlobal
+        }
+    }
+
+    Context 'Copy installation' {
+        It 'installs a regular file in <Mode> mode and excludes its literal path' -ForEach @(
+            @{ Mode = 'default'; Explicit = $false }
+            @{ Mode = 'explicit Copy'; Explicit = $true }
+        ) {
+            $parameters = @{
+                ProjectPath = $repo
+                InstructionFile = $source
+                Destination = 'folder [ab] with spaces\custom policy.md'
+                Confirm = $false
+            }
+            if ($Explicit) { $parameters.InstallMode = 'Copy' }
+            & $installer @parameters
+            $path = Join-Path $repo 'folder [ab] with spaces\custom policy.md'
+            $item = Get-Item -LiteralPath $path -Force
+            $item.LinkType | Should -BeNullOrEmpty
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) | Should -Be 0
+            (Get-FileHash -LiteralPath $path).Hash | Should -BeExactly $sourceHash
+            @(Get-Content -LiteralPath (Get-TestExclude $repo) |
+                Where-Object { $_ -ceq '/folder\ \[ab\]\ with\ spaces/custom\ policy.md' }).Count | Should -Be 1
+            & git -C $repo check-ignore --quiet -- 'folder [ab] with spaces/custom policy.md'
+            $LASTEXITCODE | Should -Be 0
+            $before = Get-Snapshot $repo
+            & $installer @parameters
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'accepts an existing identical regular file and excludes it' {
+            $destination = Join-Path $repo 'existing.md'
+            [IO.File]::Copy($source, $destination)
+            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Confirm:$false
+            (Get-FileHash -LiteralPath $destination).Hash | Should -BeExactly $sourceHash
+            @(Get-Content -LiteralPath (Get-TestExclude $repo) | Where-Object { $_ -ceq '/existing.md' }).Count | Should -Be 1
+            & git -C $repo check-ignore --quiet -- 'existing.md'
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        It 'copies into a new directory using the source filename' {
+            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'instructions\' -Confirm:$false
+            $destination = Join-Path $repo 'instructions\llvm-test-verification.instructions.md'
+            (Get-Item -LiteralPath $destination).LinkType | Should -BeNullOrEmpty
+            (Get-FileHash -LiteralPath $destination).Hash | Should -BeExactly $sourceHash
+        }
+
+        It 'updates an installed copy after its source changes when authorized' {
+            $testSource = Join-Path $caseDirectory 'source.md'
+            [IO.File]::WriteAllText($testSource, 'first version')
+            & $installer -ProjectPath $repo -InstructionFile $testSource -Destination 'policy.md' -Confirm:$false
+            [IO.File]::WriteAllText($testSource, 'second version')
+            { & $installer -ProjectPath $repo -InstructionFile $testSource -Destination 'policy.md' -Confirm:$false } |
+                Should -Throw '*ReplaceExisting*'
+            & $installer -ProjectPath $repo -InstructionFile $testSource -Destination 'policy.md' -ReplaceExisting -Confirm:$false
+            [IO.File]::ReadAllText((Join-Path $repo 'policy.md')) | Should -BeExactly 'second version'
+        }
+
+        It 'refuses a different file without replacement authorization' {
+            [IO.File]::WriteAllText((Join-Path $repo 'existing.md'), 'original')
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Confirm:$false } |
+                Should -Throw '*ReplaceExisting*'
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'replaces a different regular file only with explicit authorization' {
+            $destination = Join-Path $repo 'existing.md'
+            [IO.File]::WriteAllText($destination, 'original')
+            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -ReplaceExisting -Confirm:$false
+            (Get-FileHash -LiteralPath $destination).Hash | Should -BeExactly $sourceHash
+            (Get-Item -LiteralPath $destination -Force).LinkType | Should -BeNullOrEmpty
+            & git -C $repo check-ignore --quiet -- 'existing.md'
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        It 'previews an authorized replacement without changing the existing file' {
+            [IO.File]::WriteAllText((Join-Path $repo 'existing.md'), 'original')
+            $before = Get-Snapshot $repo
+            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -ReplaceExisting -WhatIf
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'copies and accepts an empty source file' {
+            $emptySource = Join-Path $caseDirectory 'empty.md'
+            [IO.File]::WriteAllBytes($emptySource, [byte[]]@())
+            & $installer -ProjectPath $repo -InstructionFile $emptySource -Destination 'empty.md' -Confirm:$false
+            & $installer -ProjectPath $repo -InstructionFile $emptySource -Destination 'empty.md' -Confirm:$false
+            (Get-Item -LiteralPath (Join-Path $repo 'empty.md')).Length | Should -Be 0
+        }
+
+        It 'does not replace a symbolic link even with replacement authorization' {
+            if (-not $linkAvailable) { Set-ItResult -Skipped -Because $linkUnavailableReason; return }
+            New-Item -ItemType SymbolicLink -Path (Join-Path $repo 'existing.md') -Target $source | Out-Null
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -ReplaceExisting -Confirm:$false } |
+                Should -Throw '*not a regular file*'
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'restores an authorized replacement when Git rejects the exclusion' {
+            [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "!policy.md`n")
+            [IO.File]::WriteAllText((Join-Path $repo 'policy.md'), 'original bytes')
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' -ReplaceExisting -Confirm:$false } |
+                Should -Throw '*Git does not ignore*'
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'keeps a pre-existing identical file when Git rejects the exclusion' {
+            [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "!policy.md`n")
+            [IO.File]::Copy($source, (Join-Path $repo 'policy.md'))
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' -Confirm:$false } |
+                Should -Throw '*Git does not ignore*'
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+    }
+
+    Context 'Shared installation modes' {
+        It 'rejects unsupported installation modes without changes' {
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' -InstallMode 'Other' -Confirm:$false } |
+                Should -Throw '*InstallMode*'
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'rolls back a newly created <Mode> installation when Git rejects the exclusion' -ForEach @(
+            @{ Mode = 'Copy' }
+            @{ Mode = 'SymbolicLink' }
+        ) {
+            if ($Mode -eq 'SymbolicLink' -and -not $linkAvailable) {
+                Set-ItResult -Skipped -Because $linkUnavailableReason; return
+            }
+            [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "!new/policy.md`n")
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'new\policy.md' -InstallMode $Mode -Confirm:$false } |
+                Should -Throw '*Git does not ignore*'
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'previews <Mode> without changes' -ForEach @(
+            @{ Mode = 'Copy' }
+            @{ Mode = 'SymbolicLink' }
+        ) {
+            $before = Get-Snapshot $repo
+            $pwsh = (Get-Process -Id $PID).Path
+            $preview = & $pwsh -NoProfile -NonInteractive -File $installer -ProjectPath $repo `
+                -InstructionFile $source -Destination 'new\nested\policy.md' -InstallMode $Mode -WhatIf 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0
+            $preview | Should -Match ([regex]::Escape((Get-TestExclude $repo)))
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'honors refused confirmation in <Mode> mode' -ForEach @(
+            @{ Mode = 'Copy' }
+            @{ Mode = 'SymbolicLink' }
+        ) {
+            $before = Get-Snapshot $repo
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = (Get-Process -Id $PID).Path
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            foreach ($argument in @('-NoProfile', '-File', $installer, '-ProjectPath', $repo,
+                    '-InstructionFile', $source, '-Destination', 'new\nested\policy.md', '-InstallMode', $Mode, '-Confirm')) {
+                $start.ArgumentList.Add($argument)
+            }
+            $process = [Diagnostics.Process]::Start($start)
+            try {
+                $process.StandardInput.WriteLine('N')
+                $process.StandardInput.Close()
+                $output = $process.StandardOutput.ReadToEnd()
+                $errors = $process.StandardError.ReadToEnd()
+                $process.WaitForExit()
+                $process.ExitCode | Should -Be 0 -Because $errors
+                $output | Should -Match 'cancellation completed'
+            }
+            finally { $process.Dispose() }
+            Get-Snapshot $repo | Should -BeExactly $before
         }
     }
 
@@ -258,6 +439,31 @@ Describe 'Install-AgentInstruction' {
     }
 
     Context 'Destination containment' {
+        It 'rejects traversal in <Mode> mode without changes' -ForEach @(
+            @{ Mode = 'Copy' }
+            @{ Mode = 'SymbolicLink' }
+        ) {
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination '..\outside.md' -InstallMode $Mode -Confirm:$false } |
+                Should -Throw '*inside the target repository*'
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'rejects a junction in <Mode> mode without changes' -ForEach @(
+            @{ Mode = 'Copy' }
+            @{ Mode = 'SymbolicLink' }
+        ) {
+            if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Junctions are a Windows-specific fixture.'; return }
+            $outside = Join-Path $caseDirectory 'outside'
+            New-Item -ItemType Directory -Path $outside | Out-Null
+            New-Item -ItemType Junction -Path (Join-Path $repo 'redirect') -Target $outside | Out-Null
+            $before = Get-Snapshot $repo
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'redirect\policy.md' -InstallMode $Mode -Confirm:$false } |
+                Should -Throw '*reparse point*'
+            Get-Snapshot $repo | Should -BeExactly $before
+            @(Get-ChildItem -LiteralPath $outside -Force).Count | Should -Be 0
+        }
+
         It 'rejects parent traversal without changes' {
             $before = Get-Snapshot $repo
             { Invoke-TestInstaller $repo '..\outside.md' } | Should -Throw '*inside the target repository*'
@@ -404,6 +610,19 @@ Describe 'Install-AgentInstruction' {
             & git -C $worktree check-ignore --quiet -- 'instructions/worktree.md'
             $LASTEXITCODE | Should -Be 0
             @(& git -C $worktree status --porcelain=v1 --untracked-files=all).Count | Should -Be 0
+            & git -C $repo check-ignore --quiet -- 'instructions/worktree.md'
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        It 'installs a copy and uses the shared exclusion for both worktrees' {
+            (Get-TestExclude $repo) | Should -BeExactly (Get-TestExclude $worktree)
+            & $installer -ProjectPath $worktree -InstructionFile $source -Destination 'instructions\worktree.md' -Confirm:$false
+            $item = Get-Item -LiteralPath (Join-Path $worktree 'instructions\worktree.md') -Force
+            $item.LinkType | Should -BeNullOrEmpty
+            (Get-FileHash -LiteralPath $item.FullName).Hash | Should -BeExactly $sourceHash
+            @(Get-Content -LiteralPath (Get-TestExclude $worktree) | Where-Object { $_ -ceq '/instructions/worktree.md' }).Count | Should -Be 1
+            & git -C $worktree check-ignore --quiet -- 'instructions/worktree.md'
+            $LASTEXITCODE | Should -Be 0
             & git -C $repo check-ignore --quiet -- 'instructions/worktree.md'
             $LASTEXITCODE | Should -Be 0
         }
