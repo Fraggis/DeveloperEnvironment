@@ -13,7 +13,7 @@ param(
     [ValidateSet('Copy', 'SymbolicLink')]
     [string]$InstallMode = 'Copy',
 
-    [switch]$ReplaceExisting
+    [switch]$Force
 )
 
 Set-StrictMode -Version Latest
@@ -270,8 +270,8 @@ if ($InstallMode -eq 'Copy') {
         }
         $originalDestinationBytes = [IO.File]::ReadAllBytes($destinationPath)
         if (-not (Test-BytesEqual $sourceBytes $originalDestinationBytes)) {
-            if (-not $ReplaceExisting) {
-                throw "Destination contains a different file; use -ReplaceExisting to authorize replacement: $destinationPath"
+            if (-not $Force) {
+                throw "Destination contains a different file; use -Force to authorize replacement: $destinationPath"
             }
             $needsCopy = $true
         }
@@ -357,6 +357,7 @@ $createdDirectories = [Collections.Generic.List[string]]::new()
 $linkCreated = $false
 $copyCreated = $false
 $copyModified = $false
+$copyWriteCompleted = $false
 $createdCopyVerified = $false
 $copyStream = $null
 $excludeCreated = $false
@@ -424,6 +425,7 @@ try {
         $copyStream.SetLength(0)
         $copyStream.Write($sourceBytes, 0, $sourceBytes.Length)
         $copyStream.Flush()
+        $copyWriteCompleted = $true
     }
 
     if ($needsExclude) {
@@ -549,6 +551,23 @@ catch {
                 finally { $buffer.Dispose() }
             }
             elseif ($copyModified) {
+                $item = Get-ExistingItem $destinationPath
+                if ($null -eq $item -or $item.PSIsContainer -or
+                    ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw 'The replacement destination is no longer a regular file; refusing to restore it.'
+                }
+                if (-not $copyWriteCompleted) {
+                    throw 'The replacement contents were not fully written; refusing to restore the file.'
+                }
+                $copyStream.Position = 0
+                $buffer = [IO.MemoryStream]::new()
+                try {
+                    $copyStream.CopyTo($buffer)
+                    if (-not (Test-BytesEqual $buffer.ToArray() $sourceBytes)) {
+                        throw 'The replacement file changed after it was written; refusing to restore it.'
+                    }
+                }
+                finally { $buffer.Dispose() }
                 $copyStream.Position = 0
                 $copyStream.SetLength(0)
                 $copyStream.Write($originalDestinationBytes, 0, $originalDestinationBytes.Length)

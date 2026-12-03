@@ -146,8 +146,8 @@ Describe 'Install-AgentInstruction' {
             & $installer -ProjectPath $repo -InstructionFile $testSource -Destination 'policy.md' -Confirm:$false
             [IO.File]::WriteAllText($testSource, 'second version')
             { & $installer -ProjectPath $repo -InstructionFile $testSource -Destination 'policy.md' -Confirm:$false } |
-                Should -Throw '*ReplaceExisting*'
-            & $installer -ProjectPath $repo -InstructionFile $testSource -Destination 'policy.md' -ReplaceExisting -Confirm:$false
+                Should -Throw '*-Force*'
+            & $installer -ProjectPath $repo -InstructionFile $testSource -Destination 'policy.md' -Force -Confirm:$false
             [IO.File]::ReadAllText((Join-Path $repo 'policy.md')) | Should -BeExactly 'second version'
         }
 
@@ -155,14 +155,14 @@ Describe 'Install-AgentInstruction' {
             [IO.File]::WriteAllText((Join-Path $repo 'existing.md'), 'original')
             $before = Get-Snapshot $repo
             { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Confirm:$false } |
-                Should -Throw '*ReplaceExisting*'
+                Should -Throw '*-Force*'
             Get-Snapshot $repo | Should -BeExactly $before
         }
 
         It 'replaces a different regular file only with explicit authorization' {
             $destination = Join-Path $repo 'existing.md'
             [IO.File]::WriteAllText($destination, 'original')
-            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -ReplaceExisting -Confirm:$false
+            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Force -Confirm:$false
             (Get-FileHash -LiteralPath $destination).Hash | Should -BeExactly $sourceHash
             (Get-Item -LiteralPath $destination -Force).LinkType | Should -BeNullOrEmpty
             & git -C $repo check-ignore --quiet -- 'existing.md'
@@ -172,7 +172,7 @@ Describe 'Install-AgentInstruction' {
         It 'previews an authorized replacement without changing the existing file' {
             [IO.File]::WriteAllText((Join-Path $repo 'existing.md'), 'original')
             $before = Get-Snapshot $repo
-            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -ReplaceExisting -WhatIf
+            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Force -WhatIf
             Get-Snapshot $repo | Should -BeExactly $before
         }
 
@@ -184,22 +184,23 @@ Describe 'Install-AgentInstruction' {
             (Get-Item -LiteralPath (Join-Path $repo 'empty.md')).Length | Should -Be 0
         }
 
-        It 'does not replace a symbolic link even with replacement authorization' {
+        It 'does not replace a symbolic link even with Force' {
             if (-not $linkAvailable) { Set-ItResult -Skipped -Because $linkUnavailableReason; return }
             New-Item -ItemType SymbolicLink -Path (Join-Path $repo 'existing.md') -Target $source | Out-Null
             $before = Get-Snapshot $repo
-            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -ReplaceExisting -Confirm:$false } |
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Force -Confirm:$false } |
                 Should -Throw '*not a regular file*'
             Get-Snapshot $repo | Should -BeExactly $before
         }
 
-        It 'restores an authorized replacement when Git rejects the exclusion' {
+        It 'restores the original bytes after an authorized replacement fails' {
             [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "!policy.md`n")
             [IO.File]::WriteAllText((Join-Path $repo 'policy.md'), 'original bytes')
             $before = Get-Snapshot $repo
-            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' -ReplaceExisting -Confirm:$false } |
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' -Force -Confirm:$false } |
                 Should -Throw '*Git does not ignore*'
             Get-Snapshot $repo | Should -BeExactly $before
+            [IO.File]::ReadAllText((Join-Path $repo 'policy.md')) | Should -BeExactly 'original bytes'
         }
 
         It 'keeps a pre-existing identical file when Git rejects the exclusion' {
@@ -353,7 +354,8 @@ Describe 'Install-AgentInstruction' {
         It 'refuses an existing ordinary file without changing it or Git state' {
             [IO.File]::WriteAllText((Join-Path $repo 'occupied.md'), 'original')
             $before = Get-Snapshot $repo
-            { Invoke-TestInstaller $repo 'occupied.md' } | Should -Throw '*not a symbolic link*'
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'occupied.md' `
+                -InstallMode SymbolicLink -Force -Confirm:$false } | Should -Throw '*not a symbolic link*'
             Get-Snapshot $repo | Should -BeExactly $before
         }
 
@@ -363,7 +365,8 @@ Describe 'Install-AgentInstruction' {
             [IO.File]::WriteAllText($other, 'other')
             New-Item -ItemType SymbolicLink -Path (Join-Path $repo 'occupied.md') -Target $other | Out-Null
             $before = Get-Snapshot $repo
-            { Invoke-TestInstaller $repo 'occupied.md' } | Should -Throw '*different file*'
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'occupied.md' `
+                -InstallMode SymbolicLink -Force -Confirm:$false } | Should -Throw '*different file*'
             Get-Snapshot $repo | Should -BeExactly $before
         }
 
@@ -373,6 +376,23 @@ Describe 'Install-AgentInstruction' {
             $before = Get-Snapshot $repo
             { Invoke-TestInstaller $repo 'broken.md' } | Should -Throw '*target is unavailable*'
             Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'rejects a broken symbolic-link destination in Copy mode with Force' {
+            if (-not $linkAvailable) { Set-ItResult -Skipped -Because $linkUnavailableReason; return }
+            $destination = Join-Path $repo 'broken-copy.md'
+            $missingTarget = Join-Path $caseDirectory 'missing-copy-target.md'
+            New-Item -ItemType SymbolicLink -Path $destination -Target $missingTarget | Out-Null
+            $before = Get-Snapshot $repo
+
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'broken-copy.md' `
+                -InstallMode Copy -Force -Confirm:$false } | Should -Throw '*not a regular file*'
+
+            Get-Snapshot $repo | Should -BeExactly $before
+            $item = Get-Item -LiteralPath $destination -Force
+            $item.LinkType | Should -Be 'SymbolicLink'
+            [IO.Path]::GetFullPath([string]$item.Target) | Should -BeExactly $missingTarget
+            [IO.File]::Exists($missingTarget) | Should -BeFalse
         }
 
         It 'accepts an existing correct symbolic link and excludes it once' {

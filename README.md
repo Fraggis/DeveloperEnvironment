@@ -94,7 +94,7 @@ Example:
 | `InstructionFile` | Source instruction file in this repository, or an absolute path to one. |
 | `Destination` | Repository-relative directory or file path for the installation. |
 | `InstallMode` | `Copy` (default) or `SymbolicLink`. Use `-InstallMode Copy` to select copying explicitly, or `-InstallMode SymbolicLink` for a link. |
-| `ReplaceExisting` | Authorize replacing an existing different regular file in Copy mode. Never replaces links or other reparse points. |
+| `Force` | In Copy mode, authorize replacing an existing different regular file. It does not replace links or other reparse points and does not bypass validation or confirmation. |
 
 A trailing slash or backslash explicitly identifies a directory destination when that directory does not yet exist.
 
@@ -116,17 +116,17 @@ Edit the canonical file in this repository.
 
 Projects using its symbolic link see the updated contents automatically. The installer does not need to be run again unless the link is missing or needs to be recreated.
 
-Copies do not synchronize automatically. To update a copy, rerun the installer with the same destination and `-InstallMode Copy -ReplaceExisting`:
+Copies do not synchronize automatically. To update a copy, rerun the installer with the same destination and `-InstallMode Copy -Force`:
 
 ```powershell
 .\Scripts\Install-AgentInstruction.ps1 `
     -ProjectPath "<project-directory>" `
     -InstructionFile ".\llvm\llvm-test-verification.instructions.md" `
     -Destination ".github\instructions\" `
-    -InstallMode Copy -ReplaceExisting
+    -InstallMode Copy -Force
 ```
 
-`-ReplaceExisting` authorizes replacement of any different regular file at that destination; inspect it first. An identical copy needs no authorization. Use `-WhatIf` to preview or `-Confirm` to request confirmation.
+`-Force` authorizes replacement only when the destination is a different regular file in Copy mode; inspect it first. An identical copy needs no authorization. It never replaces symbolic links or other reparse points, and has no override effect in SymbolicLink mode. Replacement still honors `-WhatIf` and `-Confirm`.
 
 ## Removing an instruction
 
@@ -143,7 +143,7 @@ Git's local `info/exclude` file is not committed. Linked worktrees normally shar
 
 Symbolic links on Windows may require Developer Mode or elevated privileges.
 
-By default, the installer refuses to overwrite a different file. Copy mode replaces one only with `-ReplaceExisting`; it never replaces a link. SymbolicLink mode refuses ordinary files, broken links, and links pointing elsewhere. Resolve those conflicts manually before retrying.
+By default, the installer refuses to overwrite a different file. Copy mode replaces one only with `-Force`; it never replaces a link. SymbolicLink mode refuses ordinary files, broken links, and links pointing elsewhere, even with `-Force`. Resolve those conflicts manually before retrying.
 
 Destination parent directories must not be symbolic links, junctions, or other reparse points, even when they point inside the repository. The installer checks the destination before making changes and attempts to remove only items it created if installation fails. If rollback cannot be completed, it reports the remaining errors. Run it only when other processes are not concurrently changing the destination or exclusion file; path checks and filesystem operations are not atomic.
 
