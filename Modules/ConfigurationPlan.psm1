@@ -141,4 +141,211 @@ function New-ConfigurationPlan {
     }
 }
 
-Export-ModuleMember -Function New-ConfigurationPlan
+function New-AgentInstructionPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string]$InstructionFile,
+        [Parameter(Mandatory)][string]$Destination,
+        [ValidateSet('Copy', 'SymbolicLink')][string]$InstallMode = 'Copy',
+        [switch]$Force
+    )
+
+    $ErrorActionPreference = 'Stop'
+    # Resolve and validate the target Git repository.
+    if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
+        throw "Project directory does not exist: $ProjectPath"
+    }
+
+    $projectRoot = Get-GitPath `
+        -RepositoryPath $ProjectPath `
+        -GitArgument '--show-toplevel'
+
+    $projectRoot = [IO.Path]::GetFullPath($projectRoot)
+
+    # Resolve the source instruction file.
+    if ([IO.Path]::IsPathRooted($InstructionFile)) {
+        $sourceCandidate = $InstructionFile
+    }
+    else {
+        $sourceCandidate = Join-Path $PSScriptRoot "..\$InstructionFile"
+    }
+
+    if (-not (Test-Path -LiteralPath $sourceCandidate -PathType Leaf)) {
+        throw "Instruction file does not exist: $sourceCandidate"
+    }
+
+    $sourcePath = (Resolve-Path -LiteralPath $sourceCandidate).Path
+
+    # Resolve the destination relative to the repository root.
+    if ([IO.Path]::IsPathRooted($Destination)) {
+        throw 'Destination must be relative to the target repository root.'
+    }
+
+    $destinationPath = [IO.Path]::GetFullPath(
+        (Join-Path $projectRoot $Destination)
+    )
+
+    if (-not (Test-PathIsWithinDirectory -ParentPath $projectRoot -ChildPath $destinationPath)) {
+        throw 'Destination must be inside the target repository.'
+    }
+
+    Assert-SafeDestinationParent -RepositoryRoot $projectRoot -Path $destinationPath
+    $destinationItem = Get-ExistingItem $destinationPath
+
+    # Identify directory destinations.
+    # An existing directory or trailing separator means directory.
+    $isDirectoryDestination = (
+        ($null -ne $destinationItem -and $destinationItem.PSIsContainer) -or
+        $Destination.EndsWith([IO.Path]::DirectorySeparatorChar) -or
+        $Destination.EndsWith([IO.Path]::AltDirectorySeparatorChar)
+    )
+
+    if ($isDirectoryDestination) {
+        if ($null -ne $destinationItem -and
+            ($destinationItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Destination directory is a reparse point: $destinationPath"
+        }
+        $destinationPath = Join-Path `
+            $destinationPath `
+        (Split-Path -Leaf $sourcePath)
+    }
+
+    # Ensure the final destination remains inside the repository.
+    if (-not (Test-PathIsWithinDirectory `
+                -ParentPath $projectRoot `
+                -ChildPath $destinationPath)) {
+        throw 'Destination must be inside the target repository.'
+    }
+
+    Assert-SafeDestinationParent -RepositoryRoot $projectRoot -Path $destinationPath
+    $relativeDestination = [IO.Path]::GetRelativePath(
+        $projectRoot,
+        $destinationPath
+    )
+
+    $destinationDirectory = Split-Path -Parent $destinationPath
+    $destinationDirectories = @(Get-MissingDirectory $destinationDirectory)
+
+    # Inspect the destination entry, including broken symbolic links.
+    $existingItem = Get-ExistingItem $destinationPath
+    $sourceBytes = $null
+    $originalDestinationBytes = $null
+    $needsCopy = $false
+
+    if ($InstallMode -eq 'Copy') {
+        $sourceBytes = [IO.File]::ReadAllBytes($sourcePath)
+        if ($null -eq $existingItem) {
+            $needsCopy = $true
+        }
+        else {
+            if ($existingItem.PSIsContainer -or
+                ($existingItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Copy destination is not a regular file: $destinationPath"
+            }
+            $originalDestinationBytes = [IO.File]::ReadAllBytes($destinationPath)
+            if (-not (Test-BytesEqual $sourceBytes $originalDestinationBytes)) {
+                if (-not $Force) {
+                    throw "Destination contains a different file; use -Force to authorize replacement: $destinationPath"
+                }
+                $needsCopy = $true
+            }
+        }
+    }
+    elseif ($null -ne $existingItem) {
+        if ($existingItem.LinkType -ne 'SymbolicLink') {
+            throw "Destination already exists and is not a symbolic link: $destinationPath"
+        }
+
+        $existingTarget = [string]$existingItem.Target
+
+        if (-not [IO.Path]::IsPathRooted($existingTarget)) {
+            $existingTarget = Join-Path $destinationDirectory $existingTarget
+        }
+
+        $existingTarget = [IO.Path]::GetFullPath($existingTarget)
+
+        if (-not (Test-Path -LiteralPath $existingTarget -PathType Leaf)) {
+            throw "The symbolic link exists but its target is unavailable: $destinationPath"
+        }
+
+        $comparison = if ($IsWindows) {
+            [StringComparison]::OrdinalIgnoreCase
+        }
+        else {
+            [StringComparison]::Ordinal
+        }
+        if (-not [string]::Equals($existingTarget, $sourcePath, $comparison)) {
+            throw "Destination is a symbolic link to a different file: $existingTarget"
+        }
+    }
+
+    # Find this repository's local Git exclude file.
+    $excludePath = Get-GitPath `
+        -RepositoryPath $projectRoot `
+        -GitArgument @('--git-path', 'info/exclude')
+
+    if (-not [IO.Path]::IsPathRooted($excludePath)) {
+        $excludePath = Join-Path $projectRoot $excludePath
+    }
+
+    $excludePath = [IO.Path]::GetFullPath($excludePath)
+    $excludeDirectory = Split-Path -Parent $excludePath
+    $excludeDirectories = @(Get-MissingDirectory $excludeDirectory)
+    $excludeItem = Get-ExistingItem $excludePath
+    if ($null -ne $excludeItem -and
+        ($excludeItem.PSIsContainer -or
+            ($excludeItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw "Git exclude path is not a regular file: $excludePath"
+    }
+
+    $excludePattern = ConvertTo-GitExcludePattern $relativeDestination
+    [byte[]]$originalBytes = @()
+    if ($null -ne $excludeItem) {
+        $originalBytes = [IO.File]::ReadAllBytes($excludePath)
+    }
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $utf8Bom = [char]0xFEFF
+    $excludeText = $utf8.GetString($originalBytes).TrimStart($utf8Bom)
+    $alreadyExcluded = @($excludeText -split "`n" |
+        Where-Object { $_.TrimEnd("`r") -ceq $excludePattern }).Count -gt 0
+
+
+    if ($InstallMode -eq 'SymbolicLink') {
+        $sourceBytes = [IO.File]::ReadAllBytes($sourcePath)
+    }
+    $action = if ($InstallMode -eq 'Copy') {
+        if (-not $needsCopy) { 'Unchanged' }
+        elseif ($null -eq $existingItem) { 'CreateCopy' }
+        else { 'ReplaceCopy' }
+    }
+    elseif ($null -eq $existingItem) { 'CreateSymbolicLink' }
+    else { 'Unchanged' }
+    return [pscustomobject]@{
+        Kind = 'AgentInstruction'
+        Configuration = 'Agent instruction'
+        ProjectRoot = $projectRoot
+        InstructionFile = $InstructionFile
+        Destination = $Destination
+        InstallMode = $InstallMode
+        Force = [bool]$Force
+        Entries = @([pscustomobject]@{
+            SourcePath = $sourcePath
+            DestinationPath = $destinationPath
+            RelativePath = $relativeDestination
+            InstallMode = $InstallMode
+            Action = $action
+            SourceBytes = $sourceBytes
+            OriginalBytes = $originalDestinationBytes
+            ExcludeFromGit = $true
+        })
+        Directories = $destinationDirectories
+        ExcludePath = $excludePath
+        ExcludeOriginalBytes = $originalBytes
+        ExcludeExisted = $null -ne $excludeItem
+        ExcludeDirectories = @(if (-not $alreadyExcluded) { $excludeDirectories })
+        NewExcludePatterns = @(if (-not $alreadyExcluded) { $excludePattern })
+    }
+}
+
+Export-ModuleMember -Function New-ConfigurationPlan, New-AgentInstructionPlan

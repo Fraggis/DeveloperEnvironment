@@ -2,6 +2,7 @@
 
 Describe 'Install-AgentInstruction' {
     BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1')
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:installerTestSuite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
         Set-Variable -Scope Script -Name installer -Value $script:installerTestSuite.Installer
@@ -25,6 +26,61 @@ Describe 'Install-AgentInstruction' {
         Complete-InstallerTestSuite -Suite $script:installerTestSuite
     }
     Context 'Installation rollback' {
+        It 'uses the shared transaction to restore a legacy copy replacement' {
+            $destination = Join-Path $repo 'policy.md'
+            [IO.File]::WriteAllText($destination, 'original')
+            $before = Get-Snapshot $repo
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+                throw 'shared executor injected failure'
+            } -ParameterFilter { $Phase -eq 'AfterCopy' }
+
+            { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' `
+                -Force -Confirm:$false } | Should -Throw '*shared executor injected failure*'
+
+            Should -Invoke -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint -Times 1 `
+                -Exactly -ParameterFilter { $Phase -eq 'AfterCopy' }
+            Get-Snapshot $repo | Should -BeExactly $before
+            [IO.File]::ReadAllText($destination) | Should -BeExactly 'original'
+        }
+
+        It 'reports shared rollback errors through the legacy wrapper' {
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+                throw 'shared execution failure'
+            } -ParameterFilter { $Phase -eq 'AfterCopy' }
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+                throw 'shared rollback failure'
+            } -ParameterFilter { $Phase -eq 'BeforeRollback' -and $Path.EndsWith('policy.md') }
+            $caught = $null
+            try {
+                & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' -Confirm:$false
+            }
+            catch { $caught = $_ }
+            $caught.Exception.Message | Should -Match 'shared execution failure'
+            $caught.Exception.Message | Should -Match 'Rollback failed.*shared rollback failure'
+            (Get-FileHash -LiteralPath (Join-Path $repo 'policy.md')).Hash | Should -BeExactly $sourceHash
+        }
+
+        It 'retries committed backup cleanup through the legacy wrapper' {
+            $destination = Join-Path $repo 'policy.md'
+            [IO.File]::WriteAllText($destination, 'original')
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+                throw 'injected cleanup failure'
+            } -ParameterFilter { $Phase -eq 'BeforeBackupCleanup' }
+            $warnings = @()
+            & $installer -ProjectPath $repo -InstructionFile $source -Destination 'policy.md' `
+                -Force -Confirm:$false -WarningVariable warnings
+            $tokenMatch = [regex]::Match(($warnings -join ' '), '-Token ([0-9a-f-]{36})')
+            $tokenMatch.Success | Should -BeTrue
+            $backups = @(Get-ChildItem -LiteralPath $repo -Filter '.developer-environment-*.backup')
+            $backups.Count | Should -Be 1
+            Remove-CommittedInstallationBackup -Token ([guid]$tokenMatch.Groups[1].Value) -Confirm:$false
+            Test-Path -LiteralPath $backups[0].FullName | Should -BeFalse
+            (Get-FileHash -LiteralPath $destination).Hash | Should -BeExactly $sourceHash
+        }
+
         It 'reports denied symbolic-link creation and restores <Name>' -ForEach @(
             @{ Name = 'a new directory'; Destination = '.github\instructions\'; ExistingDirectory = $false }
             @{ Name = 'an existing directory'; Destination = 'instructions'; ExistingDirectory = $true }
@@ -42,7 +98,7 @@ Describe 'Install-AgentInstruction' {
             }
             $before = Get-Snapshot $repo
 
-            Mock New-Item {
+            Mock -ModuleName ConfigurationExecution New-Item {
                 if ($ItemType -eq 'SymbolicLink') {
                     throw [System.UnauthorizedAccessException]::new('Access denied by controlled symbolic-link failure.')
                 }
@@ -56,7 +112,7 @@ Describe 'Install-AgentInstruction' {
 
             $caught | Should -Not -BeNullOrEmpty
             $caught.Exception.Message | Should -Match 'Access denied by controlled symbolic-link failure'
-            Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $ItemType -eq 'SymbolicLink' }
+            Should -Invoke -ModuleName ConfigurationExecution New-Item -Times 1 -Exactly -ParameterFilter { $ItemType -eq 'SymbolicLink' }
             Get-Snapshot $repo | Should -BeExactly $before
             [IO.File]::ReadAllText($sentinel) | Should -BeExactly 'keep this file'
             if ($ExistingDirectory) {

@@ -238,6 +238,28 @@ Describe 'Configuration execution' {
         $backups.Count | Should -Be 1
         [IO.File]::ReadAllText($backups[0].FullName) | Should -BeExactly 'original'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
+        $tokenMatch = [regex]::Match(($warnings -join ' '), '-Token ([0-9a-f-]{36})')
+        $tokenMatch.Success | Should -BeTrue
+        $token = [guid]$tokenMatch.Groups[1].Value
+        Remove-CommittedInstallationBackup -Token $token -WhatIf
+        Test-Path -LiteralPath $backups[0].FullName | Should -BeTrue
+        [IO.File]::WriteAllText((Join-Path $repo 'existing.txt'), 'unexpected change')
+        { Remove-CommittedInstallationBackup -Token $token -Confirm:$false } | Should -Throw '*changed unexpectedly*'
+        [IO.File]::ReadAllText($backups[0].FullName) | Should -BeExactly 'original'
+        [IO.File]::WriteAllText((Join-Path $repo 'existing.txt'), 'new one')
+        [IO.File]::WriteAllText($backups[0].FullName, 'unexpected backup')
+        { Remove-CommittedInstallationBackup -Token $token -Confirm:$false } | Should -Throw '*changed unexpectedly*'
+        [IO.File]::WriteAllText($backups[0].FullName, 'original')
+        Remove-CommittedInstallationBackup -Token $token -Confirm:$false
+        Test-Path -LiteralPath $backups[0].FullName | Should -BeFalse
+        { Remove-CommittedInstallationBackup -Token $token -Confirm:$false } | Should -Throw '*Unknown cleanup token*'
+    }
+
+    It 'rejects an unknown committed-backup token without modifying user files' {
+        $before = Get-Snapshot $repo
+        { Remove-CommittedInstallationBackup -Token ([guid]::NewGuid()) -Confirm:$false } |
+            Should -Throw '*Unknown cleanup token*'
+        Get-Snapshot $repo | Should -BeExactly $before
     }
 
     It 'reports the original and rollback failures without overwriting the remaining file' {

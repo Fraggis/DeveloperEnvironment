@@ -25,6 +25,34 @@ Describe 'Install-AgentInstruction' {
         Complete-InstallerTestSuite -Suite $script:installerTestSuite
     }
     Context 'Copy installation' {
+        It 'refuses a locked existing file even with Force' {
+            $destination = Join-Path $repo 'existing.md'
+            [IO.File]::WriteAllText($destination, 'original')
+            $before = Get-Snapshot $repo
+            $lock = [IO.File]::Open($destination, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            try {
+                { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Force -Confirm:$false } |
+                    Should -Throw
+            }
+            finally { $lock.Dispose() }
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'refuses a read-only existing file even with Force' {
+            if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Read-only attributes are Windows-specific.'; return }
+            $destination = Join-Path $repo 'existing.md'
+            [IO.File]::WriteAllText($destination, 'original')
+            $attributes = [IO.File]::GetAttributes($destination)
+            [IO.File]::SetAttributes($destination, $attributes -bor [IO.FileAttributes]::ReadOnly)
+            try {
+                $before = Get-Snapshot $repo
+                { & $installer -ProjectPath $repo -InstructionFile $source -Destination 'existing.md' -Force -Confirm:$false } |
+                    Should -Throw
+                Get-Snapshot $repo | Should -BeExactly $before
+            }
+            finally { [IO.File]::SetAttributes($destination, $attributes) }
+        }
+
         It 'installs a regular file in <Mode> mode and excludes its literal path' -ForEach @(
             @{ Mode = 'default'; Explicit = $false }
             @{ Mode = 'explicit Copy'; Explicit = $true }

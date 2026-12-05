@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationPlan.psm1')
+$script:committedBackupCleanup = @{}
 
 function Invoke-TransactionCheckpoint {
     param([string]$Phase, [string]$Path)
@@ -72,6 +73,48 @@ function Get-TransactionDirectoryEntries {
             Sort-Object Name |
             ForEach-Object { "$($_.Name)`0$([int]$_.Attributes)" }
     ) -join "`n"
+}
+
+function Write-AgentInstructionResult {
+    param($Plan)
+
+    $entry = $Plan.Entries[0]
+    Write-Host ''
+    Write-Host 'Installation check completed.' -ForegroundColor Green
+    Write-Host "Source:      $($entry.SourcePath)"
+    Write-Host "Destination: $($entry.DestinationPath)"
+    Write-Host "Git exclude: $(ConvertTo-GitExcludePattern $entry.RelativePath)"
+}
+
+function Remove-CommittedInstallationBackup {
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
+    param([Parameter(Mandatory)][guid]$Token)
+
+    $ErrorActionPreference = 'Stop'
+    $key = $Token.ToString('N')
+    if (-not $script:committedBackupCleanup.ContainsKey($key)) {
+        throw 'Unknown cleanup token. Backups without a confirmed commit must be inspected manually.'
+    }
+    $cleanup = $script:committedBackupCleanup[$key]
+    Assert-SafeDestinationParent -RepositoryRoot $cleanup.ProjectRoot -Path $cleanup.DestinationPath
+    Assert-TransactionFile -Path $cleanup.BackupPath -Expected $cleanup.Original
+    if ($cleanup.InstallMode -eq 'Copy') {
+        Assert-TransactionFile -Path $cleanup.DestinationPath -Expected $cleanup.InstalledBytes
+    }
+    else {
+        Assert-TransactionLink -Path $cleanup.DestinationPath -Target $cleanup.SourcePath
+    }
+    if (-not $PSCmdlet.ShouldProcess($cleanup.BackupPath, 'Remove committed installation backup')) { return }
+    Assert-SafeDestinationParent -RepositoryRoot $cleanup.ProjectRoot -Path $cleanup.DestinationPath
+    Assert-TransactionFile -Path $cleanup.BackupPath -Expected $cleanup.Original
+    if ($cleanup.InstallMode -eq 'Copy') {
+        Assert-TransactionFile -Path $cleanup.DestinationPath -Expected $cleanup.InstalledBytes
+    }
+    else {
+        Assert-TransactionLink -Path $cleanup.DestinationPath -Target $cleanup.SourcePath
+    }
+    [IO.File]::Delete($cleanup.BackupPath)
+    $script:committedBackupCleanup.Remove($key)
 }
 
 function Undo-TransactionRecord {
@@ -185,8 +228,15 @@ function Invoke-ConfigurationPlan {
     param([Parameter(Mandatory)]$Plan)
 
     $ErrorActionPreference = 'Stop'
-    $current = New-ConfigurationPlan -ProjectPath $Plan.ProjectRoot -RepositoryRoot $Plan.RepositoryRoot `
-        -Configuration $Plan.Configuration -Force:$Plan.Force
+    $legacy = $null -ne $Plan.PSObject.Properties['Kind'] -and $Plan.Kind -eq 'AgentInstruction'
+    if ($legacy) {
+        $current = New-AgentInstructionPlan -ProjectPath $Plan.ProjectRoot -InstructionFile $Plan.InstructionFile `
+            -Destination $Plan.Destination -InstallMode $Plan.InstallMode -Force:$Plan.Force
+    }
+    else {
+        $current = New-ConfigurationPlan -ProjectPath $Plan.ProjectRoot -RepositoryRoot $Plan.RepositoryRoot `
+            -Configuration $Plan.Configuration -Force:$Plan.Force
+    }
     if (($Plan | ConvertTo-Json -Depth 20 -Compress) -cne
         ($current | ConvertTo-Json -Depth 20 -Compress)) {
         throw 'Configuration plan is stale or has been modified; create a new plan.'
@@ -202,15 +252,41 @@ function Invoke-ConfigurationPlan {
             Write-Host "  Existing regular file will be moved to a temporary sibling backup."
         }
     }
-    foreach ($pattern in $Plan.NewExcludePatterns) { Write-Host "Add Git exclusion: $pattern -> $($Plan.ExcludePath)" }
+    foreach ($pattern in $Plan.NewExcludePatterns) {
+        if ($legacy) { Write-Host "Add exclusion $pattern to $($Plan.ExcludePath)" }
+        else { Write-Host "Add Git exclusion: $pattern -> $($Plan.ExcludePath)" }
+    }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
         $Plan.NewExcludePatterns.Count -gt 0
-    if (-not $hasChanges) { Assert-TransactionIgnored $Plan; return }
-    if (-not $PSCmdlet.ShouldProcess($Plan.ProjectRoot, "Install configuration $($Plan.Configuration)")) { return }
+    if (-not $hasChanges) {
+        Assert-TransactionIgnored $Plan
+        if ($legacy) { Write-AgentInstructionResult $Plan }
+        return
+    }
+    if (-not $PSCmdlet.ShouldProcess($Plan.ProjectRoot, "Install configuration $($Plan.Configuration)")) {
+        if ($legacy) { Write-Host 'Installation preview or cancellation completed; no changes were made.' }
+        return
+    }
 
     $journal = [Collections.Generic.List[object]]::new()
     try {
         Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot
+        $excludeRecord = $null
+        if ($Plan.NewExcludePatterns.Count -gt 0 -and $Plan.ExcludeExisted) {
+            Assert-TransactionFile -Path $Plan.ExcludePath -Expected $Plan.ExcludeOriginalBytes
+            $lastWrite = [IO.File]::GetLastWriteTimeUtc($Plan.ExcludePath)
+            $stream = [IO.File]::Open($Plan.ExcludePath, [IO.FileMode]::Open,
+                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $excludeRecord = [pscustomobject]@{
+                Kind = 'Exclude'; Path = $Plan.ExcludePath; Stream = $stream
+                Original = $Plan.ExcludeOriginalBytes; Existed = $true
+                Expected = $null; LastWriteTimeUtc = $lastWrite; Modified = $false
+            }
+            $journal.Add($excludeRecord)
+            if (-not (Test-BytesEqual (Read-TransactionStream $stream) $Plan.ExcludeOriginalBytes)) {
+                throw "Git exclude changed after planning: $($Plan.ExcludePath)"
+            }
+        }
         $comparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
         $parents = [Collections.Generic.HashSet[string]]::new($comparer)
         foreach ($directory in @($Plan.Directories) + @($Plan.ExcludeDirectories)) {
@@ -264,6 +340,17 @@ function Invoke-ConfigurationPlan {
             }
             if ($entry.Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')) {
                 Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.OriginalBytes
+                $originalStream = [IO.File]::Open($entry.DestinationPath, [IO.FileMode]::Open,
+                    [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                try {
+                    $item = Get-ExistingItem $entry.DestinationPath
+                    if ($null -eq $item -or $item.PSIsContainer -or
+                        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                        -not (Test-BytesEqual (Read-TransactionStream $originalStream) $entry.OriginalBytes)) {
+                        throw "Destination changed after planning: $($entry.DestinationPath)"
+                    }
+                }
+                finally { $originalStream.Dispose() }
                 $backup = Join-Path (Split-Path -Parent $entry.DestinationPath) (
                     '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.backup'
                 )
@@ -325,24 +412,21 @@ function Invoke-ConfigurationPlan {
                 Invoke-TransactionCheckpoint -Phase 'AfterDirectory' -Path $directory
             }
             Invoke-TransactionCheckpoint -Phase 'BeforeExclude' -Path $Plan.ExcludePath
-            $item = Get-ExistingItem $Plan.ExcludePath
-            if ($Plan.ExcludeExisted) {
-                Assert-TransactionFile -Path $Plan.ExcludePath -Expected $Plan.ExcludeOriginalBytes
-                $lastWrite = [IO.File]::GetLastWriteTimeUtc($Plan.ExcludePath)
-                $mode = [IO.FileMode]::Open
+            if ($null -eq $excludeRecord) {
+                if ($null -ne (Get-ExistingItem $Plan.ExcludePath)) {
+                    throw "Git exclude appeared after planning: $($Plan.ExcludePath)"
+                }
+                $stream = [IO.File]::Open($Plan.ExcludePath, [IO.FileMode]::CreateNew,
+                    [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                $excludeRecord = [pscustomobject]@{
+                    Kind = 'Exclude'; Path = $Plan.ExcludePath; Stream = $stream
+                    Original = $Plan.ExcludeOriginalBytes; Existed = $false
+                    Expected = $null; LastWriteTimeUtc = [datetime]::MinValue; Modified = $false
+                }
+                $journal.Add($excludeRecord)
             }
-            else {
-                if ($null -ne $item) { throw "Git exclude appeared after planning: $($Plan.ExcludePath)" }
-                $lastWrite = [datetime]::MinValue
-                $mode = [IO.FileMode]::CreateNew
-            }
-            $stream = [IO.File]::Open($Plan.ExcludePath, $mode, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-            $record = [pscustomobject]@{
-                Kind = 'Exclude'; Path = $Plan.ExcludePath; Stream = $stream
-                Original = $Plan.ExcludeOriginalBytes; Existed = $Plan.ExcludeExisted
-                Expected = $null; LastWriteTimeUtc = $lastWrite; Modified = $false
-            }
-            $journal.Add($record)
+            $record = $excludeRecord
+            $stream = $record.Stream
             if (-not (Test-BytesEqual (Read-TransactionStream $stream) $Plan.ExcludeOriginalBytes)) {
                 throw "Git exclude changed after planning: $($Plan.ExcludePath)"
             }
@@ -400,16 +484,35 @@ function Invoke-ConfigurationPlan {
         throw $failure
     }
 
+    # Commit: all installation operations and verifications have completed.
     foreach ($record in $journal) {
         if ($record.Kind -eq 'Backup') {
             try {
                 Invoke-TransactionCheckpoint -Phase 'BeforeBackupCleanup' -Path $record.BackupPath
                 Assert-TransactionFile -Path $record.BackupPath -Expected $record.Original
+                $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
+                if ($entry.InstallMode -eq 'Copy') {
+                    Assert-TransactionFile -Path $record.Path -Expected $entry.SourceBytes
+                }
+                else {
+                    Assert-TransactionLink -Path $record.Path -Target $entry.SourcePath
+                }
                 [IO.File]::Delete($record.BackupPath)
             }
-            catch { Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message)" -WarningAction Continue }
+            catch {
+                $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
+                $token = [guid]::NewGuid()
+                $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
+                    ProjectRoot = $Plan.ProjectRoot; BackupPath = $record.BackupPath
+                    DestinationPath = $record.Path; Original = $record.Original
+                    InstallMode = $entry.InstallMode; InstalledBytes = $entry.SourceBytes
+                    SourcePath = $entry.SourcePath
+                }
+                Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
+            }
         }
     }
+    if ($legacy) { Write-AgentInstructionResult $Plan }
 }
 
-Export-ModuleMember -Function Invoke-ConfigurationPlan
+Export-ModuleMember -Function Invoke-ConfigurationPlan, Remove-CommittedInstallationBackup

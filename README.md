@@ -147,6 +147,8 @@ By default, the installer refuses to overwrite a different file. Copy mode repla
 
 Destination parent directories must not be symbolic links, junctions, or other reparse points, even when they point inside the repository. The installer checks the destination before making changes and attempts to remove only items it created if installation fails. If rollback cannot be completed, it reports the remaining errors. Run it only when other processes are not concurrently changing the destination or exclusion file; path checks and filesystem operations are not atomic.
 
+When replacing a file, the installer keeps a sibling backup until installation commits. The installed copy is a new file: file identity, hard-link relationships, and file-specific permissions and metadata of the previous file are not preserved. If backup cleanup fails, the warning identifies the backup and provides a token for a verified retry while the module remains loaded in the same PowerShell session. After restarting PowerShell or reloading the module, inspect the backup manually; the installer does not automatically delete it. A terminated process is not automatically recovered.
+
 ## Running tests
 
 The regression suite requires PowerShell 7 or later, Git, and Pester 6.2 or later in the 6.x series. From the repository root, run:
