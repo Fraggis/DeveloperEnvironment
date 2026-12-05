@@ -70,7 +70,7 @@ function Get-ConfigurationReceiptPath {
 
 function Read-ConfigurationReceipt {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Configuration)
+    param([Parameter(Mandatory)][string]$Path, [string]$Configuration)
 
     $item = Get-ExistingItem $Path
     if ($null -eq $item) { return $null }
@@ -85,11 +85,13 @@ function Read-ConfigurationReceipt {
                 'schemaVersion', 'configuration', 'installationId', 'updatedUtc', 'files', 'directories'
             ) "Receipt '$Path'"
             if ($root['schemaVersion'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
-                $root['schemaVersion'].GetRawText() -cne '1') {
-                throw 'schemaVersion must be the supported integer 1.'
+                $root['schemaVersion'].GetRawText() -cnotin @('1', '2')) {
+                throw 'schemaVersion must be the supported integer 1 or 2.'
             }
+            $version = [int]$root['schemaVersion'].GetRawText()
             $name = Get-ReceiptString $root 'configuration' 'receipt'
-            if (-not [string]::Equals($name, $Configuration, [StringComparison]::OrdinalIgnoreCase)) {
+            if (-not [string]::IsNullOrEmpty($Configuration) -and
+                -not [string]::Equals($name, $Configuration, [StringComparison]::OrdinalIgnoreCase)) {
                 throw "configuration '$name' does not match '$Configuration'."
             }
             $id = Get-ReceiptString $root 'installationId' 'receipt'
@@ -109,13 +111,15 @@ function Read-ConfigurationReceipt {
                 $root['directories'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
                 throw 'files and directories must be arrays.'
             }
-            $comparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
-            $seen = [Collections.Generic.HashSet[string]]::new($comparer)
+            $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             $files = [Collections.Generic.List[object]]::new()
             $index = 0
             foreach ($entry in $root['files'].EnumerateArray()) {
                 $location = "files[$index]"
-                $fields = Get-ReceiptPropertyMap $entry @('destination', 'type', 'state') $location
+                $names = if ($version -eq 1) { @('destination', 'type', 'state') } else {
+                    @('destination', 'type', 'state', 'identity')
+                }
+                $fields = Get-ReceiptPropertyMap $entry $names $location
                 $destination = ConvertTo-ReceiptRelativePath (Get-ReceiptString $fields 'destination' $location) "$location.destination"
                 if (-not $seen.Add($destination)) { throw "$location.destination: duplicate path '$destination'." }
                 $type = Get-ReceiptString $fields 'type' $location
@@ -129,21 +133,39 @@ function Read-ConfigurationReceipt {
                     }
                 }
                 else { throw "$location.type: unsupported object type '$type'." }
-                $files.Add([pscustomobject]@{ Destination = $destination; Type = $type; State = $state })
+                $identity = if ($version -eq 2) {
+                    $value = Get-ReceiptString $fields 'identity' $location
+                    if ($value -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
+                    $value
+                } else { $null }
+                $files.Add([pscustomobject]@{
+                    Destination = $destination; Type = $type; State = $state; Identity = $identity
+                })
                 $index++
             }
-            $directories = [Collections.Generic.List[string]]::new()
+            $directories = [Collections.Generic.List[object]]::new()
             $index = 0
             foreach ($entry in $root['directories'].EnumerateArray()) {
-                if ($entry.ValueKind -ne [System.Text.Json.JsonValueKind]::String) {
-                    throw "directories[$index]: expected a string."
+                $location = "directories[$index]"
+                if ($version -eq 1) {
+                    if ($entry.ValueKind -ne [System.Text.Json.JsonValueKind]::String) {
+                        throw "${location}: expected a string."
+                    }
+                    $directory = ConvertTo-ReceiptRelativePath $entry.GetString() $location
+                    $value = $directory
                 }
-                $directory = ConvertTo-ReceiptRelativePath $entry.GetString() "directories[$index]"
+                else {
+                    $fields = Get-ReceiptPropertyMap $entry @('destination', 'identity') $location
+                    $directory = ConvertTo-ReceiptRelativePath (Get-ReceiptString $fields 'destination' $location) "$location.destination"
+                    $identity = Get-ReceiptString $fields 'identity' $location
+                    if ($identity -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
+                    $value = [pscustomobject]@{ Destination = $directory; Identity = $identity }
+                }
                 if (-not $seen.Add($directory)) { throw "directories[$index]: duplicate path '$directory'." }
-                $directories.Add($directory)
+                $directories.Add($value)
                 $index++
             }
-            $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+            $comparison = [StringComparison]::OrdinalIgnoreCase
             foreach ($file in $files) {
                 foreach ($other in $seen) {
                     if ($other.StartsWith($file.Destination + [IO.Path]::DirectorySeparatorChar, $comparison)) {
@@ -152,7 +174,8 @@ function Read-ConfigurationReceipt {
                 }
             }
             return [pscustomobject]@{
-                Path = $Path; OriginalBytes = $bytes; Configuration = $name; InstallationId = $id
+                Path = $Path; OriginalBytes = $bytes; SchemaVersion = $version
+                Configuration = $name; InstallationId = $id
                 UpdatedUtc = $timestamp; Files = $files.ToArray(); Directories = $directories.ToArray()
             }
         }
@@ -192,9 +215,14 @@ function Assert-ConfigurationReceiptState {
             }
         }
         else { throw "Receipt conflict: invalid object type at $path" }
+        if ($Receipt.SchemaVersion -eq 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $entry.Identity) {
+            throw "Receipt conflict: installed object identity has changed: $path"
+        }
     }
     foreach ($directory in $Receipt.Directories) {
-        $relative = ConvertTo-ReceiptRelativePath $directory 'receipt directory'
+        $relative = ConvertTo-ReceiptRelativePath $(if ($Receipt.SchemaVersion -eq 2) {
+            $directory.Destination
+        } else { $directory }) 'receipt directory'
         $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
         if (-not (Test-PathIsWithinDirectory -ParentPath $root -ChildPath $path)) {
             throw "Receipt directory escapes the project: $relative"
@@ -205,7 +233,162 @@ function Assert-ConfigurationReceiptState {
             ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Receipt conflict: installed directory is missing or unsafe: $path"
         }
+        if ($Receipt.SchemaVersion -eq 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $directory.Identity) {
+            throw "Receipt conflict: installed directory identity has changed: $path"
+        }
     }
 }
 
-Export-ModuleMember -Function Get-ConfigurationReceiptPath, Read-ConfigurationReceipt, Assert-ConfigurationReceiptState
+function Get-ConfigurationReceiptCatalog {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$ProjectRoot)
+
+    $probePath = Get-ConfigurationReceiptPath -ProjectRoot $ProjectRoot -Configuration '__catalog_probe__'
+    $directory = Split-Path -Parent $probePath
+    $item = Get-ExistingItem $directory
+    if ($null -eq $item) { return @() }
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Receipt directory must be a regular directory: $directory"
+    }
+
+    $receipts = [Collections.Generic.List[object]]::new()
+    foreach ($entry in @(Get-ChildItem -LiteralPath $directory -Force | Sort-Object Name)) {
+        if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $entry.Name -cnotmatch '^[0-9a-f]{64}\.json$') {
+            throw "Unexpected item in receipt directory '$directory': $($entry.Name). Inspect it manually before retrying."
+        }
+        $receipt = Read-ConfigurationReceipt -Path $entry.FullName
+        $expected = Get-ConfigurationReceiptPath -ProjectRoot $ProjectRoot -Configuration $receipt.Configuration
+        if (-not [string]::Equals($entry.FullName, $expected, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Receipt '$($entry.FullName)' is not stored under the expected configuration identity. Inspect it manually before retrying."
+        }
+        $receipts.Add($receipt)
+    }
+    foreach ($receipt in $receipts) {
+        if ($receipt.Files.Count -gt 0) {
+            Assert-ReceiptOwnershipAvailable -Catalog $receipts.ToArray() `
+                -Destinations @($receipt.Files | ForEach-Object { $_.Destination }) `
+                -Configuration $receipt.Configuration
+        }
+        foreach ($directory in $receipt.Directories) {
+            $path = if ($receipt.SchemaVersion -eq 1) { $directory } else { $directory.Destination }
+            foreach ($other in $receipts) {
+                if ($other.Configuration -ieq $receipt.Configuration) { continue }
+                foreach ($otherDirectory in $other.Directories) {
+                    $otherPath = if ($other.SchemaVersion -eq 1) { $otherDirectory } else { $otherDirectory.Destination }
+                    if ([string]::Equals($path, $otherPath, [StringComparison]::OrdinalIgnoreCase)) {
+                        throw "Receipt ownership conflict: directory '$path' is claimed by '$($receipt.Configuration)' and '$($other.Configuration)'."
+                    }
+                }
+            }
+        }
+    }
+    return $receipts.ToArray()
+}
+
+function Get-ReceiptObjectIdentity {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not $IsWindows) {
+        throw 'Reliable receipt object identity is currently available only on Windows.'
+    }
+    if ($null -eq ('DeveloperEnvironment.ReceiptFileIdentity' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace DeveloperEnvironment {
+    public static class ReceiptFileIdentity {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileTime {
+            public uint Low;
+            public uint High;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileInformation {
+            public uint Attributes;
+            public FileTime CreationTime;
+            public FileTime LastAccessTime;
+            public FileTime LastWriteTime;
+            public uint VolumeSerialNumber;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+            public uint NumberOfLinks;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(
+            string path, uint access, uint share, IntPtr security, uint creation,
+            uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(
+            SafeFileHandle handle, out FileInformation information);
+
+        public static string Read(string path) {
+            const uint FileReadAttributes = 0x80;
+            const uint ShareReadWriteDelete = 0x7;
+            const uint OpenExisting = 3;
+            const uint BackupSemantics = 0x02000000;
+            const uint OpenReparsePoint = 0x00200000;
+            using (SafeFileHandle handle = CreateFileW(path, FileReadAttributes, ShareReadWriteDelete,
+                    IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero)) {
+                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+                FileInformation info;
+                if (!GetFileInformationByHandle(handle, out info))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if ((info.FileIndexHigh == 0 && info.FileIndexLow == 0) ||
+                    (info.CreationTime.High == 0 && info.CreationTime.Low == 0))
+                    throw new InvalidOperationException("The filesystem did not provide a usable file identifier and creation time.");
+                return String.Format("{0:x8}{1:x8}{2:x8}{3:x8}{4:x8}",
+                    info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow,
+                    info.CreationTime.High, info.CreationTime.Low);
+            }
+        }
+    }
+}
+'@
+    }
+    try { return [DeveloperEnvironment.ReceiptFileIdentity]::Read([IO.Path]::GetFullPath($Path)) }
+    catch { throw "Cannot establish receipt object identity at '$Path': $($_.Exception.Message)" }
+}
+
+function Assert-ReceiptOwnershipAvailable {
+    [CmdletBinding()]
+    param(
+        [AllowEmptyCollection()][object[]]$Catalog,
+        [Parameter(Mandatory)][string[]]$Destinations,
+        [string]$Configuration
+    )
+
+    $separator = [IO.Path]::DirectorySeparatorChar
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    foreach ($receipt in $Catalog) {
+        if (-not [string]::IsNullOrEmpty($Configuration) -and
+            [string]::Equals($receipt.Configuration, $Configuration, $comparison)) { continue }
+        foreach ($destination in $Destinations) {
+            foreach ($file in $receipt.Files) {
+                if ([string]::Equals($destination, $file.Destination, $comparison) -or
+                    $destination.StartsWith("$($file.Destination)$separator", $comparison) -or
+                    $file.Destination.StartsWith("$destination$separator", $comparison)) {
+                    throw "Receipt ownership conflict: '$destination' overlaps configuration '$($receipt.Configuration)' at '$($file.Destination)'."
+                }
+            }
+            foreach ($directory in $receipt.Directories) {
+                $path = if ($receipt.SchemaVersion -eq 1) { $directory } else { $directory.Destination }
+                if ([string]::Equals($destination, $path, $comparison) -or
+                    $path.StartsWith("$destination$separator", $comparison)) {
+                    throw "Receipt ownership conflict: '$destination' overlaps a directory owned by configuration '$($receipt.Configuration)' at '$path'."
+                }
+            }
+        }
+    }
+}
+
+Export-ModuleMember -Function Get-ConfigurationReceiptPath, Read-ConfigurationReceipt, Assert-ConfigurationReceiptState, Get-ConfigurationReceiptCatalog, Get-ReceiptObjectIdentity, Assert-ReceiptOwnershipAvailable

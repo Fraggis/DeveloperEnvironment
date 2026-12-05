@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationPlan.psm1')
+Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
 $script:committedBackupCleanup = @{}
 
 function Invoke-TransactionCheckpoint {
@@ -86,6 +87,21 @@ function Write-AgentInstructionResult {
     Write-Host "Git exclude: $(ConvertTo-GitExcludePattern $entry.RelativePath)"
 }
 
+function Assert-CommittedBackupIdentity {
+    param($Cleanup)
+
+    if ($IsWindows) {
+        if ([string]::IsNullOrEmpty($Cleanup.BackupIdentity) -or
+            [string]::IsNullOrEmpty($Cleanup.InstalledIdentity)) {
+            throw 'Backup cleanup requires recorded filesystem identities.'
+        }
+        if ((Get-ReceiptObjectIdentity $Cleanup.BackupPath) -cne $Cleanup.BackupIdentity -or
+            (Get-ReceiptObjectIdentity $Cleanup.DestinationPath) -cne $Cleanup.InstalledIdentity) {
+            throw 'Backup or installed object identity changed; refusing cleanup.'
+        }
+    }
+}
+
 function Remove-CommittedInstallationBackup {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param([Parameter(Mandatory)][guid]$Token)
@@ -98,6 +114,7 @@ function Remove-CommittedInstallationBackup {
     $cleanup = $script:committedBackupCleanup[$key]
     Assert-SafeDestinationParent -RepositoryRoot $cleanup.ProjectRoot -Path $cleanup.DestinationPath
     Assert-TransactionFile -Path $cleanup.BackupPath -Expected $cleanup.Original
+    Assert-CommittedBackupIdentity $cleanup
     if ($cleanup.InstallMode -eq 'Copy') {
         Assert-TransactionFile -Path $cleanup.DestinationPath -Expected $cleanup.InstalledBytes
     }
@@ -107,6 +124,7 @@ function Remove-CommittedInstallationBackup {
     if (-not $PSCmdlet.ShouldProcess($cleanup.BackupPath, 'Remove committed installation backup')) { return }
     Assert-SafeDestinationParent -RepositoryRoot $cleanup.ProjectRoot -Path $cleanup.DestinationPath
     Assert-TransactionFile -Path $cleanup.BackupPath -Expected $cleanup.Original
+    Assert-CommittedBackupIdentity $cleanup
     if ($cleanup.InstallMode -eq 'Copy') {
         Assert-TransactionFile -Path $cleanup.DestinationPath -Expected $cleanup.InstalledBytes
     }
@@ -120,6 +138,7 @@ function Remove-CommittedInstallationBackup {
 function Undo-TransactionRecord {
     param($Record, [string]$ProjectRoot)
 
+    if ($null -ne $Record.PSObject.Properties['Root']) { $ProjectRoot = $Record.Root }
     Invoke-TransactionCheckpoint -Phase 'BeforeRollback' -Path $Record.Path
     switch ($Record.Kind) {
         'DirectoryMetadata' {
@@ -149,6 +168,10 @@ function Undo-TransactionRecord {
                 ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "Created directory changed: $($Record.Path)"
             }
+            if ($null -ne $Record.PSObject.Properties['Identity'] -and $null -ne $Record.Identity -and
+                (Get-ReceiptObjectIdentity $Record.Path) -cne $Record.Identity) {
+                throw "Created directory identity changed: $($Record.Path)"
+            }
             [IO.Directory]::Delete($Record.Path, $false)
         }
         'CreatedFile' {
@@ -159,6 +182,10 @@ function Undo-TransactionRecord {
             }
             else { $expected = $Record.Expected }
             Assert-TransactionFile -Path $Record.Path -Expected $expected
+            if ($null -ne $Record.PSObject.Properties['Identity'] -and $null -ne $Record.Identity -and
+                (Get-ReceiptObjectIdentity $Record.Path) -cne $Record.Identity) {
+                throw "Created file identity changed: $($Record.Path)"
+            }
             [IO.File]::Delete($Record.Path)
         }
         'CreatedLink' {
@@ -169,6 +196,10 @@ function Undo-TransactionRecord {
                 [string]$item.Target -cne $Record.Target) {
                 throw "Created symbolic link changed: $($Record.Path)"
             }
+            if ($null -ne $Record.PSObject.Properties['Identity'] -and $null -ne $Record.Identity -and
+                (Get-ReceiptObjectIdentity $Record.Path) -cne $Record.Identity) {
+                throw "Created symbolic link identity changed: $($Record.Path)"
+            }
             Remove-Item -LiteralPath $Record.Path -Force -Confirm:$false -WhatIf:$false
         }
         'Backup' {
@@ -177,6 +208,10 @@ function Undo-TransactionRecord {
                 throw "Destination occupied; refusing to restore backup: $($Record.Path)"
             }
             Assert-TransactionFile -Path $Record.BackupPath -Expected $Record.Original
+            if ($null -ne $Record.PSObject.Properties['Identity'] -and $null -ne $Record.Identity -and
+                (Get-ReceiptObjectIdentity $Record.BackupPath) -cne $Record.Identity) {
+                throw "Backup identity changed: $($Record.BackupPath)"
+            }
             [IO.File]::Move($Record.BackupPath, $Record.Path)
             Assert-TransactionFile -Path $Record.Path -Expected $Record.Original
         }
@@ -223,11 +258,78 @@ function Undo-TransactionRecord {
     }
 }
 
+function Get-TransactionReceiptContent {
+    param($Plan)
+
+    $files = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $directories = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $Plan.Receipt) {
+        foreach ($entry in $Plan.Receipt.Files) {
+            $files[$entry.Destination] = [ordered]@{
+                destination = $entry.Destination; type = $entry.Type
+                state = $entry.State; identity = $entry.Identity
+            }
+        }
+        foreach ($directory in $Plan.Receipt.Directories) {
+            $directories[$directory.Destination] = [ordered]@{
+                destination = $directory.Destination; identity = $directory.Identity
+            }
+        }
+    }
+    foreach ($entry in $Plan.Entries) {
+        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned) { continue }
+        $state = if ($entry.InstallMode -eq 'Copy') {
+            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                [IO.File]::ReadAllBytes($entry.DestinationPath))).ToLowerInvariant()
+        } else { [string](Get-ExistingItem $entry.DestinationPath).Target }
+        $files[$entry.RelativePath] = [ordered]@{
+            destination = $entry.RelativePath; type = $entry.InstallMode
+            state = $state; identity = Get-ReceiptObjectIdentity -Path $entry.DestinationPath
+        }
+    }
+    foreach ($directory in $Plan.Directories) {
+        $relative = [IO.Path]::GetRelativePath($Plan.ProjectRoot, $directory)
+        $directories[$relative] = [ordered]@{
+            destination = $relative; identity = Get-ReceiptObjectIdentity -Path $directory
+        }
+    }
+    $id = if ($null -ne $Plan.Receipt) { $Plan.Receipt.InstallationId } else { [guid]::NewGuid().ToString('D') }
+    $data = [ordered]@{
+        schemaVersion = 2
+        configuration = $Plan.Configuration
+        installationId = $id
+        updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+        files = @($files.Values | Sort-Object { $_.destination })
+        directories = @($directories.Values | Sort-Object { $_.destination })
+    }
+    return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
+}
+
+function Assert-ConfigurationPlanContract {
+    param($Plan)
+
+    $required = @('Entries', 'ReceiptCatalog')
+    if ($null -eq $Plan.PSObject.Properties['Kind'] -or $Plan.Kind -ne 'AgentInstruction') {
+        $required += @('Receipt', 'ReceiptPath', 'ReceiptRoot', 'ReceiptDirectories')
+    }
+    foreach ($name in $required) {
+        if ($null -eq $Plan.PSObject.Properties[$name]) {
+            throw "Incompatible configuration plan: missing '$name'. Restart PowerShell to load matching installer modules."
+        }
+    }
+    foreach ($entry in $Plan.Entries) {
+        if ($null -eq $entry.PSObject.Properties['ReceiptOwned'] -or $entry.ReceiptOwned -isnot [bool]) {
+            throw "Incompatible configuration plan: entry must contain a Boolean 'ReceiptOwned'. Restart PowerShell to load matching installer modules."
+        }
+    }
+}
+
 function Invoke-ConfigurationPlan {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     param([Parameter(Mandatory)]$Plan)
 
     $ErrorActionPreference = 'Stop'
+    Assert-ConfigurationPlanContract $Plan
     $legacy = $null -ne $Plan.PSObject.Properties['Kind'] -and $Plan.Kind -eq 'AgentInstruction'
     if ($legacy) {
         $current = New-AgentInstructionPlan -ProjectPath $Plan.ProjectRoot -InstructionFile $Plan.InstructionFile `
@@ -237,6 +339,7 @@ function Invoke-ConfigurationPlan {
         $current = New-ConfigurationPlan -ProjectPath $Plan.ProjectRoot -RepositoryRoot $Plan.RepositoryRoot `
             -Configuration $Plan.Configuration -Force:$Plan.Force
     }
+    Assert-ConfigurationPlanContract $current
     if (($Plan | ConvertTo-Json -Depth 20 -Compress) -cne
         ($current | ConvertTo-Json -Depth 20 -Compress)) {
         throw 'Configuration plan is stale or has been modified; create a new plan.'
@@ -257,7 +360,7 @@ function Invoke-ConfigurationPlan {
         else { Write-Host "Add Git exclusion: $pattern -> $($Plan.ExcludePath)" }
     }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
-        $Plan.NewExcludePatterns.Count -gt 0
+        $Plan.NewExcludePatterns.Count -gt 0 -or (-not $legacy -and $null -eq $Plan.Receipt)
     if (-not $hasChanges) {
         Assert-TransactionIgnored $Plan
         if ($legacy) { Write-AgentInstructionResult $Plan }
@@ -317,15 +420,24 @@ function Invoke-ConfigurationPlan {
             Invoke-TransactionCheckpoint -Phase 'BeforeDirectory' -Path $directory
             Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path (Join-Path $directory 'entry')
             if ($null -ne (Get-ExistingItem $directory)) { throw "Directory appeared after planning: $directory" }
-            $record = [pscustomobject]@{ Kind = 'Directory'; Path = $directory; Completed = $false }
+            $record = [pscustomobject]@{ Kind = 'Directory'; Path = $directory; Completed = $false; Identity = $null }
             $journal.Add($record)
             New-Item -ItemType Directory -Path $directory -Confirm:$false -WhatIf:$false | Out-Null
             $record.Completed = $true
+            if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $directory }
             Invoke-TransactionCheckpoint -Phase 'AfterDirectory' -Path $directory
         }
 
         foreach ($entry in $Plan.Entries) {
             Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $entry.DestinationPath
+            if (-not $legacy -and $entry.ReceiptOwned) {
+                $ownedEntry = @($Plan.Receipt.Files | Where-Object {
+                    [string]::Equals($_.Destination, $entry.RelativePath, [StringComparison]::OrdinalIgnoreCase)
+                })[0]
+                if ((Get-ReceiptObjectIdentity -Path $entry.DestinationPath) -cne $ownedEntry.Identity) {
+                    throw "Receipt conflict: installed object identity has changed: $($entry.DestinationPath)"
+                }
+            }
             if (-not (Test-BytesEqual ([IO.File]::ReadAllBytes($entry.SourcePath)) $entry.SourceBytes)) {
                 throw "Source changed after planning: $($entry.SourcePath)"
             }
@@ -355,10 +467,12 @@ function Invoke-ConfigurationPlan {
                     '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.backup'
                 )
                 [IO.File]::Move($entry.DestinationPath, $backup)
-                $journal.Add([pscustomobject]@{
+                $backupRecord = [pscustomobject]@{
                         Kind = 'Backup'; Path = $entry.DestinationPath
-                        BackupPath = $backup; Original = $entry.OriginalBytes
-                    })
+                        BackupPath = $backup; Original = $entry.OriginalBytes; Identity = $null
+                    }
+                $journal.Add($backupRecord)
+                if ($IsWindows) { $backupRecord.Identity = Get-ReceiptObjectIdentity $backup }
                 Assert-TransactionFile -Path $backup -Expected $entry.OriginalBytes
                 Invoke-TransactionCheckpoint -Phase 'AfterBackup' -Path $entry.DestinationPath
             }
@@ -372,7 +486,7 @@ function Invoke-ConfigurationPlan {
                     [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
                 $record = [pscustomobject]@{
                     Kind = 'CreatedFile'; Path = $entry.DestinationPath
-                    Stream = $stream; Expected = $entry.SourceBytes
+                    Stream = $stream; Expected = $entry.SourceBytes; Identity = $null
                 }
                 $journal.Add($record)
                 $firstLength = [int][Math]::Floor($entry.SourceBytes.Length / 2)
@@ -389,12 +503,13 @@ function Invoke-ConfigurationPlan {
                 Invoke-TransactionCheckpoint -Phase 'BeforeLink' -Path $entry.DestinationPath
                 $record = [pscustomobject]@{
                     Kind = 'CreatedLink'; Path = $entry.DestinationPath
-                    Target = $entry.SourcePath; Completed = $false
+                    Target = $entry.SourcePath; Completed = $false; Identity = $null
                 }
                 $journal.Add($record)
                 New-Item -ItemType SymbolicLink -Path $entry.DestinationPath -Target $entry.SourcePath `
                     -Confirm:$false -WhatIf:$false | Out-Null
                 $record.Completed = $true
+                if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $entry.DestinationPath }
                 Assert-TransactionLink -Path $entry.DestinationPath -Target $entry.SourcePath
                 Invoke-TransactionCheckpoint -Phase 'AfterLink' -Path $entry.DestinationPath
             }
@@ -405,10 +520,11 @@ function Invoke-ConfigurationPlan {
                 Invoke-TransactionCheckpoint -Phase 'BeforeDirectory' -Path $directory
                 if ($null -ne (Get-ExistingItem $directory)) { throw "Directory appeared after planning: $directory" }
                 $null = Get-MissingDirectory (Split-Path -Parent $directory)
-                $record = [pscustomobject]@{ Kind = 'Directory'; Path = $directory; Completed = $false }
+                $record = [pscustomobject]@{ Kind = 'Directory'; Path = $directory; Completed = $false; Identity = $null }
                 $journal.Add($record)
                 New-Item -ItemType Directory -Path $directory -Confirm:$false -WhatIf:$false | Out-Null
                 $record.Completed = $true
+                if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $directory }
                 Invoke-TransactionCheckpoint -Phase 'AfterDirectory' -Path $directory
             }
             Invoke-TransactionCheckpoint -Phase 'BeforeExclude' -Path $Plan.ExcludePath
@@ -461,7 +577,71 @@ function Invoke-ConfigurationPlan {
             if ($record.Kind -eq 'CreatedFile' -and $null -ne $record.Stream) {
                 try { $record.Stream.Dispose() }
                 finally { $record.Stream = $null }
+                if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $record.Path }
             }
+        }
+        if (-not $legacy) {
+            foreach ($directory in $Plan.ReceiptDirectories) {
+                Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path (Join-Path $directory 'entry')
+                if ($null -ne (Get-ExistingItem $directory)) { throw "Receipt directory appeared after planning: $directory" }
+                $record = [pscustomobject]@{
+                    Kind = 'Directory'; Path = $directory; Root = $Plan.ReceiptRoot; Completed = $false; Identity = $null
+                }
+                $journal.Add($record)
+                New-Item -ItemType Directory -Path $directory -Confirm:$false -WhatIf:$false | Out-Null
+                $record.Completed = $true
+                if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $directory }
+            }
+            $receiptBytes = Get-TransactionReceiptContent $Plan
+            $stage = Join-Path (Split-Path -Parent $Plan.ReceiptPath) (
+                '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.stage'
+            )
+            Invoke-TransactionCheckpoint -Phase 'BeforeReceiptStage' -Path $stage
+            Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path $stage
+            $stream = [IO.File]::Open($stage, [IO.FileMode]::CreateNew,
+                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $record = [pscustomobject]@{
+                Kind = 'CreatedFile'; Path = $stage; Root = $Plan.ReceiptRoot
+                Stream = $stream; Expected = $receiptBytes; Identity = $null
+            }
+            $journal.Add($record)
+            $stream.Write($receiptBytes, 0, $receiptBytes.Length)
+            $stream.Flush()
+            Invoke-TransactionCheckpoint -Phase 'DuringReceiptStage' -Path $stage
+            if (-not (Test-BytesEqual (Read-TransactionStream $stream) $receiptBytes)) {
+                throw "Receipt staging verification failed: $stage"
+            }
+            $stream.Dispose()
+            $record.Stream = $null
+            if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $stage }
+            Invoke-TransactionCheckpoint -Phase 'BeforeReceiptReplace' -Path $Plan.ReceiptPath
+            Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path $Plan.ReceiptPath
+            if ($null -ne $Plan.Receipt) {
+                Assert-TransactionFile -Path $Plan.ReceiptPath -Expected $Plan.Receipt.OriginalBytes
+                $backup = Join-Path (Split-Path -Parent $Plan.ReceiptPath) (
+                    '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.backup'
+                )
+                [IO.File]::Move($Plan.ReceiptPath, $backup)
+                $backupRecord = [pscustomobject]@{
+                    Kind = 'Backup'; Path = $Plan.ReceiptPath; Root = $Plan.ReceiptRoot
+                    BackupPath = $backup; Original = $Plan.Receipt.OriginalBytes; Receipt = $true
+                    InstalledBytes = $receiptBytes; Identity = $null
+                }
+                $journal.Add($backupRecord)
+                if ($IsWindows) { $backupRecord.Identity = Get-ReceiptObjectIdentity $backup }
+            }
+            elseif ($null -ne (Get-ExistingItem $Plan.ReceiptPath)) {
+                throw "Receipt appeared after planning: $($Plan.ReceiptPath)"
+            }
+            $null = $journal.Remove($record)
+            $journal.Add($record)
+            [IO.File]::Move($stage, $Plan.ReceiptPath)
+            $record.Path = $Plan.ReceiptPath
+            if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $record.Path }
+            Assert-TransactionFile -Path $Plan.ReceiptPath -Expected $receiptBytes
+            $writtenReceipt = Read-ConfigurationReceipt -Path $Plan.ReceiptPath -Configuration $Plan.Configuration
+            Assert-ConfigurationReceiptState -Receipt $writtenReceipt -ProjectRoot $Plan.ProjectRoot
+            Invoke-TransactionCheckpoint -Phase 'AfterReceiptReplace' -Path $Plan.ReceiptPath
         }
     }
     catch {
@@ -487,9 +667,26 @@ function Invoke-ConfigurationPlan {
     # Commit: all installation operations and verifications have completed.
     foreach ($record in $journal) {
         if ($record.Kind -eq 'Backup') {
+            $installedRecord = @($journal | Where-Object {
+                $_.Kind -in @('CreatedFile', 'CreatedLink') -and $_.Path -eq $record.Path
+            })
+            $installedIdentity = if ($installedRecord.Count -eq 1) { $installedRecord[0].Identity } else { $null }
+            $cleanupIdentity = [pscustomobject]@{
+                BackupPath = $record.BackupPath; DestinationPath = $record.Path
+                BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
+            }
             try {
                 Invoke-TransactionCheckpoint -Phase 'BeforeBackupCleanup' -Path $record.BackupPath
+                if ($null -ne $record.PSObject.Properties['Receipt']) {
+                    Assert-SafeDestinationParent -RepositoryRoot $record.Root -Path $record.Path
+                }
                 Assert-TransactionFile -Path $record.BackupPath -Expected $record.Original
+                Assert-CommittedBackupIdentity $cleanupIdentity
+                if ($null -ne $record.PSObject.Properties['Receipt']) {
+                    Assert-TransactionFile -Path $record.Path -Expected $record.InstalledBytes
+                    [IO.File]::Delete($record.BackupPath)
+                    continue
+                }
                 $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
                 if ($entry.InstallMode -eq 'Copy') {
                     Assert-TransactionFile -Path $record.Path -Expected $entry.SourceBytes
@@ -500,6 +697,17 @@ function Invoke-ConfigurationPlan {
                 [IO.File]::Delete($record.BackupPath)
             }
             catch {
+                if ($null -ne $record.PSObject.Properties['Receipt']) {
+                    $token = [guid]::NewGuid()
+                    $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
+                        ProjectRoot = $record.Root; BackupPath = $record.BackupPath
+                        DestinationPath = $record.Path; Original = $record.Original
+                        InstallMode = 'Copy'; InstalledBytes = $record.InstalledBytes; SourcePath = $null
+                        BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
+                    }
+                    Write-Warning "Installation committed, but receipt backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
+                    continue
+                }
                 $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
                 $token = [guid]::NewGuid()
                 $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
@@ -507,6 +715,7 @@ function Invoke-ConfigurationPlan {
                     DestinationPath = $record.Path; Original = $record.Original
                     InstallMode = $entry.InstallMode; InstalledBytes = $entry.SourceBytes
                     SourcePath = $entry.SourcePath
+                    BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
                 }
                 Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
             }

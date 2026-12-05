@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationManifest.psm1')
+Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
 
 function New-ConfigurationPlan {
     [CmdletBinding()]
@@ -15,10 +16,31 @@ function New-ConfigurationPlan {
 
     $ErrorActionPreference = 'Stop'
     $manifest = Get-ConfigurationManifest -RepositoryRoot $RepositoryRoot -Configuration $Configuration
+    if (-not $IsWindows) {
+        throw 'Configuration receipts require reliable filesystem object identities, currently supported only on Windows.'
+    }
     if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
         throw "Project directory does not exist: $ProjectPath"
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
+    $receipt = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
+    if ($receipt.Count -gt 1) { throw "Ambiguous receipts for configuration '$($manifest.Name)'." }
+    $receipt = if ($receipt.Count -eq 1) { $receipt[0] } else { $null }
+    if ($null -ne $receipt) {
+        if ($receipt.SchemaVersion -ne 2) {
+            throw "Receipt '$($receipt.Path)' lacks object identity and cannot authorize an update. Inspect it manually."
+        }
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
+    }
+    $ownershipPaths = @($manifest.Files | ForEach-Object { $_.Destination })
+    if ($null -ne $receipt) { $ownershipPaths += @($receipt.Files | ForEach-Object { $_.Destination }) }
+    Assert-ReceiptOwnershipAvailable -Catalog $catalog -Destinations $ownershipPaths -Configuration $manifest.Name
+    $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration $manifest.Name
+    $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
+    $receiptDirectories = if ($null -eq $receipt) {
+        @(Get-MissingDirectory (Split-Path -Parent $receiptPath))
+    } else { @() }
     $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     $comparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
     $directories = [Collections.Generic.HashSet[string]]::new($comparer)
@@ -37,6 +59,9 @@ function New-ConfigurationPlan {
 
         $sourceBytes = [IO.File]::ReadAllBytes($file.SourcePath)
         $item = Get-ExistingItem $destination
+        $owned = $null -ne $receipt -and @($receipt.Files | Where-Object {
+            [string]::Equals($_.Destination, $file.Destination, [StringComparison]::OrdinalIgnoreCase)
+        }).Count -gt 0
         $original = $null
         $action = if ($file.InstallMode -eq 'Copy') { 'CreateCopy' } else { 'CreateSymbolicLink' }
         if ($null -ne $item) {
@@ -48,7 +73,7 @@ function New-ConfigurationPlan {
                 if (Test-BytesEqual $sourceBytes $original) {
                     $action = 'Unchanged'
                 }
-                elseif ($Force) {
+                elseif ($Force -or $owned) {
                     $action = 'ReplaceCopy'
                 }
                 else {
@@ -70,7 +95,7 @@ function New-ConfigurationPlan {
                 $action = 'Unchanged'
             }
             elseif (-not $item.PSIsContainer -and
-                -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $Force) {
+                -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and ($Force -or $owned)) {
                 $original = [IO.File]::ReadAllBytes($destination)
                 $action = 'ReplaceWithSymbolicLink'
             }
@@ -90,7 +115,21 @@ function New-ConfigurationPlan {
                 SourceBytes = $sourceBytes
                 OriginalBytes = $original
                 ExcludeFromGit = $file.ExcludeFromGit
+                ReceiptOwned = $owned
             })
+    }
+
+    foreach ($directory in $directories) {
+        $relativeDirectory = [IO.Path]::GetRelativePath($root, $directory)
+        foreach ($other in $catalog) {
+            if ($other.Configuration -ieq $manifest.Name) { continue }
+            foreach ($ownedDirectory in $other.Directories) {
+                $ownedPath = if ($other.SchemaVersion -eq 1) { $ownedDirectory } else { $ownedDirectory.Destination }
+                if ([string]::Equals($relativeDirectory, $ownedPath, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Receipt ownership conflict: directory '$relativeDirectory' belongs to configuration '$($other.Configuration)'."
+                }
+            }
+        }
     }
 
     foreach ($entry in $entries) {
@@ -138,6 +177,11 @@ function New-ConfigurationPlan {
         ExcludeExisted = $null -ne $excludeItem
         ExcludeDirectories = $excludeDirectories
         NewExcludePatterns = $newPatterns.ToArray()
+        ReceiptPath = $receiptPath
+        ReceiptRoot = $receiptRoot
+        ReceiptDirectories = $receiptDirectories
+        Receipt = $receipt
+        ReceiptCatalog = $catalog
     }
 }
 
@@ -223,6 +267,8 @@ function New-AgentInstructionPlan {
         $projectRoot,
         $destinationPath
     )
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot)
+    Assert-ReceiptOwnershipAvailable -Catalog $catalog -Destinations @($relativeDestination)
 
     $destinationDirectory = Split-Path -Parent $destinationPath
     $destinationDirectories = @(Get-MissingDirectory $destinationDirectory)
@@ -338,6 +384,7 @@ function New-AgentInstructionPlan {
             SourceBytes = $sourceBytes
             OriginalBytes = $originalDestinationBytes
             ExcludeFromGit = $true
+            ReceiptOwned = $false
         })
         Directories = $destinationDirectories
         ExcludePath = $excludePath
@@ -345,6 +392,7 @@ function New-AgentInstructionPlan {
         ExcludeExisted = $null -ne $excludeItem
         ExcludeDirectories = @(if (-not $alreadyExcluded) { $excludeDirectories })
         NewExcludePatterns = @(if (-not $alreadyExcluded) { $excludePattern })
+        ReceiptCatalog = $catalog
     }
 }
 

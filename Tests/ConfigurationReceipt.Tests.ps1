@@ -57,7 +57,7 @@ Describe 'Configuration receipt validation' {
         @{ Case = 'invalid timestamp'; Change = 'time' }
     ) {
         switch ($Change) {
-            'version' { $receipt.schemaVersion = 2 }
+            'version' { $receipt.schemaVersion = 99 }
             'missing' { $receipt.Remove('installationId') }
             'type' { $receipt.files[0].type = 'Other' }
             'hash' { $receipt.files[0].state = 'not-a-hash' }
@@ -78,6 +78,76 @@ Describe 'Configuration receipt validation' {
     It 'rejects duplicate JSON properties' {
         [IO.File]::WriteAllText($receiptPath, '{"schemaVersion":1,"schemaVersion":1}')
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*duplicate property*'
+    }
+
+    It 'discovers valid receipts by configuration identity' {
+        [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
+        $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $repo)
+        $catalog.Count | Should -Be 1
+        $catalog[0].Configuration | Should -BeExactly 'Example'
+    }
+
+    It 'rejects a receipt stored under a different configuration identity' {
+        $otherPath = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration 'Other'
+        [IO.File]::WriteAllText($otherPath, ($receipt | ConvertTo-Json -Depth 6))
+        { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*expected configuration identity*'
+        Test-Path -LiteralPath $otherPath | Should -BeTrue
+    }
+
+    It 'rejects overlapping ownership already present in the catalog' {
+        [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
+        $receipt.configuration = 'Other'
+        $otherPath = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration 'Other'
+        [IO.File]::WriteAllText($otherPath, ($receipt | ConvertTo-Json -Depth 6))
+        { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*ownership conflict*'
+        Test-Path -LiteralPath $otherPath | Should -BeTrue
+    }
+
+    It 'rejects an invalid or unexpected catalog entry instead of ignoring it' {
+        [IO.File]::WriteAllText($receiptPath, '{')
+        { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*Invalid receipt*'
+        [IO.File]::Delete($receiptPath)
+        [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $receiptPath) 'unexpected.txt'), 'user data')
+        { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*Unexpected item*'
+    }
+
+    It 'rejects duplicate paths using Windows case and separator semantics' {
+        $receipt.files += @{ destination = 'NESTED\FILE.TXT'; type = 'Copy'; state = ('b' * 64) }
+        [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
+        { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*duplicate path*'
+    }
+
+    It 'distinguishes different filesystem objects with identical contents' {
+        if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Object identity is Windows-specific.'; return }
+        $first = Join-Path $repo 'first.txt'
+        $second = Join-Path $repo 'second.txt'
+        [IO.File]::WriteAllText($first, 'identical')
+        [IO.File]::WriteAllText($second, 'identical')
+        $identity = Get-ReceiptObjectIdentity -Path $first
+        $identity | Should -Match '^[0-9a-f]{40}$'
+        Get-ReceiptObjectIdentity -Path $first | Should -BeExactly $identity
+        Get-ReceiptObjectIdentity -Path $second | Should -Not -BeExactly $identity
+    }
+
+    It 'rejects a replacement object with identical contents in a version 2 receipt' {
+        if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Object identity is Windows-specific.'; return }
+        $file = Join-Path $repo 'file.txt'
+        $replacement = Join-Path $repo 'replacement.txt'
+        [IO.File]::WriteAllText($file, 'identical')
+        [IO.File]::WriteAllText($replacement, 'identical')
+        $receipt.schemaVersion = 2
+        $receipt.files = @(@{
+            destination = 'file.txt'; type = 'Copy'
+            state = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            identity = Get-ReceiptObjectIdentity -Path $file
+        })
+        $receipt.directories = @()
+        [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
+        $parsed = Read-ConfigurationReceipt -Path $receiptPath -Configuration Example
+        { Assert-ConfigurationReceiptState -Receipt $parsed -ProjectRoot $repo } | Should -Not -Throw
+        [IO.File]::Delete($file)
+        [IO.File]::Move($replacement, $file)
+        { Assert-ConfigurationReceiptState -Receipt $parsed -ProjectRoot $repo } | Should -Throw '*identity has changed*'
     }
 
     It 'verifies file contents and detects modification or deletion' {

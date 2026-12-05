@@ -2,8 +2,11 @@
 
 Describe 'Configuration execution' {
     BeforeAll {
+        Get-Module ConfigurationExecution, ConfigurationPlan, ConfigurationReceipt |
+            Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1')
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1')
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
 
@@ -123,6 +126,32 @@ Describe 'Configuration execution' {
         $before = Get-Snapshot $repo
         { Invoke-ConfigurationPlan $plan -Confirm:$false } | Should -Throw '*stale*'
         Get-Snapshot $repo | Should -BeExactly $before
+    }
+
+    It 'rejects a plan modified after planning without changing the filesystem' {
+        $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $plan.Entries[0].ReceiptOwned = $true
+        $before = Get-Snapshot $repo
+        { Invoke-ConfigurationPlan $plan -Confirm:$false } | Should -Throw '*stale*'
+        Get-Snapshot $repo | Should -BeExactly $before
+    }
+
+    It 'rejects an outdated planner result before executing any operation' {
+        $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $script:outdatedPlan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $script:outdatedPlan.Entries[0].PSObject.Properties.Remove('ReceiptOwned')
+        Mock -ModuleName ConfigurationExecution New-ConfigurationPlan { $script:outdatedPlan }
+        $before = Get-Snapshot $repo
+        { Invoke-ConfigurationPlan $plan -Confirm:$false } |
+            Should -Throw "*Incompatible configuration plan*ReceiptOwned*"
+        Get-Snapshot $repo | Should -BeExactly $before
+    }
+
+    It 'creates a legacy entry with the shared ownership contract' {
+        $plan = New-AgentInstructionPlan $repo (Join-Path $package 'one.txt') 'legacy.txt'
+        $plan.Entries[0].ReceiptOwned | Should -BeFalse
+        Invoke-ConfigurationPlan $plan -Confirm:$false
+        [IO.File]::ReadAllText((Join-Path $repo 'legacy.txt')) | Should -BeExactly 'new one'
     }
 
     It 'rolls back when a tracked ignore rule negates the Git exclusion' {
@@ -392,5 +421,229 @@ Describe 'Configuration execution' {
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false
         (Get-Item -LiteralPath (Join-Path $repo 'nested\two.txt') -Force).LinkType | Should -Be 'SymbolicLink'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
+    }
+
+    It 'creates a receipt, repeats unchanged and updates a managed copy' {
+        New-Item -ItemType Directory -Path (Join-Path $repo 'nested') | Out-Null
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/deep/one.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        $receipt = Read-ConfigurationReceipt $receiptPath Example
+        $receipt.SchemaVersion | Should -Be 2
+        $receipt.Files.Count | Should -Be 1
+        $receipt.Files[0].Destination | Should -BeExactly 'nested\deep\one.txt'
+        $receipt.Directories.Count | Should -Be 1
+        $receipt.Directories[0].Destination | Should -BeExactly 'nested\deep'
+        { Assert-ConfigurationReceiptState $receipt $repo } | Should -Not -Throw
+        $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $before
+        [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        [IO.File]::ReadAllText((Join-Path $repo 'nested\deep\one.txt')) | Should -BeExactly 'updated source'
+        $updated = Read-ConfigurationReceipt $receiptPath Example
+        $updated.InstallationId | Should -BeExactly $receipt.InstallationId
+        { Assert-ConfigurationReceiptState $updated $repo } | Should -Not -Throw
+        [IO.File]::ReadAllText((Join-Path $repo 'unrelated.txt')) | Should -BeExactly 'leave alone'
+    }
+
+    It 'never claims an identical pre-existing file or its pre-existing directory' {
+        New-Item -ItemType Directory -Path (Join-Path $repo 'nested') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $repo 'nested\one.txt'), 'new one')
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/one.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example
+        $receipt.Files.Count | Should -Be 0
+        $receipt.Directories.Count | Should -Be 0
+    }
+
+    It 'preserves a modified managed file even with Force' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $file = Join-Path $repo 'managed.txt'
+        [IO.File]::WriteAllText($file, 'user edit')
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*has changed*'
+        [IO.File]::ReadAllText($file) | Should -BeExactly 'user edit'
+    }
+
+    It 'prevents another configuration and the legacy interface from claiming an owned file' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/owned.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $other = Join-Path $packageRoot 'other'
+        New-Item -ItemType Directory -Path $other | Out-Null
+        [IO.File]::WriteAllText((Join-Path $other 'source.txt'), 'other')
+        @{
+            schemaVersion = 1; name = 'Other'; description = 'Other'
+            files = @(@{ source = 'source.txt'; destination = 'NESTED/OWNED.TXT' })
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $other 'configuration.json') -Encoding utf8
+        { New-ConfigurationPlan $repo $packageRoot Other -Force } | Should -Throw '*ownership conflict*'
+        { New-AgentInstructionPlan $repo (Join-Path $other 'source.txt') 'nested\owned.txt' -Force } |
+            Should -Throw '*ownership conflict*'
+        [IO.File]::ReadAllText((Join-Path $repo 'nested\owned.txt')) | Should -BeExactly 'new one'
+    }
+
+    It 'rolls back a new receipt and installed file after failure at <Phase>' -ForEach @(
+        @{ Phase = 'BeforeReceiptStage' }
+        @{ Phase = 'DuringReceiptStage' }
+        @{ Phase = 'BeforeReceiptReplace' }
+        @{ Phase = 'AfterReceiptReplace' }
+    ) {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/one.txt' })
+        $script:receiptFailurePhase = $Phase
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'injected receipt failure'
+        } -ParameterFilter { $Phase -eq $script:receiptFailurePhase }
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        $before = Get-Snapshot $repo
+        { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+            Should -Throw '*injected receipt failure*'
+        Get-Snapshot $repo | Should -BeExactly $before
+        Test-Path -LiteralPath $receiptPath | Should -BeFalse
+    }
+
+    It 'restores the previous receipt and managed file after receipt replacement fails' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'injected receipt failure'
+        } -ParameterFilter { $Phase -eq 'AfterReceiptReplace' }
+        { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+            Should -Throw '*injected receipt failure*'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        [IO.File]::ReadAllText((Join-Path $repo 'managed.txt')) | Should -BeExactly 'new one'
+        { Assert-ConfigurationReceiptState (Read-ConfigurationReceipt $receiptPath Example) $repo } | Should -Not -Throw
+    }
+
+    It 'refuses a replaced object even if the contents are identical' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $file = Join-Path $repo 'managed.txt'
+        $replacement = Join-Path $repo 'replacement.txt'
+        [IO.File]::WriteAllText($replacement, 'new one')
+        [IO.File]::Delete($file)
+        [IO.File]::Move($replacement, $file)
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*identity has changed*'
+        [IO.File]::ReadAllText($file) | Should -BeExactly 'new one'
+    }
+
+    It 'rejects a <Type> receipt without overwriting existing files even with Force' -ForEach @(
+        @{ Type = 'malformed'; Contents = '{' }
+        @{ Type = 'unsupported'; Contents = '{"schemaVersion":999,"configuration":"Example","installationId":"00000000-0000-0000-0000-000000000001","updatedUtc":"2026-01-01T00:00:00.0000000+00:00","files":[],"directories":[]}' }
+    ) {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'existing.txt' })
+        $path = Get-ConfigurationReceiptPath $repo Example
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        [IO.File]::WriteAllText($path, $Contents)
+        $before = Get-Snapshot $repo
+        $installer = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
+        { & $installer -ProjectPath $repo -RepositoryRoot $packageRoot -Configuration Example -Force -Confirm:$false } |
+            Should -Throw '*Invalid receipt*'
+        Get-Snapshot $repo | Should -BeExactly $before
+        [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'original'
+        [IO.File]::ReadAllText($path) | Should -BeExactly $Contents
+    }
+
+    It 'keeps ownership of previously installed files removed from the manifest' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'one.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Write-ExecutionManifest @(@{ source = 'two.txt'; destination = 'two.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example
+        $receipt.Files.Destination | Should -Contain 'one.txt'
+        $receipt.Files.Destination | Should -Contain 'two.txt'
+        [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
+    }
+
+    It 'runs the configuration script and keeps WhatIf read-only' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'one.txt' })
+        $scriptPath = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
+        & $scriptPath -ProjectPath $repo -RepositoryRoot $packageRoot -Configuration Example -WhatIf
+        Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $repo 'one.txt') | Should -BeFalse
+        & $scriptPath -ProjectPath $repo -RepositoryRoot $packageRoot -Configuration Example -Confirm:$false
+        Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeTrue
+        [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
+    }
+
+    It 'preserves a committed receipt backup and allows a verified cleanup retry' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        $script:receiptDirectory = Split-Path -Parent $receiptPath
+        [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'injected receipt backup cleanup failure'
+        } -ParameterFilter { $Phase -eq 'BeforeBackupCleanup' -and (Split-Path -Parent $Path) -eq $script:receiptDirectory }
+        $warnings = @()
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) `
+            -Confirm:$false -WarningVariable warnings
+        $backup = @(Get-ChildItem -LiteralPath $script:receiptDirectory -Filter '*.backup')
+        $backup.Count | Should -Be 1
+        ($warnings -join ' ') | Should -Match 'committed.*receipt backup cleanup failed'
+        $tokenMatch = [regex]::Match(($warnings -join ' '), '-Token ([0-9a-f-]{36})')
+        $tokenMatch.Success | Should -BeTrue
+        Remove-CommittedInstallationBackup -Token ([guid]$tokenMatch.Groups[1].Value) -Confirm:$false
+        Test-Path -LiteralPath $backup[0].FullName | Should -BeFalse
+        { Assert-ConfigurationReceiptState (Read-ConfigurationReceipt $receiptPath Example) $repo } | Should -Not -Throw
+    }
+
+    It 'does not delete an unexpected same-content object during rollback' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        $script:managedFile = Join-Path $repo 'managed.txt'
+        $script:replacementFile = Join-Path $repo 'replacement.txt'
+        $script:movedFile = Join-Path $repo 'original-installed.txt'
+        [IO.File]::WriteAllText($script:replacementFile, 'new one')
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            [IO.File]::Move($script:managedFile, $script:movedFile)
+            [IO.File]::Move($script:replacementFile, $script:managedFile)
+            throw 'injected replacement before rollback'
+        } -ParameterFilter { $Phase -eq 'AfterReceiptReplace' }
+        $caught = $null
+        try { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false }
+        catch { $caught = $_ }
+        $caught.Exception.Message | Should -Match 'Rollback failed.*identity changed'
+        [IO.File]::ReadAllText($script:managedFile) | Should -BeExactly 'new one'
+        [IO.File]::ReadAllText($script:movedFile) | Should -BeExactly 'new one'
+    }
+
+    It 'rejects a stale receipt plan and treats an absent receipt as unowned' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $plan = New-ConfigurationPlan $repo $packageRoot Example
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        [IO.File]::WriteAllText($receiptPath, '{')
+        { Invoke-ConfigurationPlan $plan -Confirm:$false } | Should -Throw '*Invalid receipt*'
+        [IO.File]::ReadAllText((Join-Path $repo 'managed.txt')) | Should -BeExactly 'new one'
+        [IO.File]::Delete($receiptPath)
+        $path = Join-Path $repo 'managed.txt'
+        [IO.File]::Delete($path)
+        $plan = New-ConfigurationPlan $repo $packageRoot Example
+        $plan.Entries[0].Action | Should -BeExactly 'CreateCopy'
+    }
+
+    It 'detects a deleted managed object when its receipt is still present' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        [IO.File]::Delete((Join-Path $repo 'managed.txt'))
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*missing*'
+    }
+
+    It 'refuses to replace an installed symbolic link when its manifest changes' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt'; installMode = 'SymbolicLink' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example
+        $receipt.Files[0].Type | Should -BeExactly 'SymbolicLink'
+        { Assert-ConfigurationReceiptState $receipt $repo } | Should -Not -Throw
+        Write-ExecutionManifest @(@{ source = 'two.txt'; destination = 'managed.txt' })
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*not a regular file*'
+        (Get-Item -LiteralPath (Join-Path $repo 'managed.txt') -Force).LinkType | Should -BeExactly 'SymbolicLink'
     }
 }

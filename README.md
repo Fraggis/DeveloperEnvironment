@@ -45,6 +45,49 @@ This provides several benefits:
 
 The target project must support the instruction file's format and location. For GitHub Copilot, this normally means placing the file under `.github/instructions/`.
 
+## Installing a configuration
+
+The configuration installer currently requires Windows, PowerShell 7, Git, and a filesystem that provides usable file identifiers. The legacy instruction installer remains available separately.
+
+Place packages in a directory of your choice. Each package is a directory containing `configuration.json` and its source files. For example:
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Example",
+  "description": "Local development settings",
+  "files": [
+    { "source": "settings.json", "destination": ".vscode/settings.json", "installMode": "Copy" }
+  ]
+}
+```
+
+Paths are relative to the package and target Git worktree respectively. Modes are `Copy` and `SymbolicLink`; `installMode` defaults to `Copy`. `excludeFromGit` defaults to `true` and may be set to `false` per file.
+
+```powershell
+.\Scripts\Install-Configuration.ps1 `
+    -ProjectPath "<project-directory>" `
+    -RepositoryRoot "<configuration-repository-directory>" `
+    -Configuration "Example" `
+    -WhatIf
+```
+
+Remove `-WhatIf` to install. Repeat the command to update managed copies after changing package files. An unchanged installation is left untouched. If a previously managed file is missing, modified, or replaced with another filesystem object, installation stops even with `-Force`; inspect the file and receipt before resolving the conflict manually.
+
+Existing identical files or links are not claimed. A different unowned regular file is replaced only with explicit `-Force` authorization; the resulting new object is then managed. Existing symlinks are never replaced. Configuration ownership conflicts are rejected, including when using the legacy installer.
+
+### Installation receipts
+
+Receipts live in the per-worktree Git directory under `developer-environment\receipts\`, named by the SHA-256 hash of the uppercase configuration name. Use `git rev-parse --absolute-git-dir` in the worktree to locate that directory. Linked worktrees have separate receipts.
+
+Receipt schema version 2 records `schemaVersion`, `configuration`, `installationId`, `updatedUtc`, `files`, and `directories`. Each owned file records its relative `destination`, `type`, `state` (SHA-256 for copies or the literal target for links), and `identity`. Each installer-created directory records its relative `destination` and `identity`. The Windows identity combines volume serial number, file index, and creation time; a filesystem that does not supply usable values is refused. The identity and state are verified together, not just the file contents. A version 1 receipt can be inspected but cannot authorize an update because it lacks identity.
+
+Filesystem identifiers can be reused and timestamps can be manipulated. Receipts are not a security boundary against another process deliberately changing the worktree or receipt data.
+
+Planning validates the receipt catalog and checks for overlapping ownership using case-insensitive Windows path semantics. Missing receipts do not grant ownership. Invalid, misplaced, or unsupported receipts stop installation and must be inspected manually; they are not silently recreated. A file removed from the manifest remains recorded and is not deleted.
+
+Receipt changes are staged and journaled with file changes. A handled failure rolls them back together; backups are cleaned only after commit. If cleanup fails, the warning identifies the backup and provides a verified retry token for the current PowerShell session. After restarting, inspect the backup manually. Process interruption is not recovered automatically, and concurrent filesystem changes are not safe.
+
 ## Installing an instruction
 
 The installer requires PowerShell 7 or later and Git. Run it from this repository's root directory.
@@ -157,6 +200,8 @@ The regression suite requires PowerShell 7 or later, Git, and Pester 6.2 or late
 Import-Module Pester -MinimumVersion 6.2.0 -MaximumVersion 6.99.99
 Invoke-Pester -Path .\Tests -Output Detailed
 ```
+
+After updating installer modules on disk, start a new PowerShell session before running the installer or tests. PowerShell can retain older module definitions in a long-lived session; an incompatible plan is rejected rather than executed.
 
 Each `Install-AgentInstruction.*.Tests.ps1` file can also be run by passing its path to `Invoke-Pester`. The shared temporary repository, filesystem fixture, and snapshot helpers are under `Tests\TestHelpers\`.
 
