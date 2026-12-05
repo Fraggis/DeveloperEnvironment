@@ -305,6 +305,37 @@ function Get-TransactionReceiptContent {
     return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
 }
 
+function Get-TransactionBackupAssociation {
+    param([Parameter(Mandatory)][Collections.Generic.List[object]]$Journal)
+
+    $associations = [Collections.Generic.List[object]]::new()
+    $comparison = if ($IsWindows) {
+        [StringComparison]::OrdinalIgnoreCase
+    } else {
+        [StringComparison]::Ordinal
+    }
+    foreach ($backup in @($Journal | Where-Object Kind -eq 'Backup')) {
+        $associatedEntries = @($Journal | Where-Object {
+            $_.Kind -in @('CreatedFile', 'CreatedLink') -and
+            [string]::Equals($_.Path, $backup.Path, $comparison)
+        })
+        if ($associatedEntries.Count -ne 1) {
+            throw "Transaction journal integrity failure: backup '$($backup.BackupPath)' must have exactly one corresponding installed object at '$($backup.Path)'; found $($associatedEntries.Count)."
+        }
+        if ($IsWindows -and [string]::IsNullOrWhiteSpace($backup.Identity)) {
+            throw "Transaction journal integrity failure: backup object identity is missing for '$($backup.BackupPath)'."
+        }
+        if ($IsWindows -and [string]::IsNullOrWhiteSpace($associatedEntries[0].Identity)) {
+            throw "Transaction journal integrity failure: installed object identity is missing for '$($backup.Path)'."
+        }
+        $associations.Add([pscustomobject]@{
+            Backup = $backup
+            Installed = $associatedEntries[0]
+        })
+    }
+    return $associations.ToArray()
+}
+
 function Assert-ConfigurationPlanContract {
     param($Plan)
 
@@ -643,6 +674,7 @@ function Invoke-ConfigurationPlan {
             Assert-ConfigurationReceiptState -Receipt $writtenReceipt -ProjectRoot $Plan.ProjectRoot
             Invoke-TransactionCheckpoint -Phase 'AfterReceiptReplace' -Path $Plan.ReceiptPath
         }
+        $backupAssociations = @(Get-TransactionBackupAssociation -Journal $journal)
     }
     catch {
         $failure = $_
@@ -665,60 +697,56 @@ function Invoke-ConfigurationPlan {
     }
 
     # Commit: all installation operations and verifications have completed.
-    foreach ($record in $journal) {
-        if ($record.Kind -eq 'Backup') {
-            $installedRecord = @($journal | Where-Object {
-                $_.Kind -in @('CreatedFile', 'CreatedLink') -and $_.Path -eq $record.Path
-            })
-            $installedIdentity = if ($installedRecord.Count -eq 1) { $installedRecord[0].Identity } else { $null }
-            $cleanupIdentity = [pscustomobject]@{
-                BackupPath = $record.BackupPath; DestinationPath = $record.Path
-                BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
+    foreach ($association in $backupAssociations) {
+        $record = $association.Backup
+        $installedIdentity = $association.Installed.Identity
+        $cleanupIdentity = [pscustomobject]@{
+            BackupPath = $record.BackupPath; DestinationPath = $record.Path
+            BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
+        }
+        try {
+            Invoke-TransactionCheckpoint -Phase 'BeforeBackupCleanup' -Path $record.BackupPath
+            if ($null -ne $record.PSObject.Properties['Receipt']) {
+                Assert-SafeDestinationParent -RepositoryRoot $record.Root -Path $record.Path
             }
-            try {
-                Invoke-TransactionCheckpoint -Phase 'BeforeBackupCleanup' -Path $record.BackupPath
-                if ($null -ne $record.PSObject.Properties['Receipt']) {
-                    Assert-SafeDestinationParent -RepositoryRoot $record.Root -Path $record.Path
-                }
-                Assert-TransactionFile -Path $record.BackupPath -Expected $record.Original
-                Assert-CommittedBackupIdentity $cleanupIdentity
-                if ($null -ne $record.PSObject.Properties['Receipt']) {
-                    Assert-TransactionFile -Path $record.Path -Expected $record.InstalledBytes
-                    [IO.File]::Delete($record.BackupPath)
-                    continue
-                }
-                $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
-                if ($entry.InstallMode -eq 'Copy') {
-                    Assert-TransactionFile -Path $record.Path -Expected $entry.SourceBytes
-                }
-                else {
-                    Assert-TransactionLink -Path $record.Path -Target $entry.SourcePath
-                }
+            Assert-TransactionFile -Path $record.BackupPath -Expected $record.Original
+            Assert-CommittedBackupIdentity $cleanupIdentity
+            if ($null -ne $record.PSObject.Properties['Receipt']) {
+                Assert-TransactionFile -Path $record.Path -Expected $record.InstalledBytes
                 [IO.File]::Delete($record.BackupPath)
+                continue
             }
-            catch {
-                if ($null -ne $record.PSObject.Properties['Receipt']) {
-                    $token = [guid]::NewGuid()
-                    $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
-                        ProjectRoot = $record.Root; BackupPath = $record.BackupPath
-                        DestinationPath = $record.Path; Original = $record.Original
-                        InstallMode = 'Copy'; InstalledBytes = $record.InstalledBytes; SourcePath = $null
-                        BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
-                    }
-                    Write-Warning "Installation committed, but receipt backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
-                    continue
-                }
-                $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
+            $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
+            if ($entry.InstallMode -eq 'Copy') {
+                Assert-TransactionFile -Path $record.Path -Expected $entry.SourceBytes
+            }
+            else {
+                Assert-TransactionLink -Path $record.Path -Target $entry.SourcePath
+            }
+            [IO.File]::Delete($record.BackupPath)
+        }
+        catch {
+            if ($null -ne $record.PSObject.Properties['Receipt']) {
                 $token = [guid]::NewGuid()
                 $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
-                    ProjectRoot = $Plan.ProjectRoot; BackupPath = $record.BackupPath
+                    ProjectRoot = $record.Root; BackupPath = $record.BackupPath
                     DestinationPath = $record.Path; Original = $record.Original
-                    InstallMode = $entry.InstallMode; InstalledBytes = $entry.SourceBytes
-                    SourcePath = $entry.SourcePath
+                    InstallMode = 'Copy'; InstalledBytes = $record.InstalledBytes; SourcePath = $null
                     BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
                 }
-                Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
+                Write-Warning "Installation committed, but receipt backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
+                continue
             }
+            $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
+            $token = [guid]::NewGuid()
+            $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
+                ProjectRoot = $Plan.ProjectRoot; BackupPath = $record.BackupPath
+                DestinationPath = $record.Path; Original = $record.Original
+                InstallMode = $entry.InstallMode; InstalledBytes = $entry.SourceBytes
+                SourcePath = $entry.SourcePath
+                BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
+            }
+            Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
         }
     }
     if ($legacy) { Write-AgentInstructionResult $Plan }

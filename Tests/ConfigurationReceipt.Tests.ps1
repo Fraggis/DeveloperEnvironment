@@ -5,6 +5,23 @@ Describe 'Configuration receipt validation' {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
+
+        function Write-TestOwnershipReceipt {
+            param([string]$Configuration, [string[]]$Directories)
+
+            $receipt = @{
+                schemaVersion = 2
+                configuration = $Configuration
+                installationId = [guid]::NewGuid().ToString('D')
+                updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+                files = @()
+                directories = @($Directories | ForEach-Object {
+                    @{ destination = $_; identity = ('a' * 40) }
+                })
+            }
+            $path = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration $Configuration
+            [IO.File]::WriteAllText($path, ($receipt | ConvertTo-Json -Depth 6))
+        }
     }
 
     BeforeEach {
@@ -103,6 +120,18 @@ Describe 'Configuration receipt validation' {
         Test-Path -LiteralPath $otherPath | Should -BeTrue
     }
 
+    It 'rejects exact directory claims with Windows case-insensitive comparison' {
+        Write-TestOwnershipReceipt -Configuration 'One' -Directories @('Shared\Cache')
+        Write-TestOwnershipReceipt -Configuration 'Two' -Directories @('shared\cache')
+        { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*directory*already owned*'
+    }
+
+    It 'allows distinct ancestor and descendant directory ownership' {
+        Write-TestOwnershipReceipt -Configuration 'One' -Directories @('Shared')
+        Write-TestOwnershipReceipt -Configuration 'Two' -Directories @('Shared\Nested')
+        { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Not -Throw
+    }
+
     It 'rejects an invalid or unexpected catalog entry instead of ignoring it' {
         [IO.File]::WriteAllText($receiptPath, '{')
         { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*Invalid receipt*'
@@ -127,6 +156,12 @@ Describe 'Configuration receipt validation' {
         $identity | Should -Match '^[0-9a-f]{40}$'
         Get-ReceiptObjectIdentity -Path $first | Should -BeExactly $identity
         Get-ReceiptObjectIdentity -Path $second | Should -Not -BeExactly $identity
+        $directory = Join-Path $repo 'directory'
+        New-Item -ItemType Directory -Path $directory | Out-Null
+        $directoryIdentity = Get-ReceiptObjectIdentity -Path $directory
+        $directoryIdentity | Should -Match '^[0-9a-f]{40}$'
+        Get-ReceiptObjectIdentity -Path $directory | Should -BeExactly $directoryIdentity
+        Get-ReceiptObjectIdentity -Path $repo | Should -Not -BeExactly $directoryIdentity
     }
 
     It 'rejects a replacement object with identical contents in a version 2 receipt' {
@@ -197,6 +232,19 @@ Describe 'Configuration receipt validation' {
         { Assert-ConfigurationReceiptState -Receipt $parsed -ProjectRoot $repo } | Should -Throw '*has changed*'
         Remove-Item -LiteralPath $link -Force
         { Assert-ConfigurationReceiptState -Receipt $parsed -ProjectRoot $repo } | Should -Throw '*missing*'
+    }
+
+    It 'identifies a symbolic link object rather than its target' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        $target = Join-Path $caseDirectory 'link-target.txt'
+        $link = Join-Path $repo 'link-object.txt'
+        [IO.File]::WriteAllText($target, 'target')
+        Initialize-TestSymbolicLinkFixture -Path $link -Target $target
+        $linkIdentity = Get-ReceiptObjectIdentity -Path $link
+        $targetIdentity = Get-ReceiptObjectIdentity -Path $target
+        $linkIdentity | Should -Match '^[0-9a-f]{40}$'
+        $linkIdentity | Should -Not -BeExactly $targetIdentity
+        Get-ReceiptObjectIdentity -Path $link | Should -BeExactly $linkIdentity
     }
 
     It 'resolves a different receipt path in a linked worktree' {

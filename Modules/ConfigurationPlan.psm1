@@ -33,9 +33,6 @@ function New-ConfigurationPlan {
         }
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
     }
-    $ownershipPaths = @($manifest.Files | ForEach-Object { $_.Destination })
-    if ($null -ne $receipt) { $ownershipPaths += @($receipt.Files | ForEach-Object { $_.Destination }) }
-    Assert-ReceiptOwnershipAvailable -Catalog $catalog -Destinations $ownershipPaths -Configuration $manifest.Name
     $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration $manifest.Name
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
     $receiptDirectories = if ($null -eq $receipt) {
@@ -119,18 +116,13 @@ function New-ConfigurationPlan {
             })
     }
 
-    foreach ($directory in $directories) {
-        $relativeDirectory = [IO.Path]::GetRelativePath($root, $directory)
-        foreach ($other in $catalog) {
-            if ($other.Configuration -ieq $manifest.Name) { continue }
-            foreach ($ownedDirectory in $other.Directories) {
-                $ownedPath = if ($other.SchemaVersion -eq 1) { $ownedDirectory } else { $ownedDirectory.Destination }
-                if ([string]::Equals($relativeDirectory, $ownedPath, [StringComparison]::OrdinalIgnoreCase)) {
-                    throw "Receipt ownership conflict: directory '$relativeDirectory' belongs to configuration '$($other.Configuration)'."
-                }
-            }
-        }
-    }
+    $ownershipPaths = @($manifest.Files | ForEach-Object { $_.Destination })
+    if ($null -ne $receipt) { $ownershipPaths += @($receipt.Files | ForEach-Object { $_.Destination }) }
+    $plannedDirectories = @($directories | ForEach-Object {
+            [IO.Path]::GetRelativePath($root, $_)
+    })
+    Assert-ReceiptOwnershipAvailable -Catalog $catalog -Destinations $ownershipPaths `
+            -Directories $plannedDirectories -Configuration $manifest.Name
 
     foreach ($entry in $entries) {
         foreach ($source in $entries.SourcePath) {

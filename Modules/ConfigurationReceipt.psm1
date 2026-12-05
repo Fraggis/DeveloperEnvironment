@@ -265,23 +265,12 @@ function Get-ConfigurationReceiptCatalog {
         $receipts.Add($receipt)
     }
     foreach ($receipt in $receipts) {
-        if ($receipt.Files.Count -gt 0) {
-            Assert-ReceiptOwnershipAvailable -Catalog $receipts.ToArray() `
-                -Destinations @($receipt.Files | ForEach-Object { $_.Destination }) `
-                -Configuration $receipt.Configuration
-        }
-        foreach ($directory in $receipt.Directories) {
-            $path = if ($receipt.SchemaVersion -eq 1) { $directory } else { $directory.Destination }
-            foreach ($other in $receipts) {
-                if ($other.Configuration -ieq $receipt.Configuration) { continue }
-                foreach ($otherDirectory in $other.Directories) {
-                    $otherPath = if ($other.SchemaVersion -eq 1) { $otherDirectory } else { $otherDirectory.Destination }
-                    if ([string]::Equals($path, $otherPath, [StringComparison]::OrdinalIgnoreCase)) {
-                        throw "Receipt ownership conflict: directory '$path' is claimed by '$($receipt.Configuration)' and '$($other.Configuration)'."
-                    }
-                }
-            }
-        }
+        $directories = @($receipt.Directories | ForEach-Object {
+            if ($receipt.SchemaVersion -eq 1) { $_ } else { $_.Destination }
+        })
+        Assert-ReceiptOwnershipAvailable -Catalog $receipts.ToArray() `
+            -Destinations @($receipt.Files | ForEach-Object { $_.Destination }) `
+            -Directories $directories -Configuration $receipt.Configuration
     }
     return $receipts.ToArray()
 }
@@ -363,7 +352,8 @@ function Assert-ReceiptOwnershipAvailable {
     [CmdletBinding()]
     param(
         [AllowEmptyCollection()][object[]]$Catalog,
-        [Parameter(Mandatory)][string[]]$Destinations,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Destinations,
+        [AllowEmptyCollection()][string[]]$Directories = @(),
         [string]$Configuration
     )
 
@@ -385,6 +375,20 @@ function Assert-ReceiptOwnershipAvailable {
                 if ([string]::Equals($destination, $path, $comparison) -or
                     $path.StartsWith("$destination$separator", $comparison)) {
                     throw "Receipt ownership conflict: '$destination' overlaps a directory owned by configuration '$($receipt.Configuration)' at '$path'."
+                }
+            }
+        }
+        foreach ($directory in $Directories) {
+            foreach ($file in $receipt.Files) {
+                if ([string]::Equals($directory, $file.Destination, $comparison) -or
+                    $directory.StartsWith("$($file.Destination)$separator", $comparison)) {
+                    throw "Receipt ownership conflict: directory '$directory' overlaps file '$($file.Destination)' owned by configuration '$($receipt.Configuration)'."
+                }
+            }
+            foreach ($ownedDirectory in $receipt.Directories) {
+                $path = if ($receipt.SchemaVersion -eq 1) { $ownedDirectory } else { $ownedDirectory.Destination }
+                if ([string]::Equals($directory, $path, $comparison)) {
+                    throw "Receipt ownership conflict: directory '$directory' is already owned by configuration '$($receipt.Configuration)'."
                 }
             }
         }

@@ -11,11 +11,29 @@ Describe 'Configuration execution' {
         $script:suite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
 
         function Write-ExecutionManifest {
-            param([object[]]$Files)
+            param([object[]]$Files, [string]$Name = 'Example')
             $manifest = @{
-                schemaVersion = 1; name = 'Example'; description = 'Example'; files = $Files
+                schemaVersion = 1; name = $Name; description = $Name; files = $Files
             } | ConvertTo-Json -Depth 5
             [IO.File]::WriteAllText((Join-Path $package 'configuration.json'), $manifest)
+        }
+
+        function Write-TestOwnershipReceipt {
+            param([string]$Configuration, [string[]]$Directories)
+
+            $receipt = @{
+                schemaVersion = 2
+                configuration = $Configuration
+                installationId = [guid]::NewGuid().ToString('D')
+                updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+                files = @()
+                directories = @($Directories | ForEach-Object {
+                    @{ destination = $_; identity = ('a' * 40) }
+                })
+            }
+            $path = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration $Configuration
+            New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+            [IO.File]::WriteAllText($path, ($receipt | ConvertTo-Json -Depth 6))
         }
     }
 
@@ -482,6 +500,53 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText((Join-Path $repo 'nested\owned.txt')) | Should -BeExactly 'new one'
     }
 
+    It 'rejects exact owned directory claims during planning without changing project files' {
+        Write-TestOwnershipReceipt -Configuration 'One' -Directories @('Shared\Cache')
+        Write-TestOwnershipReceipt -Configuration 'Two' -Directories @('shared\cache')
+        $before = Get-Snapshot $repo
+        { New-ConfigurationPlan $repo $packageRoot Example } | Should -Throw '*directory*already owned*'
+        Get-Snapshot $repo | Should -BeExactly $before
+    }
+
+    It 'allows nested installations beneath another configuration owned directory' {
+        Write-ExecutionManifest -Name 'Example' -Files @(@{ source = 'one.txt'; destination = 'shared/root.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+
+        $other = Join-Path $packageRoot 'other'
+        New-Item -ItemType Directory -Path $other | Out-Null
+        [IO.File]::WriteAllText((Join-Path $other 'source.txt'), 'nested config')
+        @{
+            schemaVersion = 1; name = 'Other'; description = 'Other'
+            files = @(@{ source = 'source.txt'; destination = 'SHARED/nested/child.txt' })
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $other 'configuration.json') -Encoding utf8
+
+        $plan = New-ConfigurationPlan $repo $packageRoot Other
+        $plan.Directories | Should -Contain (Join-Path $repo 'SHARED\nested')
+        Invoke-ConfigurationPlan $plan -Confirm:$false
+        [IO.File]::ReadAllText((Join-Path $repo 'shared\nested\child.txt')) | Should -BeExactly 'nested config'
+        $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $repo)
+        $catalog.Count | Should -Be 2
+        { New-ConfigurationPlan $repo $packageRoot Example } | Should -Not -Throw
+    }
+
+    It 'allows multiple configurations to share pre-existing directories without claiming them' {
+        New-Item -ItemType Directory -Path (Join-Path $repo 'shared') | Out-Null
+        Write-ExecutionManifest -Name 'Example' -Files @(@{ source = 'one.txt'; destination = 'shared/one.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+
+        $other = Join-Path $packageRoot 'other'
+        New-Item -ItemType Directory -Path $other | Out-Null
+        [IO.File]::WriteAllText((Join-Path $other 'source.txt'), 'second config')
+        @{
+            schemaVersion = 1; name = 'Other'; description = 'Other'
+            files = @(@{ source = 'source.txt'; destination = 'shared/two.txt' })
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $other 'configuration.json') -Encoding utf8
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Other) -Confirm:$false
+        foreach ($receipt in Get-ConfigurationReceiptCatalog -ProjectRoot $repo) {
+            $receipt.Directories.Count | Should -Be 0
+        }
+    }
+
     It 'rolls back a new receipt and installed file after failure at <Phase>' -ForEach @(
         @{ Phase = 'BeforeReceiptStage' }
         @{ Phase = 'DuringReceiptStage' }
@@ -645,5 +710,63 @@ Describe 'Configuration execution' {
         Write-ExecutionManifest @(@{ source = 'two.txt'; destination = 'managed.txt' })
         { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*not a regular file*'
         (Get-Item -LiteralPath (Join-Path $repo 'managed.txt') -Force).LinkType | Should -BeExactly 'SymbolicLink'
+    }
+
+    It 'requires exactly one identity-bearing installed record for each backup' {
+        InModuleScope ConfigurationExecution {
+            $backup = [pscustomobject]@{
+                Kind = 'Backup'; Path = 'C:\project\file.txt'; BackupPath = 'C:\project\backup'
+                Identity = 'backup-identity'
+            }
+            $journal = [Collections.Generic.List[object]]::new()
+            $journal.Add($backup)
+            { Get-TransactionBackupAssociation -Journal $journal } |
+                Should -Throw '*exactly one corresponding installed object*found 0*'
+
+            $journal.Add([pscustomobject]@{
+                Kind = 'CreatedFile'; Path = 'C:\project\file.txt'; Identity = 'identity'
+            })
+            $association = Get-TransactionBackupAssociation -Journal $journal
+            $association.Count | Should -Be 1
+            [object]::ReferenceEquals($association[0].Backup, $backup) | Should -BeTrue
+            $association[0].Installed.Identity | Should -BeExactly 'identity'
+
+            $journal.Add([pscustomobject]@{
+                Kind = 'CreatedLink'; Path = 'C:\PROJECT\FILE.TXT'; Identity = 'another'
+            })
+            { Get-TransactionBackupAssociation -Journal $journal } |
+                Should -Throw '*exactly one corresponding installed object*found 2*'
+        }
+    }
+
+    It 'rejects a matching installed journal record without a usable identity' {
+        InModuleScope ConfigurationExecution {
+            $journal = [Collections.Generic.List[object]]::new()
+            $journal.Add([pscustomobject]@{
+                Kind = 'Backup'; Path = 'C:\project\file.txt'; BackupPath = 'C:\project\backup'
+                Identity = 'backup-identity'
+            })
+            $journal.Add([pscustomobject]@{
+                Kind = 'CreatedFile'; Path = 'C:\project\file.txt'; Identity = $null
+            })
+            { Get-TransactionBackupAssociation -Journal $journal } |
+                Should -Throw '*installed object identity is missing*'
+        }
+    }
+
+    It 'rejects a backup without a usable identity on Windows' {
+        if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Receipt object identity is Windows-specific.'; return }
+        InModuleScope ConfigurationExecution {
+            $journal = [Collections.Generic.List[object]]::new()
+            $journal.Add([pscustomobject]@{
+                Kind = 'Backup'; Path = 'C:\project\file.txt'; BackupPath = 'C:\project\backup'
+                Identity = $null
+            })
+            $journal.Add([pscustomobject]@{
+                Kind = 'CreatedFile'; Path = 'C:\project\file.txt'; Identity = 'installed-identity'
+            })
+            { Get-TransactionBackupAssociation -Journal $journal } |
+                Should -Throw '*backup object identity is missing*'
+        }
     }
 }
