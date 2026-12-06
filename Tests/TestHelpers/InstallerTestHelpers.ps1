@@ -10,9 +10,9 @@ function Initialize-InstallerTestSuite {
     }
 
     $root = Split-Path -Parent $TestsDirectory
-    $source = Join-Path $root 'llvm\llvm-test-verification.instructions.md'
+    $source = Join-Path $root 'Configurations\LLVM\.github\instructions\llvm-test-verification.instructions.md'
     $suite = [pscustomobject]@{
-        Installer                 = Join-Path $root 'Scripts\Install-AgentInstruction.ps1'
+        Installer                 = Join-Path $root 'Scripts\Install-DeveloperEnvironment.ps1'
         Source                    = $source
         SourceHash                = (Get-FileHash -LiteralPath $source).Hash
         PreviousGitConfigNoSystem = $env:GIT_CONFIG_NOSYSTEM

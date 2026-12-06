@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 
-Describe 'Install-AgentInstruction' {
+Describe 'Install-DeveloperEnvironment' {
     BeforeAll {
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:installerTestSuite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive

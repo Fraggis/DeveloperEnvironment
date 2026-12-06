@@ -76,7 +76,7 @@ function Get-TransactionDirectoryEntries {
     ) -join "`n"
 }
 
-function Write-AgentInstructionResult {
+function Write-DeveloperEnvironmentResult {
     param($Plan)
 
     $entry = $Plan.Entries[0]
@@ -340,7 +340,7 @@ function Assert-ConfigurationPlanContract {
     param($Plan)
 
     $required = @('Entries', 'ReceiptCatalog')
-    if ($null -eq $Plan.PSObject.Properties['Kind'] -or $Plan.Kind -ne 'AgentInstruction') {
+    if ($null -eq $Plan.PSObject.Properties['Kind'] -or $Plan.Kind -ne 'DeveloperEnvironment') {
         $required += @('Receipt', 'ReceiptPath', 'ReceiptRoot', 'ReceiptDirectories')
     }
     foreach ($name in $required) {
@@ -361,9 +361,9 @@ function Invoke-ConfigurationPlan {
 
     $ErrorActionPreference = 'Stop'
     Assert-ConfigurationPlanContract $Plan
-    $legacy = $null -ne $Plan.PSObject.Properties['Kind'] -and $Plan.Kind -eq 'AgentInstruction'
-    if ($legacy) {
-        $current = New-AgentInstructionPlan -ProjectPath $Plan.ProjectRoot -InstructionFile $Plan.InstructionFile `
+    $singleInstruction = $null -ne $Plan.PSObject.Properties['Kind'] -and $Plan.Kind -eq 'DeveloperEnvironment'
+    if ($singleInstruction) {
+        $current = New-DeveloperEnvironmentPlan -ProjectPath $Plan.ProjectRoot -InstructionFile $Plan.InstructionFile `
             -Destination $Plan.Destination -InstallMode $Plan.InstallMode -Force:$Plan.Force
     }
     else {
@@ -387,18 +387,18 @@ function Invoke-ConfigurationPlan {
         }
     }
     foreach ($pattern in $Plan.NewExcludePatterns) {
-        if ($legacy) { Write-Host "Add exclusion $pattern to $($Plan.ExcludePath)" }
+        if ($singleInstruction) { Write-Host "Add exclusion $pattern to $($Plan.ExcludePath)" }
         else { Write-Host "Add Git exclusion: $pattern -> $($Plan.ExcludePath)" }
     }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
-        $Plan.NewExcludePatterns.Count -gt 0 -or (-not $legacy -and $null -eq $Plan.Receipt)
+        $Plan.NewExcludePatterns.Count -gt 0 -or (-not $singleInstruction -and $null -eq $Plan.Receipt)
     if (-not $hasChanges) {
         Assert-TransactionIgnored $Plan
-        if ($legacy) { Write-AgentInstructionResult $Plan }
+        if ($singleInstruction) { Write-DeveloperEnvironmentResult $Plan }
         return
     }
     if (-not $PSCmdlet.ShouldProcess($Plan.ProjectRoot, "Install configuration $($Plan.Configuration)")) {
-        if ($legacy) { Write-Host 'Installation preview or cancellation completed; no changes were made.' }
+        if ($singleInstruction) { Write-Host 'Installation preview or cancellation completed; no changes were made.' }
         return
     }
 
@@ -461,7 +461,7 @@ function Invoke-ConfigurationPlan {
 
         foreach ($entry in $Plan.Entries) {
             Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $entry.DestinationPath
-            if (-not $legacy -and $entry.ReceiptOwned) {
+            if (-not $singleInstruction -and $entry.ReceiptOwned) {
                 $ownedEntry = @($Plan.Receipt.Files | Where-Object {
                     [string]::Equals($_.Destination, $entry.RelativePath, [StringComparison]::OrdinalIgnoreCase)
                 })[0]
@@ -611,7 +611,7 @@ function Invoke-ConfigurationPlan {
                 if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $record.Path }
             }
         }
-        if (-not $legacy) {
+        if (-not $singleInstruction) {
             foreach ($directory in $Plan.ReceiptDirectories) {
                 Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path (Join-Path $directory 'entry')
                 if ($null -ne (Get-ExistingItem $directory)) { throw "Receipt directory appeared after planning: $directory" }
@@ -749,7 +749,7 @@ function Invoke-ConfigurationPlan {
             Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
         }
     }
-    if ($legacy) { Write-AgentInstructionResult $Plan }
+    if ($singleInstruction) { Write-DeveloperEnvironmentResult $Plan }
 }
 
 Export-ModuleMember -Function Invoke-ConfigurationPlan, Remove-CommittedInstallationBackup

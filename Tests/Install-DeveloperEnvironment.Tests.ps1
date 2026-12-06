@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 
-Describe 'Install-AgentInstruction' {
+Describe 'Install-DeveloperEnvironment' {
     BeforeAll {
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:installerTestSuite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
@@ -51,11 +51,40 @@ Describe 'Install-AgentInstruction' {
             $preview = & $pwsh -NoProfile -NonInteractive -File $installer -ProjectPath $repo `
                 -InstructionFile $source -Destination 'new\nested\policy.md' -InstallMode $Mode -WhatIf 2>&1 | Out-String
             $LASTEXITCODE | Should -Be 0
+            $preview | Should -Match "Create$Mode"
             $preview | Should -Match ([regex]::Escape((Get-TestExclude $repo)))
             Get-Snapshot $repo | Should -BeExactly $before
         }
 
         It 'honors refused confirmation in <Mode> mode' -ForEach @(
+            @{ Mode = 'Copy' }
+            @{ Mode = 'SymbolicLink' }
+        ) {
+            $before = Get-Snapshot $repo
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = (Get-Process -Id $PID).Path
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $command = "& '$($installer.Replace("'", "''"))' -ProjectPath '$($repo.Replace("'", "''"))' " +
+                "-InstructionFile '$($source.Replace("'", "''"))' -Destination 'new\nested\policy.md' -InstallMode '$Mode' -Confirm"
+            foreach ($argument in @('-NoProfile', '-Command', $command)) { $start.ArgumentList.Add($argument) }
+            $process = [Diagnostics.Process]::Start($start)
+            try {
+                $process.StandardInput.WriteLine('N')
+                $process.StandardInput.Close()
+                $output = $process.StandardOutput.ReadToEnd()
+                $errors = $process.StandardError.ReadToEnd()
+                $process.WaitForExit()
+                $process.ExitCode | Should -Be 0 -Because $errors
+                $output | Should -Match 'cancellation completed'
+            }
+            finally { $process.Dispose() }
+            Get-Snapshot $repo | Should -BeExactly $before
+        }
+
+        It 'honors refused confirmation via -File in <Mode> mode' -ForEach @(
             @{ Mode = 'Copy' }
             @{ Mode = 'SymbolicLink' }
         ) {
@@ -77,11 +106,16 @@ Describe 'Install-AgentInstruction' {
                 $output = $process.StandardOutput.ReadToEnd()
                 $errors = $process.StandardError.ReadToEnd()
                 $process.WaitForExit()
-                $process.ExitCode | Should -Be 0 -Because $errors
-                $output | Should -Match 'cancellation completed'
+                $exitCode = $process.ExitCode
             }
             finally { $process.Dispose() }
             Get-Snapshot $repo | Should -BeExactly $before
+            if ($exitCode -ne 0 -and $errors -match '(?s)Exception calling "ShouldProcess".*Object reference not set') {
+                Set-ItResult -Skipped -Because 'This PowerShell host cannot prompt with redirected input when using -File.'
+                return
+            }
+            $exitCode | Should -Be 0 -Because $errors
+            $output | Should -Match 'cancellation completed'
         }
     }
     Context 'Preview and confirmation' {
@@ -99,7 +133,7 @@ Describe 'Install-AgentInstruction' {
             $before = Get-Snapshot $repo
             $pwsh = (Get-Process -Id $PID).Path
             $preview = & $pwsh -NoProfile -NonInteractive -File $installer -ProjectPath $repo `
-                -InstructionFile 'llvm\llvm-test-verification.instructions.md' -Destination '.\' -WhatIf 2>&1 | Out-String
+                -InstructionFile 'Configurations\LLVM\.github\instructions\llvm-test-verification.instructions.md' -Destination '.\' -WhatIf 2>&1 | Out-String
             $LASTEXITCODE | Should -Be 0
             $preview | Should -Match ([regex]::Escape($source))
             Get-Snapshot $repo | Should -BeExactly $before
@@ -113,10 +147,9 @@ Describe 'Install-AgentInstruction' {
             $start.RedirectStandardInput = $true
             $start.RedirectStandardOutput = $true
             $start.RedirectStandardError = $true
-            foreach ($argument in @('-NoProfile', '-File', $installer, '-ProjectPath', $repo,
-                    '-InstructionFile', $source, '-Destination', 'new\nested\policy.md', '-Confirm')) {
-                $start.ArgumentList.Add($argument)
-            }
+            $command = "& '$($installer.Replace("'", "''"))' -ProjectPath '$($repo.Replace("'", "''"))' " +
+                "-InstructionFile '$($source.Replace("'", "''"))' -Destination 'new\nested\policy.md' -Confirm"
+            foreach ($argument in @('-NoProfile', '-Command', $command)) { $start.ArgumentList.Add($argument) }
             $process = [Diagnostics.Process]::Start($start)
             try {
                 $process.StandardInput.WriteLine('N')

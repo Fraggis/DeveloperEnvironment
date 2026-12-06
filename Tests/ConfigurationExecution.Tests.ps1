@@ -165,11 +165,12 @@ Describe 'Configuration execution' {
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
-    It 'creates a legacy entry with the shared ownership contract' {
-        $plan = New-AgentInstructionPlan $repo (Join-Path $package 'one.txt') 'legacy.txt'
+    It 'creates a single-instruction entry with the shared ownership contract' {
+        $plan = New-DeveloperEnvironmentPlan $repo (Join-Path $package 'one.txt') 'instruction.txt'
+        $plan.Kind | Should -BeExactly 'DeveloperEnvironment'
         $plan.Entries[0].ReceiptOwned | Should -BeFalse
         Invoke-ConfigurationPlan $plan -Confirm:$false
-        [IO.File]::ReadAllText((Join-Path $repo 'legacy.txt')) | Should -BeExactly 'new one'
+        [IO.File]::ReadAllText((Join-Path $repo 'instruction.txt')) | Should -BeExactly 'new one'
     }
 
     It 'rolls back when a tracked ignore rule negates the Git exclusion' {
@@ -484,7 +485,7 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText($file) | Should -BeExactly 'user edit'
     }
 
-    It 'prevents another configuration and the legacy interface from claiming an owned file' {
+    It 'prevents another configuration and the single-instruction installer from claiming an owned file' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/owned.txt' })
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
         $other = Join-Path $packageRoot 'other'
@@ -495,7 +496,7 @@ Describe 'Configuration execution' {
             files = @(@{ source = 'source.txt'; destination = 'NESTED/OWNED.TXT' })
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $other 'configuration.json') -Encoding utf8
         { New-ConfigurationPlan $repo $packageRoot Other -Force } | Should -Throw '*ownership conflict*'
-        { New-AgentInstructionPlan $repo (Join-Path $other 'source.txt') 'nested\owned.txt' -Force } |
+        { New-DeveloperEnvironmentPlan $repo (Join-Path $other 'source.txt') 'nested\owned.txt' -Force } |
             Should -Throw '*ownership conflict*'
         [IO.File]::ReadAllText((Join-Path $repo 'nested\owned.txt')) | Should -BeExactly 'new one'
     }

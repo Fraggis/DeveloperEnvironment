@@ -1,8 +1,8 @@
 
 
-# AgentInstructions
+# DeveloperEnvironment
 
-A personal, version-controlled collection of instructions for AI coding agents.
+A personal, version-controlled collection of development configurations and instructions for AI coding agents.
 
 ## Purpose
 
@@ -15,16 +15,21 @@ This is particularly useful when contributing to repositories that are not owned
 ## Repository structure
 
 ```text
-AgentInstructions/
-├── llvm/
-│   └── llvm-test-verification.instructions.md
+DeveloperEnvironment/
+├── Configurations/
+│   └── LLVM/
+│       ├── .github/instructions/llvm-test-verification.instructions.md
+│       ├── .vscode/
+│       └── llvm/CMakeUserPresets.json
+├── Modules/
 ├── Scripts/
-│   └── Install-AgentInstruction.ps1
+├── Tests/
 └── README.md
 ```
 
-- `llvm/`: Instructions specific to LLVM development.
-- `Scripts/`: Scripts for activating instructions in other repositories.
+- `Configurations/LLVM/`: LLVM development files and instructions.
+- `Modules/` and `Scripts/`: Configuration and instruction installers.
+- `Tests/`: Installer regression tests and helpers.
 
 ## How activation works
 
@@ -47,9 +52,11 @@ The target project must support the instruction file's format and location. For 
 
 ## Installing a configuration
 
-The configuration installer currently requires Windows, PowerShell 7, Git, and a filesystem that provides usable file identifiers. The legacy instruction installer remains available separately.
+The configuration installer currently requires Windows, PowerShell 7, Git, and a filesystem that provides usable file identifiers. The single-instruction installer remains available separately.
 
-Place packages in a directory of your choice. Each package is a directory containing `configuration.json` and its source files. For example:
+Place packages in a directory of your choice. Each package is a directory containing `configuration.json` and its source files. The existing `Configurations/LLVM` files do not currently include a manifest and are not discoverable as a configuration package until one is supplied.
+
+For example:
 
 ```json
 {
@@ -74,7 +81,7 @@ Paths are relative to the package and target Git worktree respectively. Modes ar
 
 Remove `-WhatIf` to install. Repeat the command to update managed copies after changing package files. An unchanged installation is left untouched. If a previously managed file is missing, modified, or replaced with another filesystem object, installation stops even with `-Force`; inspect the file and receipt before resolving the conflict manually.
 
-Existing identical files or links are not claimed. A different unowned regular file is replaced only with explicit `-Force` authorization; the resulting new object is then managed. Existing symlinks are never replaced. Configuration ownership conflicts are rejected, including when using the legacy installer.
+Existing identical files or links are not claimed. A different unowned regular file is replaced only with explicit `-Force` authorization; the resulting new object is then managed. Existing symlinks are never replaced. Configuration ownership conflicts are rejected, including when using the single-instruction installer.
 
 ### Installation receipts
 
@@ -99,9 +106,9 @@ When the destination is an existing directory, or a path ending in a directory s
 Example:
 
 ```powershell
-.\Scripts\Install-AgentInstruction.ps1 `
+.\Scripts\Install-DeveloperEnvironment.ps1 `
     -ProjectPath "<project-directory>" `
-    -InstructionFile ".\llvm\llvm-test-verification.instructions.md" `
+    -InstructionFile ".\Configurations\LLVM\.github\instructions\llvm-test-verification.instructions.md" `
     -Destination ".github\instructions\"
 ```
 
@@ -123,9 +130,9 @@ When the destination is a file path, the installer uses that exact path. This al
 Example:
 
 ```powershell
-.\Scripts\Install-AgentInstruction.ps1 `
+.\Scripts\Install-DeveloperEnvironment.ps1 `
     -ProjectPath "<project-directory>" `
-    -InstructionFile ".\llvm\llvm-test-verification.instructions.md" `
+    -InstructionFile ".\Configurations\LLVM\.github\instructions\llvm-test-verification.instructions.md" `
     -Destination ".github\instructions\custom-test-policy.instructions.md"
 ```
 
@@ -146,9 +153,9 @@ A trailing slash or backslash explicitly identifies a directory destination when
 Use `-WhatIf` to preview operations without applying them:
 
 ```powershell
-.\Scripts\Install-AgentInstruction.ps1 `
+.\Scripts\Install-DeveloperEnvironment.ps1 `
     -ProjectPath "<project-directory>" `
-    -InstructionFile ".\llvm\llvm-test-verification.instructions.md" `
+    -InstructionFile ".\Configurations\LLVM\.github\instructions\llvm-test-verification.instructions.md" `
     -Destination ".github\instructions\" `
     -WhatIf
 ```
@@ -162,9 +169,9 @@ Projects using its symbolic link see the updated contents automatically. The ins
 Copies do not synchronize automatically. To update a copy, rerun the installer with the same destination and `-InstallMode Copy -Force`:
 
 ```powershell
-.\Scripts\Install-AgentInstruction.ps1 `
+.\Scripts\Install-DeveloperEnvironment.ps1 `
     -ProjectPath "<project-directory>" `
-    -InstructionFile ".\llvm\llvm-test-verification.instructions.md" `
+    -InstructionFile ".\Configurations\LLVM\.github\instructions\llvm-test-verification.instructions.md" `
     -Destination ".github\instructions\" `
     -InstallMode Copy -Force
 ```
@@ -186,6 +193,8 @@ Git's local `info/exclude` file is not committed. Linked worktrees normally shar
 
 Symbolic links on Windows may require Developer Mode or elevated privileges.
 
+Moving this repository does not update previously installed symbolic links: inspect and resolve links that still point to the old location. Configuration-managed links are also recorded in receipts; inspect the receipt and resolve any ownership conflict manually before reinstalling.
+
 By default, the installer refuses to overwrite a different file. Copy mode replaces one only with `-Force`; it never replaces a link. SymbolicLink mode refuses ordinary files, broken links, and links pointing elsewhere, even with `-Force`. Resolve those conflicts manually before retrying.
 
 Destination parent directories must not be symbolic links, junctions, or other reparse points, even when they point inside the repository. The installer checks the destination before making changes and attempts to remove only items it created if installation fails. If rollback cannot be completed, it reports the remaining errors. Run it only when other processes are not concurrently changing the destination or exclusion file; path checks and filesystem operations are not atomic.
@@ -203,6 +212,6 @@ Invoke-Pester -Path .\Tests -Output Detailed
 
 After updating installer modules on disk, start a new PowerShell session before running the installer or tests. PowerShell can retain older module definitions in a long-lived session; an incompatible plan is rejected rather than executed.
 
-Each `Install-AgentInstruction.*.Tests.ps1` file can also be run by passing its path to `Invoke-Pester`. The shared temporary repository, filesystem fixture, and snapshot helpers are under `Tests\TestHelpers\`.
+Each `Install-DeveloperEnvironment.*.Tests.ps1` file can also be run by passing its path to `Invoke-Pester`. The shared temporary repository, filesystem fixture, and snapshot helpers are under `Tests\TestHelpers\`.
 
 The suite mocks only the installer-side symbolic-link creation failure; the remaining filesystem operations in that scenario are real. Successful symbolic-link installation and link/junction safety integration tests use real filesystem objects. On Windows, symbolic-link creation may require Developer Mode or elevated privileges; those integration tests are skipped with the specific creation error when unavailable. Junction integration cases are Windows-specific and are skipped on other platforms.

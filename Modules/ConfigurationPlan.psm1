@@ -177,7 +177,7 @@ function New-ConfigurationPlan {
     }
 }
 
-function New-AgentInstructionPlan {
+function New-DeveloperEnvironmentPlan {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ProjectPath,
@@ -360,8 +360,8 @@ function New-AgentInstructionPlan {
     elseif ($null -eq $existingItem) { 'CreateSymbolicLink' }
     else { 'Unchanged' }
     return [pscustomobject]@{
-        Kind = 'AgentInstruction'
-        Configuration = 'Agent instruction'
+        Kind = 'DeveloperEnvironment'
+        Configuration = 'Developer environment instruction'
         ProjectRoot = $projectRoot
         InstructionFile = $InstructionFile
         Destination = $Destination
@@ -388,4 +388,4 @@ function New-AgentInstructionPlan {
     }
 }
 
-Export-ModuleMember -Function New-ConfigurationPlan, New-AgentInstructionPlan
+Export-ModuleMember -Function New-ConfigurationPlan, New-DeveloperEnvironmentPlan

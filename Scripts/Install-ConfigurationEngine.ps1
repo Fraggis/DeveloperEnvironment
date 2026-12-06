@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1')
 
-$plan = New-AgentInstructionPlan -ProjectPath $ProjectPath -InstructionFile $InstructionFile `
+$plan = New-DeveloperEnvironmentPlan -ProjectPath $ProjectPath -InstructionFile $InstructionFile `
     -Destination $Destination -InstallMode $InstallMode -Force:$Force
 $parameters = @{ Plan = $plan }
 if ($PSBoundParameters.ContainsKey('WhatIf')) { $parameters.WhatIf = $PSBoundParameters.WhatIf }

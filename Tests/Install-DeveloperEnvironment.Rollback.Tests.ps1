@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 
-Describe 'Install-AgentInstruction' {
+Describe 'Install-DeveloperEnvironment' {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1')
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
@@ -26,7 +26,7 @@ Describe 'Install-AgentInstruction' {
         Complete-InstallerTestSuite -Suite $script:installerTestSuite
     }
     Context 'Installation rollback' {
-        It 'uses the shared transaction to restore a legacy copy replacement' {
+        It 'uses the shared transaction to restore a single-instruction copy replacement' {
             $destination = Join-Path $repo 'policy.md'
             [IO.File]::WriteAllText($destination, 'original')
             $before = Get-Snapshot $repo
@@ -44,7 +44,7 @@ Describe 'Install-AgentInstruction' {
             [IO.File]::ReadAllText($destination) | Should -BeExactly 'original'
         }
 
-        It 'reports shared rollback errors through the legacy wrapper' {
+        It 'reports shared rollback errors through the installer' {
             Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
             Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
                 throw 'shared execution failure'
@@ -62,7 +62,7 @@ Describe 'Install-AgentInstruction' {
             (Get-FileHash -LiteralPath (Join-Path $repo 'policy.md')).Hash | Should -BeExactly $sourceHash
         }
 
-        It 'retries committed backup cleanup through the legacy wrapper' {
+        It 'retries committed backup cleanup through the installer' {
             $destination = Join-Path $repo 'policy.md'
             [IO.File]::WriteAllText($destination, 'original')
             Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
