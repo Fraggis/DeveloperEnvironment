@@ -60,6 +60,7 @@ function New-ConfigurationPlan {
             [string]::Equals($_.Destination, $file.Destination, [StringComparison]::OrdinalIgnoreCase)
         }).Count -gt 0
         $original = $null
+        $adoptionIdentity = $null
         $action = if ($file.InstallMode -eq 'Copy') { 'CreateCopy' } else { 'CreateSymbolicLink' }
         if ($null -ne $item) {
             if ($file.InstallMode -eq 'Copy') {
@@ -68,7 +69,11 @@ function New-ConfigurationPlan {
                 }
                 $original = [IO.File]::ReadAllBytes($destination)
                 if (Test-BytesEqual $sourceBytes $original) {
-                    $action = 'Unchanged'
+                    if ($Force -and -not $owned) {
+                        $action = 'AdoptCopy'
+                        $adoptionIdentity = Get-ReceiptObjectIdentity -Path $destination
+                    }
+                    else { $action = 'Unchanged' }
                 }
                 elseif ($Force -or $owned) {
                     $action = 'ReplaceCopy'
@@ -113,6 +118,7 @@ function New-ConfigurationPlan {
                 OriginalBytes = $original
                 ExcludeFromGit = $file.ExcludeFromGit
                 ReceiptOwned = $owned
+                AdoptionIdentity = $adoptionIdentity
             })
     }
 
@@ -126,7 +132,8 @@ function New-ConfigurationPlan {
 
     foreach ($entry in $entries) {
         foreach ($source in $entries.SourcePath) {
-            if ([string]::Equals($entry.DestinationPath, $source, $comparison) -and $entry.Action -ne 'Unchanged') {
+            if ([string]::Equals($entry.DestinationPath, $source, $comparison) -and
+                $entry.Action -notin @('Unchanged', 'AdoptCopy')) {
                 throw "A planned destination is also a configuration source: $($entry.DestinationPath)"
             }
         }

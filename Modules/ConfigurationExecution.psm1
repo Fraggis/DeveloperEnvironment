@@ -267,6 +267,20 @@ function Get-TransactionReceiptContent {
     }
     foreach ($entry in $Plan.Entries) {
         if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned) { continue }
+        if ($entry.Action -eq 'AdoptCopy') {
+            Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $entry.DestinationPath
+            Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.SourceBytes
+            if ((Get-ReceiptObjectIdentity -Path $entry.DestinationPath) -cne $entry.AdoptionIdentity) {
+                throw "Adoption conflict: object identity has changed: $($entry.DestinationPath)"
+            }
+            $files[$entry.RelativePath] = [ordered]@{
+                destination = $entry.RelativePath; type = 'Copy'
+                state = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                    $entry.SourceBytes)).ToLowerInvariant()
+                identity = $entry.AdoptionIdentity
+            }
+            continue
+        }
         $state = if ($entry.InstallMode -eq 'Copy') {
             [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
                 [IO.File]::ReadAllBytes($entry.DestinationPath))).ToLowerInvariant()
@@ -339,7 +353,36 @@ function Assert-ConfigurationPlanContract {
         if ($null -eq $entry.PSObject.Properties['ReceiptOwned'] -or $entry.ReceiptOwned -isnot [bool]) {
             throw "Incompatible configuration plan: entry must contain a Boolean 'ReceiptOwned'. Restart PowerShell to load matching installer modules."
         }
+        if ($null -eq $entry.PSObject.Properties['AdoptionIdentity']) {
+            throw "Incompatible configuration plan: entry must contain 'AdoptionIdentity'. Restart PowerShell to load matching installer modules."
+        }
     }
+}
+
+function Write-ConfigurationSummary {
+    param($Plan, [bool]$Planned)
+
+    $installed = @($Plan.Entries | Where-Object Action -in @('CreateCopy', 'CreateSymbolicLink')).Count
+    $updated = @($Plan.Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')).Count
+    $adopted = @($Plan.Entries | Where-Object Action -eq 'AdoptCopy').Count
+    $unchanged = @($Plan.Entries | Where-Object Action -eq 'Unchanged').Count
+    $unmanaged = @($Plan.Entries | Where-Object { $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned }).Count
+    $managed = $Plan.Entries.Count - $unmanaged
+    $lines = @(
+        $(if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' })
+        "  Installed: $installed"
+        "  Updated:   $updated"
+        "  Adopted:   $adopted"
+        "  Unchanged: $unchanged"
+        "  Managed:   $managed"
+        "  Unmanaged: $unmanaged"
+    )
+    if (@($Plan.Entries | Where-Object {
+        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and $_.InstallMode -eq 'Copy'
+    }).Count -gt 0) {
+        $lines += 'Use -Force to adopt identical existing files.'
+    }
+    Write-Host ($lines -join [Environment]::NewLine)
 }
 
 function Invoke-ConfigurationPlan {
@@ -361,10 +404,16 @@ function Invoke-ConfigurationPlan {
     foreach ($directory in $Plan.Directories) { Write-Host "Create directory: $directory" }
     foreach ($directory in $Plan.ExcludeDirectories) { Write-Host "Create Git directory: $directory" }
     foreach ($entry in $Plan.Entries) {
-        Write-Host "$($entry.Action) [$($entry.InstallMode)]: $($entry.SourcePath) -> $($entry.DestinationPath)"
-        if ($entry.Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')) {
-            Write-Host "  Existing regular file will be moved to a temporary sibling backup."
+        $status = switch ($entry.Action) {
+            { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
+            { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink') } { 'Update' }
+            'AdoptCopy' { 'Adopt' }
+            'Unchanged' { 'Unchanged' }
+            default { throw "Unknown configuration action: $($entry.Action)" }
         }
+        $mode = $entry.InstallMode
+        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned) { $mode += ', unmanaged' }
+        Write-Host "${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
     }
     foreach ($exclusion in $Plan.ExclusionOutcomes) {
         $message = switch ($exclusion.Outcome) {
@@ -378,9 +427,11 @@ function Invoke-ConfigurationPlan {
         $Plan.NewExcludePatterns.Count -gt 0 -or $null -eq $Plan.Receipt
     if (-not $hasChanges) {
         Assert-TransactionIgnored $Plan
+        Write-ConfigurationSummary -Plan $Plan -Planned ([bool]$WhatIfPreference)
         return
     }
     if (-not $PSCmdlet.ShouldProcess($Plan.ProjectRoot, "Install configuration $($Plan.Configuration)")) {
+        Write-ConfigurationSummary -Plan $Plan -Planned $true
         return
     }
 
@@ -409,7 +460,7 @@ function Invoke-ConfigurationPlan {
             $null = $parents.Add((Split-Path -Parent $directory))
         }
         foreach ($entry in $Plan.Entries) {
-            if ($entry.Action -ne 'Unchanged') {
+            if ($entry.Action -notin @('Unchanged', 'AdoptCopy')) {
                 $null = $parents.Add((Split-Path -Parent $entry.DestinationPath))
             }
         }
@@ -454,9 +505,13 @@ function Invoke-ConfigurationPlan {
             if (-not (Test-BytesEqual ([IO.File]::ReadAllBytes($entry.SourcePath)) $entry.SourceBytes)) {
                 throw "Source changed after planning: $($entry.SourcePath)"
             }
-            if ($entry.Action -eq 'Unchanged') {
+            if ($entry.Action -in @('Unchanged', 'AdoptCopy')) {
                 if ($entry.InstallMode -eq 'Copy') {
                     Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.SourceBytes
+                    if ($entry.Action -eq 'AdoptCopy' -and
+                        (Get-ReceiptObjectIdentity -Path $entry.DestinationPath) -cne $entry.AdoptionIdentity) {
+                        throw "Adoption conflict: object identity has changed: $($entry.DestinationPath)"
+                    }
                 }
                 else {
                     Assert-TransactionLink -Path $entry.DestinationPath -Target $entry.SourcePath
@@ -729,6 +784,7 @@ function Invoke-ConfigurationPlan {
             Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
         }
     }
+    Write-ConfigurationSummary -Plan $Plan -Planned $false
 }
 
 Export-ModuleMember -Function Invoke-ConfigurationPlan, Remove-CommittedInstallationBackup

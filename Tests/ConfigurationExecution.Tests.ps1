@@ -524,8 +524,8 @@ Describe 'Configuration execution' {
         $before = Get-Snapshot $repo
         $output = & (Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1') `
             -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -WhatIf *>&1 | Out-String
-        $output | Should -Match 'CreateCopy \[Copy\].*copy\.txt'
-        $output | Should -Match 'CreateSymbolicLink \[SymbolicLink\].*link\.txt'
+        $output | Should -Match 'Install \[Copy\].*copy\.txt'
+        $output | Should -Match 'Install \[SymbolicLink\].*link\.txt'
         $output | Should -Not -Match 'ignored\.tmp'
         Get-Snapshot $repo | Should -BeExactly $before
     }
@@ -645,6 +645,202 @@ Describe 'Configuration execution' {
         $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example
         $receipt.Files.Count | Should -Be 0
         $receipt.Directories.Count | Should -Be 0
+    }
+
+    It 'adopts an identical regular file without changing it and validates future updates' {
+        $file = Join-Path $repo 'identical.txt'
+        [IO.File]::WriteAllText($file, 'new one')
+        [IO.File]::SetLastWriteTimeUtc($file, [datetime]'2020-01-02T03:04:05Z')
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
+        $identity = Get-ReceiptObjectIdentity $file
+        $before = Get-Item -LiteralPath $file
+        $output = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) `
+            -Confirm:$false *>&1 | Out-String
+        $output | Should -Match 'Unchanged \[Copy, unmanaged\]'
+        $output | Should -Match 'Unmanaged:\s+1'
+        $output | Should -Match 'Use -Force'
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        (Read-ConfigurationReceipt $receiptPath Example).Files.Count | Should -Be 0
+
+        $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $plan.Entries[0].Action | Should -BeExactly 'AdoptCopy'
+        $output = Invoke-ConfigurationPlan $plan -Confirm:$false *>&1 | Out-String
+        $output | Should -Match 'Adopt \[Copy\]'
+        $output | Should -Match 'Adopted:\s+1'
+        $output | Should -Match 'Managed:\s+1'
+        (Get-ReceiptObjectIdentity $file) | Should -BeExactly $identity
+        (Get-Item -LiteralPath $file).LastWriteTimeUtc | Should -Be $before.LastWriteTimeUtc
+        (Get-Item -LiteralPath $file).Attributes | Should -Be $before.Attributes
+        $receipt = Read-ConfigurationReceipt $receiptPath Example
+        $receipt.Files.Count | Should -Be 1
+        $receipt.Directories.Count | Should -Be 0
+        $receipt.Files[0].Identity | Should -BeExactly $identity
+        $receipt.Files[0].State | Should -BeExactly (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        $receipt.Files[0].Type | Should -BeExactly 'Copy'
+        { Assert-ConfigurationReceiptState $receipt $repo } | Should -Not -Throw
+        $repeat = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $repeat.Entries[0].Action | Should -BeExactly 'Unchanged'
+        $repeat.Entries[0].ReceiptOwned | Should -BeTrue
+        $output = Invoke-ConfigurationPlan $repeat -Confirm:$false *>&1 | Out-String
+        $output | Should -Match 'Unchanged \[Copy\]'
+        $output | Should -Not -Match 'Unchanged \[Copy, unmanaged\]'
+        [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        [IO.File]::ReadAllText($file) | Should -BeExactly 'updated source'
+        { Assert-ConfigurationReceiptState (Read-ConfigurationReceipt $receiptPath Example) $repo } | Should -Not -Throw
+    }
+
+    It 'protects an adopted file after external <Change>' -ForEach @(
+        @{ Change = 'modification' }
+        @{ Change = 'identical replacement' }
+    ) {
+        $file = Join-Path $repo 'identical.txt'
+        [IO.File]::WriteAllText($file, 'new one')
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false
+        if ($Change -eq 'modification') { [IO.File]::WriteAllText($file, 'external edit') }
+        else {
+            $replacement = Join-Path $repo 'replacement.txt'
+            [IO.File]::WriteAllText($replacement, 'new one')
+            [IO.File]::Delete($file)
+            [IO.File]::Move($replacement, $file)
+        }
+        [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*Receipt conflict*'
+    }
+
+    It 'previews adoption and unmanaged outcomes without changing an existing receipt or exclusions' {
+        $file = Join-Path $repo 'identical.txt'
+        [IO.File]::WriteAllText($file, 'new one')
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        $receiptBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $snapshot = Get-Snapshot $repo
+        $identity = Get-ReceiptObjectIdentity $file
+        $preview = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example -Force) -WhatIf *>&1 | Out-String
+        $preview | Should -Match 'Adopt \[Copy\]'
+        $preview | Should -Match 'Summary \(planned; not executed\)'
+        $preview | Should -Match 'Adopted:\s+1'
+        $preview | Should -Match 'Managed:\s+1'
+        $preview | Should -Match 'Git exclusion already exists: /identical\.txt'
+        $plain = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -WhatIf *>&1 | Out-String
+        $plain | Should -Match 'Unchanged \[Copy, unmanaged\]'
+        $plain | Should -Match 'Summary \(planned; not executed\)'
+        $plain | Should -Match 'Unmanaged:\s+1'
+        Get-Snapshot $repo | Should -BeExactly $snapshot
+        (Get-ReceiptObjectIdentity $file) | Should -BeExactly $identity
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $receiptBytes
+    }
+
+    It 'reports distinct install, update, adopt and unchanged outcomes once per file' {
+        Write-ExecutionManifest @(
+            @{ source = 'one.txt'; destination = 'managed.txt' }
+            @{ source = 'two.txt'; destination = 'steady.txt' }
+        )
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        [IO.File]::WriteAllText((Join-Path $repo 'identical.txt'), 'new two')
+        [IO.File]::WriteAllText((Join-Path $repo 'unmanaged.txt'), 'new two')
+        [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
+        Write-ExecutionManifest @(
+            @{ source = 'one.txt'; destination = 'managed.txt' }
+            @{ source = 'two.txt'; destination = 'identical.txt' }
+            @{ source = 'two.txt'; destination = 'unmanaged.txt' }
+            @{ source = 'two.txt'; destination = 'installed.txt' }
+            @{ source = 'two.txt'; destination = 'existing.txt' }
+            @{ source = 'two.txt'; destination = 'steady.txt' }
+        )
+        $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $plan.Entries.Action | Should -Contain 'ReplaceCopy'
+        $plan.Entries.Action | Should -Contain 'AdoptCopy'
+        $preview = Invoke-ConfigurationPlan $plan -WhatIf *>&1 | Out-String
+        $preview | Should -Match 'Summary \(planned; not executed\)'
+        $output = Invoke-ConfigurationPlan $plan -Confirm:$false *>&1 | Out-String
+        foreach ($text in @($preview, $output)) {
+            @($text -split "`r?`n" | Where-Object { $_ -match '^(Install|Update|Adopt|Unchanged) \[' }).Count | Should -Be 6
+            $text | Should -Match 'Installed:\s+1'
+            $text | Should -Match 'Updated:\s+2'
+            $text | Should -Match 'Adopted:\s+2'
+            $text | Should -Match 'Unchanged:\s+1'
+            $text | Should -Match 'Managed:\s+6'
+            $text | Should -Match 'Unmanaged:\s+0'
+            $text | Should -Match 'Add Git exclusion: /identical\.txt'
+        }
+        $output | Should -Not -Match 'Summary \(planned'
+        $repeat = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false *>&1 | Out-String
+        $repeat | Should -Match 'Unchanged:\s+6'
+        $repeat | Should -Match 'Managed:\s+6'
+    }
+
+    It 'requires Force for a different unmanaged file and backs it up instead of adopting it' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'existing.txt' })
+        { New-ConfigurationPlan $repo $packageRoot Example } | Should -Throw '*use -Force*'
+        $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $plan.Entries[0].Action | Should -BeExactly 'ReplaceCopy'
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'stop after backup'
+        } -ParameterFilter { $Phase -eq 'AfterBackup' }
+        { Invoke-ConfigurationPlan $plan -Confirm:$false } | Should -Throw '*stop after backup*'
+        [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'original'
+        Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
+    }
+
+    It 'rolls back mixed adoption and replacement at <Phase>' -ForEach @(
+        @{ Phase = 'BeforeReceiptStage' }
+        @{ Phase = 'AfterReceiptReplace' }
+    ) {
+        $file = Join-Path $repo 'identical.txt'
+        [IO.File]::WriteAllText($file, 'new one')
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        $receiptBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $identity = Get-ReceiptObjectIdentity $file
+        Write-ExecutionManifest @(
+            @{ source = 'one.txt'; destination = 'identical.txt' }
+            @{ source = 'two.txt'; destination = 'existing.txt' }
+        )
+        $snapshot = Get-Snapshot $repo
+        $script:receiptFailurePhase = $Phase
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'injected mixed adoption failure'
+        } -ParameterFilter { $Phase -eq $script:receiptFailurePhase }
+        { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false } |
+            Should -Throw '*injected mixed adoption failure*'
+        Get-Snapshot $repo | Should -BeExactly $snapshot
+        (Get-ReceiptObjectIdentity $file) | Should -BeExactly $identity
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $receiptBytes
+    }
+
+    It 'refuses a same-content object swapped during adoption before receipt commit' {
+        $script:adoptionFile = Join-Path $repo 'identical.txt'
+        $script:replacementFile = Join-Path $repo 'replacement.txt'
+        [IO.File]::WriteAllText($script:adoptionFile, 'new one')
+        [IO.File]::WriteAllText($script:replacementFile, 'new one')
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            [IO.File]::Delete($script:adoptionFile)
+            [IO.File]::Move($script:replacementFile, $script:adoptionFile)
+        } -ParameterFilter { $Phase -eq 'BeforeReceiptReplace' }
+        { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false } |
+            Should -Throw '*identity has changed*'
+        Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
+        [IO.File]::ReadAllText($script:adoptionFile) | Should -BeExactly 'new one'
+    }
+
+    It 'does not adopt an existing symbolic link even with Force' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        $file = Join-Path $repo 'link.txt'
+        Initialize-TestSymbolicLinkFixture -Path $file -Target (Join-Path $package 'one.txt')
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'link.txt'; installMode = 'SymbolicLink' })
+        $output = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example -Force) `
+            -Confirm:$false *>&1 | Out-String
+        $output | Should -Match 'Unchanged \[SymbolicLink, unmanaged\]'
+        (Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example).Files.Count | Should -Be 0
+        (Get-Item -LiteralPath $file -Force).LinkType | Should -BeExactly 'SymbolicLink'
     }
 
     It 'preserves a modified managed file even with Force' {
@@ -800,7 +996,7 @@ Describe 'Configuration execution' {
         $scriptPath = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
         $preview = & $scriptPath -ProjectPath $repo -ConfigurationRoot $packageRoot `
             -Configuration Example -WhatIf *>&1 | Out-String
-        $preview | Should -Match 'CreateCopy'
+        $preview | Should -Match 'Install \[Copy\]'
         $preview | Should -Match ([regex]::Escape((Join-Path $repo 'one.txt')))
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $repo 'one.txt') | Should -BeFalse
