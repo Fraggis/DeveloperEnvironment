@@ -70,14 +70,88 @@ Describe 'Configuration execution' {
 
     It 'installs multiple files and exclusions and is idempotent' {
         $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
-        Invoke-ConfigurationPlan $plan -Confirm:$false
+        $firstOutput = Invoke-ConfigurationPlan $plan -Confirm:$false *>&1 | Out-String
+        $firstOutput | Should -Match 'Add Git exclusion: /existing\.txt'
+        $firstOutput | Should -Match 'Add Git exclusion: /nested/deep/two\.txt'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
         [IO.File]::ReadAllText((Join-Path $repo 'nested\deep\two.txt')) | Should -BeExactly 'new two'
         [IO.File]::ReadAllText((Join-Path $repo 'unrelated.txt')) | Should -BeExactly 'leave alone'
         @(Get-Content -LiteralPath (Get-TestExclude $repo) | Where-Object { $_ -eq '/existing.txt' }).Count | Should -Be 1
         @(Get-Content -LiteralPath (Get-TestExclude $repo) | Where-Object { $_ -eq '/nested/deep/two.txt' }).Count | Should -Be 1
         $before = Get-Snapshot $repo
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $secondOutput = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) `
+            -Confirm:$false *>&1 | Out-String
+        $secondOutput | Should -Match 'Git exclusion already exists: /existing\.txt'
+        $secondOutput | Should -Match 'Git exclusion already exists: /nested/deep/two\.txt'
+        $secondOutput | Should -Not -Match 'Add Git exclusion:'
+        Get-Snapshot $repo | Should -BeExactly $before
+    }
+
+    It 'reports exact, covered, and new exclusions in the same installation' {
+        Write-ExecutionManifest @(
+            @{ source = 'one.txt'; destination = 'exact.txt' }
+            @{ source = 'one.txt'; destination = 'covered/sub/file.txt' }
+            @{ source = 'two.txt'; destination = 'new.txt' }
+            @{ source = 'two.txt'; destination = 'opt-out.txt'; excludeFromGit = $false }
+        )
+        $exclude = Get-TestExclude $repo
+        [IO.File]::AppendAllText($exclude, "`n/exact.txt`n/covered/`n")
+        $output = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) `
+            -Confirm:$false *>&1 | Out-String
+        $output | Should -Match 'Git exclusion already exists: /exact\.txt'
+        $output | Should -Match 'Git exclusion already covered: /covered/sub/file\.txt'
+        $output | Should -Match 'Add Git exclusion: /new\.txt'
+        $output | Should -Not -Match 'Git exclusion.*opt-out\.txt'
+        $lines = @(Get-Content -LiteralPath $exclude)
+        @($lines | Where-Object { $_ -ceq '/exact.txt' }).Count | Should -Be 1
+        $lines | Should -Not -Contain '/covered/sub/file.txt'
+        @($lines | Where-Object { $_ -ceq '/new.txt' }).Count | Should -Be 1
+    }
+
+    It 'uses effective Git ignore rules, including negations and wildcard patterns' {
+        Write-ExecutionManifest @(
+            @{ source = 'one.txt'; destination = 'kept.tmp' }
+            @{ source = 'two.txt'; destination = 'new.tmp' }
+            @{ source = 'one.txt'; destination = 'nested/other.tmp' }
+        )
+        $exclude = Get-TestExclude $repo
+        [IO.File]::AppendAllText($exclude, "`n*.tmp`n!new.tmp`n")
+        $output = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) `
+            -Confirm:$false *>&1 | Out-String
+        $output | Should -Match 'Git exclusion already covered: /kept\.tmp'
+        $output | Should -Match 'Git exclusion already covered: /nested/other\.tmp'
+        $output | Should -Match 'Add Git exclusion: /new\.tmp'
+        $lines = @(Get-Content -LiteralPath $exclude)
+        $lines | Should -Not -Contain '/kept.tmp'
+        $lines | Should -Not -Contain '/nested/other.tmp'
+        $lines | Should -Contain '/new.tmp'
+    }
+
+    It 'honors ignore rules outside the local exclude file' {
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'covered.txt' })
+        [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "*.txt`n")
+        $exclude = Get-TestExclude $repo
+        $before = [IO.File]::ReadAllBytes($exclude)
+        $output = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) `
+            -Confirm:$false *>&1 | Out-String
+        $output | Should -Match 'Git exclusion already covered: /covered\.txt'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($exclude)) |
+            Should -BeExactly ([Convert]::ToBase64String($before))
+    }
+
+    It 'reports all exclusion outcomes during WhatIf without modifying the project' {
+        Write-ExecutionManifest @(
+            @{ source = 'one.txt'; destination = 'exact.txt' }
+            @{ source = 'one.txt'; destination = 'covered/file.txt' }
+            @{ source = 'two.txt'; destination = 'new.txt' }
+        )
+        [IO.File]::AppendAllText((Get-TestExclude $repo), "`n/exact.txt`n/covered/`n")
+        $plan = New-ConfigurationPlan $repo $packageRoot Example
+        $before = Get-Snapshot $repo
+        $output = Invoke-ConfigurationPlan $plan -WhatIf *>&1 | Out-String
+        $output | Should -Match 'Git exclusion already exists: /exact\.txt'
+        $output | Should -Match 'Git exclusion already covered: /covered/file\.txt'
+        $output | Should -Match 'Add Git exclusion: /new\.txt'
         Get-Snapshot $repo | Should -BeExactly $before
     }
 

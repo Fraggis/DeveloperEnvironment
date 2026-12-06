@@ -147,10 +147,29 @@ function New-ConfigurationPlan {
     $existingPatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($line in ($excludeText -split "`n")) { $null = $existingPatterns.Add($line.TrimEnd("`r")) }
     $newPatterns = [Collections.Generic.List[string]]::new()
+    $exclusionOutcomes = [Collections.Generic.List[object]]::new()
     foreach ($entry in $entries) {
         if ($entry.ExcludeFromGit) {
             $pattern = ConvertTo-GitExcludePattern $entry.RelativePath
-            if ($existingPatterns.Add($pattern)) { $newPatterns.Add($pattern) }
+            $outcome = if ($existingPatterns.Contains($pattern)) {
+                'Existing'
+            }
+            else {
+                $relative = $entry.RelativePath.Replace([IO.Path]::DirectorySeparatorChar, '/')
+                & git -C $root check-ignore --no-index --quiet -- $relative
+                if ($LASTEXITCODE -eq 0) {
+                    'Covered'
+                }
+                elseif ($LASTEXITCODE -eq 1) {
+                    $null = $existingPatterns.Add($pattern)
+                    $newPatterns.Add($pattern)
+                    'Add'
+                }
+                else {
+                    throw "Git could not inspect ignore rules for '$relative' (exit code $LASTEXITCODE)."
+                }
+            }
+            $exclusionOutcomes.Add([pscustomobject]@{ Pattern = $pattern; Outcome = $outcome })
         }
     }
     $excludeDirectories = @()
@@ -169,6 +188,7 @@ function New-ConfigurationPlan {
         ExcludeExisted = $null -ne $excludeItem
         ExcludeDirectories = $excludeDirectories
         NewExcludePatterns = $newPatterns.ToArray()
+        ExclusionOutcomes = $exclusionOutcomes.ToArray()
         ReceiptPath = $receiptPath
         ReceiptRoot = $receiptRoot
         ReceiptDirectories = $receiptDirectories

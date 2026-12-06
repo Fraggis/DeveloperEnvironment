@@ -72,9 +72,11 @@ Existing packages using explicit mappings remain supported:
 | `source` | Yes | Relative path to an existing regular file inside the package. |
 | `destination` | Yes | Relative path inside the target project Git worktree. It cannot overlap another manifest destination or a parent/child destination. |
 | `installMode` | No | `Copy` (default) or `SymbolicLink`. Values are case-sensitive. |
-| `excludeFromGit` | No | `true` by default; when enabled, the installed destination is added to the target worktree's local Git exclude file. |
+| `excludeFromGit` | No | `true` by default; when enabled, the installer reports whether the destination is already ignored or adds it to the target worktree's local Git exclude file. |
 
 Paths accept either slash style and are normalized for the current platform. Rooted paths, traversal, empty or dot components, reserved Windows names, Git metadata names, and invalid filename characters are rejected. Source paths are relative to the package directory; destination paths are relative to the target Git worktree.
+
+Git exclusion reporting distinguishes entries already present in the local exclude file from paths covered by an effective Git ignore rule. `-WhatIf` reports the same planned outcomes without writing the exclude file.
 
 Every immediate child directory containing either manifest name is treated as a package candidate. The installer validates discovered package manifests and reports malformed packages, duplicate names, missing source files, or unsafe source trees instead of silently ignoring those errors.
 

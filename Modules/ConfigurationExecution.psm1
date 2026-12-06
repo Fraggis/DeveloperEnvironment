@@ -328,7 +328,8 @@ function Get-TransactionBackupAssociation {
 function Assert-ConfigurationPlanContract {
     param($Plan)
 
-    $required = @('Entries', 'ReceiptCatalog', 'Receipt', 'ReceiptPath', 'ReceiptRoot', 'ReceiptDirectories')
+    $required = @('Entries', 'ReceiptCatalog', 'Receipt', 'ReceiptPath', 'ReceiptRoot', 'ReceiptDirectories',
+        'ExclusionOutcomes')
     foreach ($name in $required) {
         if ($null -eq $Plan.PSObject.Properties[$name]) {
             throw "Incompatible configuration plan: missing '$name'. Restart PowerShell to load matching installer modules."
@@ -365,8 +366,13 @@ function Invoke-ConfigurationPlan {
             Write-Host "  Existing regular file will be moved to a temporary sibling backup."
         }
     }
-    foreach ($pattern in $Plan.NewExcludePatterns) {
-        Write-Host "Add Git exclusion: $pattern -> $($Plan.ExcludePath)"
+    foreach ($exclusion in $Plan.ExclusionOutcomes) {
+        $message = switch ($exclusion.Outcome) {
+            'Add' { "Add Git exclusion: $($exclusion.Pattern) -> $($Plan.ExcludePath)" }
+            'Existing' { "Git exclusion already exists: $($exclusion.Pattern) -> $($Plan.ExcludePath)" }
+            'Covered' { "Git exclusion already covered: $($exclusion.Pattern)" }
+        }
+        Write-Host $message
     }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
         $Plan.NewExcludePatterns.Count -gt 0 -or $null -eq $Plan.Receipt
