@@ -181,7 +181,7 @@ function Get-ManifestGlobFile {
 }
 
 function Read-ConfigurationPackage {
-    param([IO.DirectoryInfo]$Package, [string]$ManifestName)
+    param([IO.DirectoryInfo]$Package, [string]$ManifestName, [switch]$AllowMissingSources)
 
     $location = "Package '$($Package.Name)'"
     if ($Package.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -270,6 +270,12 @@ function Read-ConfigurationPackage {
                 $current = Join-Path $current $components[$part]
                 $item = Get-ManifestExistingItem $current
                 if ($null -eq $item) {
+                    if ($AllowMissingSources) {
+                        for ($remaining = $part + 1; $remaining -lt $components.Length; $remaining++) {
+                            $current = Join-Path $current $components[$remaining]
+                        }
+                        break
+                    }
                     throw "${fileLocation}.source: path does not exist: $current"
                 }
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -310,7 +316,8 @@ function Get-ConfigurationManifest {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ConfigurationRoot,
-        [Parameter(Mandatory)][string]$Configuration
+        [Parameter(Mandatory)][string]$Configuration,
+        [switch]$AllowMissingSources
     )
 
     if ([string]::IsNullOrWhiteSpace($Configuration)) {
@@ -329,7 +336,7 @@ function Get-ConfigurationManifest {
         if ($manifestNames.Count -gt 1) {
             throw "Package '$($directory.Name)': contains both configuration.json and manifest.json."
         }
-        $package = Read-ConfigurationPackage $directory $manifestNames[0]
+        $package = Read-ConfigurationPackage $directory $manifestNames[0] -AllowMissingSources:$AllowMissingSources
         if ($packages.ContainsKey($package.Name)) {
             throw "Package '$($directory.Name)'.name: duplicate configuration name '$($package.Name)' (also in '$($packages[$package.Name].PackagePath)')."
         }

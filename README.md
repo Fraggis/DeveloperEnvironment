@@ -48,6 +48,26 @@ The public parameters are:
 | `Force` | Adopt an identical unowned regular copy or authorize safe replacement of a different unowned regular file. |
 | `WhatIf` | Build and display a read-only installation preview. |
 
+## Bidirectional synchronization
+
+After installation, synchronize a selected configuration in both directions with:
+
+```powershell
+.\Scripts\Sync-Configuration.ps1 `
+    -ProjectPath "<project-directory>" `
+    -ConfigurationRoot "<configuration-repository-directory>" `
+    -Configuration "LLVM" `
+    -WhatIf
+```
+
+Synchronization requires the version 2 configuration receipt created by the installer. Its recorded SHA-256 file state is the common baseline. For each receipt-owned regular copy, the command compares the current source and project hashes to that baseline: a change on only one side is copied to the other; identical changes on both sides only advance the baseline; different changes on both sides are reported as conflicts and neither copy is changed. No timestamps or automatic merge are used. `-WhatIf` shows the complete plan without changing files or receipts, and `-Confirm` controls execution through standard PowerShell confirmation.
+
+Missing source or project files are deletion conflicts: synchronization does not recreate or delete either copy. Files no longer selected by the manifest are also reported as conflicts. Symbolic-link-managed files and unsafe reparse-point paths are unsupported and are not synchronized. Only files owned by the selected configuration receipt are eligible; an existing unmanaged file is never adopted.
+
+Synchronization stages each replacement beside its file, retains backups, and updates only the affected receipt baselines after the file operations succeed. Handled failures roll back project, depot, and receipt changes together. Changes copied from the project into the configuration depot remain ordinary depot working-tree changes for review and commit with Git; this command does not stage, commit, or otherwise manipulate Git history.
+
+The public parameters are `ProjectPath`, `ConfigurationRoot`, and `Configuration`; synchronization is bidirectional and has no direction or force option. See [the configuration manifest reference](Docs/ConfigurationManifest.md) for additional ownership and synchronization details.
+
 ## Safety and ownership
 
 Planning validates package manifests and destination paths before making changes. Existing symlinks are never overwritten or adopted. Identical pre-existing copies remain unclaimed unless `-Force` adopts them: adoption transfers management responsibility, not just content equality, and records the existing object's identity and expected content in the receipt. Subsequent updates use receipt-backed validation. Arbitrary existing files are not treated as installer-owned. Versioned receipts record owned files, their state and filesystem identity, and installer-created directories. Externally modified or replaced managed objects cause a conflict, including when `-Force` is supplied.

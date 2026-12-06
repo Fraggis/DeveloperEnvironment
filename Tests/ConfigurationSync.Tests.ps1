@@ -1,0 +1,558 @@
+#Requires -Version 7.0
+
+Describe 'Bidirectional configuration synchronization' {
+    BeforeAll {
+        Get-Module ConfigurationSync, ConfigurationExecution, ConfigurationPlan,
+            ConfigurationManifest, ConfigurationReceipt | Remove-Module -Force
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1') -Force
+        . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
+        $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
+        $script:syncScript = Join-Path $PSScriptRoot '..\Scripts\Sync-Configuration.ps1'
+        $script:installScript = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
+
+        function Initialize-SyncFixture {
+            param(
+                [string[]]$FileNames = @('nested folder\settings.json'),
+                [switch]$LinkMode
+            )
+
+            $fixture = Initialize-TestRepositoryFixture -TestDrive $TestDrive
+            $packageRoot = Join-Path $fixture.CaseDirectory 'configuration packages with spaces'
+            $package = Join-Path $packageRoot 'package'
+            $filesRoot = Join-Path $package 'Files'
+            New-Item -ItemType Directory -Path $filesRoot -Force | Out-Null
+            $manifest = @{
+                schemaVersion = 1
+                name = 'Example'
+                description = 'Sync test package'
+                include = @('**/*')
+            }
+            if ($LinkMode) { $manifest.links = @('**/*') }
+            foreach ($name in $FileNames) {
+                $sourcePath = Join-Path $filesRoot $name
+                New-Item -ItemType Directory -Path (Split-Path -Parent $sourcePath) -Force | Out-Null
+                [IO.File]::WriteAllText($sourcePath, "baseline:$name")
+            }
+            [IO.File]::WriteAllText(
+                (Join-Path $package 'manifest.json'),
+                ($manifest | ConvertTo-Json -Depth 6)
+            )
+            $result = [pscustomobject]@{
+                CaseDirectory = $fixture.CaseDirectory
+                Project = $fixture.Repository
+                ConfigurationRoot = $packageRoot
+                Package = $package
+                FilesRoot = $filesRoot
+                Names = $FileNames
+            }
+            if (-not $LinkMode) {
+                & $script:installScript -ProjectPath $result.Project `
+                    -ConfigurationRoot $result.ConfigurationRoot -Configuration Example `
+                    -Confirm:$false *>&1 | Out-Null
+            }
+            else {
+                & $script:installScript -ProjectPath $result.Project `
+                    -ConfigurationRoot $result.ConfigurationRoot -Configuration Example `
+                    -Confirm:$false *>&1 | Out-Null
+            }
+            return $result
+        }
+
+        function Get-SyncReceipt {
+            param($Fixture)
+            $path = Get-ConfigurationReceiptPath -ProjectRoot $Fixture.Project -Configuration Example
+            return Read-ConfigurationReceipt -Path $path -Configuration Example
+        }
+
+        function Invoke-SyncFixture {
+            param($Fixture)
+            & $script:syncScript -ProjectPath $Fixture.Project `
+                -ConfigurationRoot $Fixture.ConfigurationRoot -Configuration Example `
+                -Confirm:$false *>&1 | Out-String
+        }
+    }
+
+    BeforeEach {
+        $script:fixture = Initialize-SyncFixture
+        $script:relative = 'nested folder\settings.json'
+        $script:source = Join-Path $fixture.FilesRoot $relative
+        $script:projectFile = Join-Path $fixture.Project $relative
+        $script:receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $fixture.Project -Configuration Example
+    }
+
+    AfterEach { Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory }
+    AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
+
+    It 'leaves files and receipt unchanged when neither side changed' {
+        $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'Unchanged:\s+1'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $before
+        [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+    }
+
+    It 'copies a source-only change to the project and updates its recorded identity' {
+        $oldIdentity = (Get-SyncReceipt $fixture).Files[0].Identity
+        [IO.File]::WriteAllText($source, 'source update')
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'To project: 1'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'source update'
+        $receipt = Get-SyncReceipt $fixture
+        $receipt.Files[0].State | Should -BeExactly (Get-FileHash $projectFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        $receipt.Files[0].Identity | Should -BeExactly (Get-ReceiptObjectIdentity $projectFile)
+        $receipt.Files[0].Identity | Should -Not -BeExactly $oldIdentity
+    }
+
+    It 'copies a project-only change to the configuration depot' {
+        $projectIdentity = Get-ReceiptObjectIdentity $projectFile
+        [IO.File]::WriteAllText($projectFile, 'project update')
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'To source:  1'
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'project update'
+        (Get-ReceiptObjectIdentity $projectFile) | Should -BeExactly $projectIdentity
+        (Get-SyncReceipt $fixture).Files[0].State |
+            Should -BeExactly (Get-FileHash $source -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+
+    It 'advances the baseline without transferring when both sides changed identically' {
+        [IO.File]::WriteAllText($source, 'same update')
+        [IO.File]::WriteAllText($projectFile, 'same update')
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'Unchanged:\s+1'
+        (Get-SyncReceipt $fixture).Files[0].State |
+            Should -BeExactly (Get-FileHash $source -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+
+    It 'preserves both copies and the old baseline for different concurrent changes' {
+        [IO.File]::WriteAllText($source, 'source version')
+        [IO.File]::WriteAllText($projectFile, 'project version')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'Both copies changed differently'
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'source version'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'project version'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+    }
+
+    It 'does not modify files or receipt during WhatIf' {
+        [IO.File]::WriteAllText($source, 'planned source change')
+        $beforeSource = [Convert]::ToBase64String([IO.File]::ReadAllBytes($source))
+        $beforeProject = [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectFile))
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $output = & $script:syncScript -ProjectPath $fixture.Project `
+            -ConfigurationRoot $fixture.ConfigurationRoot -Configuration Example `
+            -WhatIf *>&1 | Out-String
+        $output | Should -Match 'planned; not executed'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($source)) | Should -BeExactly $beforeSource
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectFile)) | Should -BeExactly $beforeProject
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+    }
+
+    It 'honors Confirm false and exposes the standard Confirm parameter' {
+        (Get-Command $script:syncScript).Parameters.ContainsKey('Confirm') | Should -BeTrue
+        [IO.File]::WriteAllText($source, 'confirm change')
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'Synchronization completed successfully'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'confirm change'
+    }
+
+    It 'reports missing project and source files as deletion conflicts without recreating them' {
+        $temporary = Join-Path (Split-Path -Parent $projectFile) 'settings-restore.txt'
+        [IO.File]::Move($projectFile, $temporary)
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'project file is missing'
+        Test-Path -LiteralPath $source | Should -BeTrue
+        Test-Path -LiteralPath $projectFile | Should -BeFalse
+
+        [IO.File]::Move($temporary, $projectFile)
+        Remove-Item -LiteralPath $source -Force
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'no longer selected by the package manifest'
+        Test-Path -LiteralPath $projectFile | Should -BeTrue
+    }
+
+    It 'reports a missing explicitly mapped source as a deletion conflict' {
+        $manifest = @{
+            schemaVersion = 1
+            name = 'Example'
+            description = 'Explicit source deletion test'
+            files = @(@{
+                source = 'Files/nested folder/settings.json'
+                destination = 'nested folder/settings.json'
+                installMode = 'Copy'
+            })
+        }
+        [IO.File]::WriteAllText(
+            (Join-Path $fixture.Package 'manifest.json'),
+            ($manifest | ConvertTo-Json -Depth 6)
+        )
+        Remove-Item -LiteralPath $source -Force
+        $beforeProject = [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectFile))
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'source file is missing \(deletion conflict\)'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectFile)) | Should -BeExactly $beforeProject
+        Test-Path -LiteralPath $source | Should -BeFalse
+    }
+
+    It 'does not adopt an unmanaged destination or create a receipt' {
+        Remove-Item -LiteralPath $projectFile -Force
+        [IO.File]::WriteAllText($projectFile, [IO.File]::ReadAllText($source))
+        Remove-Item -LiteralPath $receiptPath -Force
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'not owned by this configuration receipt'
+        Test-Path -LiteralPath $receiptPath | Should -BeFalse
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly ([IO.File]::ReadAllText($source))
+    }
+
+    It 'rejects a replaced managed project object even when its bytes are identical' {
+        $replacement = Join-Path $fixture.CaseDirectory 'replacement.txt'
+        [IO.File]::WriteAllText($replacement, [IO.File]::ReadAllText($projectFile))
+        Remove-Item -LiteralPath $projectFile -Force
+        [IO.File]::Move($replacement, $projectFile)
+        { Invoke-SyncFixture $fixture } | Should -Throw '*identity has changed*'
+    }
+
+    It 'detects a source edit after planning and rolls back the project replacement' {
+        [IO.File]::WriteAllText($source, 'planned source version')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $global:syncRaceSource = $source
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterStage') {
+                [IO.File]::WriteAllText($global:syncRaceSource, 'late source edit')
+            }
+        }
+        try {
+            { Invoke-SyncFixture $fixture } | Should -Throw '*Configuration source changed unexpectedly*'
+        }
+        finally {
+            Remove-Variable syncRaceSource -Scope Global -ErrorAction SilentlyContinue
+        }
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'late source edit'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+    }
+
+    It 'cleans a partial staging file after a staging failure' {
+        [IO.File]::WriteAllText($source, 'source update with staged bytes')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'DuringStage') { throw 'injected partial-stage failure' }
+        }
+        { Invoke-SyncFixture $fixture } | Should -Throw '*injected partial-stage failure*'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'source update with staged bytes'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) `
+                -Filter '.developer-environment-sync-*' -Force).Count | Should -Be 0
+    }
+
+    It 'detects a project edit after planning and rolls back source propagation' {
+        [IO.File]::WriteAllText($projectFile, 'planned project version')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $global:syncRaceProject = $projectFile
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterStage') {
+                [IO.File]::WriteAllText($global:syncRaceProject, 'late project edit')
+            }
+        }
+        try {
+            { Invoke-SyncFixture $fixture } | Should -Throw '*Managed project file changed unexpectedly*'
+        }
+        finally {
+            Remove-Variable syncRaceProject -Scope Global -ErrorAction SilentlyContinue
+        }
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'late project edit'
+        [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $source) `
+                -Filter '.developer-environment-sync-*.stage' -Force).Count | Should -Be 0
+    }
+
+    It 'detects project identity replacement after planning and cleans staging' {
+        [IO.File]::WriteAllText($source, 'planned source version')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $originalIdentity = Get-ReceiptObjectIdentity $projectFile
+        $global:syncRaceProject = $projectFile
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterStage') {
+                [IO.File]::Delete($global:syncRaceProject)
+                [IO.File]::WriteAllText($global:syncRaceProject, "baseline:$relative")
+            }
+        }
+        $caught = $null
+        try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
+        finally { Remove-Variable syncRaceProject -Scope Global -ErrorAction SilentlyContinue }
+        $caught | Should -Match 'identity changed unexpectedly'
+        $caught | Should -Match 'Rollback failed'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        (Get-ReceiptObjectIdentity $projectFile) | Should -Not -BeExactly $originalIdentity
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'planned source version'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) `
+                -Filter '.developer-environment-sync-*' -Force).Count | Should -Be 0
+    }
+
+    It 'does not delete a same-content object substituted during installation rollback' {
+        [IO.File]::WriteAllText($source, 'planned source version')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $global:syncRaceProject = $projectFile
+        $global:syncRaceContent = 'planned source version'
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterInstallMove') {
+                [IO.File]::Delete($global:syncRaceProject)
+                [IO.File]::WriteAllText($global:syncRaceProject, $global:syncRaceContent)
+            }
+        }
+        $caught = $null
+        try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
+        finally {
+            Remove-Variable syncRaceProject, syncRaceContent -Scope Global -ErrorAction SilentlyContinue
+        }
+        $caught | Should -Match 'Staged file object changed during synchronization'
+        $caught | Should -Match 'Rollback failed'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'planned source version'
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'planned source version'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        $backup = @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) `
+                -Filter '.developer-environment-sync-*.backup' -Force)
+        $backup.Count | Should -Be 1
+        [IO.File]::ReadAllText($backup[0].FullName) | Should -BeExactly "baseline:$relative"
+    }
+
+    It 'preserves a symbolic link introduced after planning and cleans staging when possible' {
+        if (-not $suite.LinkAvailable) {
+            Set-ItResult -Skipped -Because $suite.LinkUnavailableReason
+            return
+        }
+        [IO.File]::WriteAllText($source, 'planned source version')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $global:syncRaceProject = $projectFile
+        $global:syncRaceSource = $source
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterStage') {
+                Remove-Item -LiteralPath $global:syncRaceProject -Force
+                Initialize-TestSymbolicLinkFixture -Path $global:syncRaceProject -Target $global:syncRaceSource
+            }
+        }
+        $caught = $null
+        try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
+        finally {
+            Remove-Variable syncRaceProject, syncRaceSource -Scope Global -ErrorAction SilentlyContinue
+        }
+        $caught | Should -Match 'reparse point'
+        (Get-Item -LiteralPath $projectFile -Force).LinkType | Should -BeExactly 'SymbolicLink'
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'planned source version'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) `
+                -Filter '.developer-environment-sync-*' -Force).Count | Should -Be 0
+    }
+
+    It 'reports symbolic-link-managed files as unsupported' {
+        if (-not $suite.LinkAvailable) {
+            Set-ItResult -Skipped -Because $suite.LinkUnavailableReason
+            return
+        }
+        Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory
+        $script:fixture = Initialize-SyncFixture -LinkMode
+        $script:source = Join-Path $fixture.FilesRoot $relative
+        $script:projectFile = Join-Path $fixture.Project $relative
+        $output = Invoke-SyncFixture $fixture
+        $output | Should -Match 'Symbolic-link-managed files are not supported'
+        (Get-Item -LiteralPath $projectFile -Force).LinkType | Should -BeExactly 'SymbolicLink'
+    }
+
+    It 'rolls back both directions and the receipt if a later commit step fails' {
+        Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory
+        $script:fixture = Initialize-SyncFixture -FileNames @(
+            'a-source.txt'
+            'b-project.txt'
+        )
+        $sourceA = Join-Path $fixture.FilesRoot 'a-source.txt'
+        $projectA = Join-Path $fixture.Project 'a-source.txt'
+        $sourceB = Join-Path $fixture.FilesRoot 'b-project.txt'
+        $projectB = Join-Path $fixture.Project 'b-project.txt'
+        [IO.File]::WriteAllText($sourceA, 'source to project')
+        [IO.File]::WriteAllText($projectB, 'project to source')
+        $beforeSourceA = [Convert]::ToBase64String([IO.File]::ReadAllBytes($sourceA))
+        $beforeProjectA = [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectA))
+        $beforeSourceB = [Convert]::ToBase64String([IO.File]::ReadAllBytes($sourceB))
+        $beforeProjectB = [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectB))
+        $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $fixture.Project -Configuration Example
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterReceiptReplace') { throw 'injected sync failure' }
+        }
+        { Invoke-SyncFixture $fixture } | Should -Throw '*injected sync failure*'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($sourceA)) | Should -BeExactly $beforeSourceA
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectA)) | Should -BeExactly $beforeProjectA
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($sourceB)) | Should -BeExactly $beforeSourceB
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($projectB)) | Should -BeExactly $beforeProjectB
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+    }
+
+    It 'rolls back file propagation when receipt staging fails' {
+        [IO.File]::WriteAllText($source, 'source update')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $receiptDirectory = Split-Path -Parent $receiptPath
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'DuringStage' -and
+                [IO.Path]::GetDirectoryName($Path) -eq $receiptDirectory) {
+                throw 'injected receipt staging failure'
+            }
+        }
+        { Invoke-SyncFixture $fixture } | Should -Throw '*injected receipt staging failure*'
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'source update'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        @(Get-ChildItem -LiteralPath $receiptDirectory -Filter '.developer-environment-sync-*' -Force).Count |
+            Should -Be 0
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) `
+                -Filter '.developer-environment-sync-*' -Force).Count | Should -Be 0
+    }
+
+    It 'rolls back the first direction when the second direction fails' {
+        Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory
+        $script:fixture = Initialize-SyncFixture -FileNames @('a-source.txt', 'b-project.txt')
+        $sourceA = Join-Path $fixture.FilesRoot 'a-source.txt'
+        $projectA = Join-Path $fixture.Project 'a-source.txt'
+        $sourceB = Join-Path $fixture.FilesRoot 'b-project.txt'
+        $projectB = Join-Path $fixture.Project 'b-project.txt'
+        [IO.File]::WriteAllText($sourceA, 'source update')
+        [IO.File]::WriteAllText($projectB, 'project update')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes(
+            (Get-ConfigurationReceiptPath -ProjectRoot $fixture.Project -Configuration Example)
+        ))
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterBackup' -and $Path -eq $sourceB) {
+                throw 'injected second-direction failure'
+            }
+        }
+        { Invoke-SyncFixture $fixture } | Should -Throw '*injected second-direction failure*'
+        [IO.File]::ReadAllText($sourceA) | Should -BeExactly 'source update'
+        [IO.File]::ReadAllText($projectA) | Should -BeExactly 'baseline:a-source.txt'
+        [IO.File]::ReadAllText($sourceB) | Should -BeExactly 'baseline:b-project.txt'
+        [IO.File]::ReadAllText($projectB) | Should -BeExactly 'project update'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes(
+            (Get-ConfigurationReceiptPath -ProjectRoot $fixture.Project -Configuration Example)
+        )) | Should -BeExactly $beforeReceipt
+        @(Get-ChildItem -LiteralPath $fixture.Project -Filter '.developer-environment-sync-*.backup' -Recurse -Force).Count |
+            Should -Be 0
+    }
+
+    It 'restores an original backup if reading its identity fails immediately after the move' {
+        [IO.File]::WriteAllText($source, 'source update')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $null = Get-ReceiptObjectIdentity $projectFile
+        $global:syncBackupIdentityFailed = $false
+        Mock -ModuleName ConfigurationSync Get-ReceiptObjectIdentity {
+            if ($Path.EndsWith('.backup') -and -not $global:syncBackupIdentityFailed) {
+                $global:syncBackupIdentityFailed = $true
+                throw 'injected backup identity lookup failure'
+            }
+            return [DeveloperEnvironment.ReceiptFileIdentity]::Read([IO.Path]::GetFullPath($Path))
+        }
+        $caught = $null
+        try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
+        finally { Remove-Variable syncBackupIdentityFailed -Scope Global -ErrorAction SilentlyContinue }
+        $caught | Should -Match 'injected backup identity lookup failure'
+        $caught | Should -Not -Match 'Rollback failed'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'source update'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) -Filter '.developer-environment-sync-*' -Force).Count |
+            Should -Be 0
+    }
+
+    It 'reports rollback failure and preserves a concurrent edit and its backup' {
+        [IO.File]::WriteAllText($source, 'source update')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+            if ($Phase -eq 'AfterReplace') {
+                [IO.File]::WriteAllText($Path, 'concurrent project edit')
+                throw 'injected post-replacement failure'
+            }
+        }
+        $caught = $null
+        try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
+        $caught | Should -Match 'injected post-replacement failure'
+        $caught | Should -Match 'Rollback failed'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'concurrent project edit'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+        $backup = @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) `
+                -Filter '.developer-environment-sync-*.backup' -Force)
+        $backup.Count | Should -Be 1
+        [IO.File]::ReadAllText($backup[0].FullName) | Should -BeExactly "baseline:$relative"
+    }
+
+    It 'keeps other configuration packages and receipt entries isolated' {
+        Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory
+        $fixture = Initialize-TestRepositoryFixture -TestDrive $TestDrive
+        $packageRoot = Join-Path $fixture.CaseDirectory 'multi packages'
+        foreach ($name in @('One', 'Two')) {
+            $package = Join-Path $packageRoot $name
+            $filesRoot = Join-Path $package 'Files'
+            New-Item -ItemType Directory -Path $filesRoot -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $filesRoot "$name.txt"), "base $name")
+            [IO.File]::WriteAllText((Join-Path $package 'manifest.json'), (@{
+                schemaVersion = 1; name = $name; description = $name; include = @('**/*')
+            } | ConvertTo-Json -Depth 5))
+            & $script:installScript -ProjectPath $fixture.Repository -ConfigurationRoot $packageRoot `
+                -Configuration $name -Confirm:$false *>&1 | Out-Null
+        }
+        $oneSource = Join-Path $packageRoot 'One\Files\One.txt'
+        $twoProject = Join-Path $fixture.Repository 'Two.txt'
+        $twoReceiptPath = Get-ConfigurationReceiptPath -ProjectRoot $fixture.Repository -Configuration Two
+        $twoReceiptBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($twoReceiptPath))
+        [IO.File]::WriteAllText($oneSource, 'changed One')
+        & $script:syncScript -ProjectPath $fixture.Repository -ConfigurationRoot $packageRoot `
+            -Configuration One -Confirm:$false *>&1 | Out-Null
+        [IO.File]::ReadAllText((Join-Path $fixture.Repository 'One.txt')) | Should -BeExactly 'changed One'
+        [IO.File]::ReadAllText($twoProject) | Should -BeExactly 'base Two'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($twoReceiptPath)) | Should -BeExactly $twoReceiptBefore
+    }
+
+    It 'preserves unrelated entries and directory ownership in the updated receipt' {
+        Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory
+        $script:fixture = Initialize-SyncFixture -FileNames @('update.txt', 'nested\unchanged.txt')
+        $updateSource = Join-Path $fixture.FilesRoot 'update.txt'
+        $unchangedProject = Join-Path $fixture.Project 'nested\unchanged.txt'
+        $before = Get-SyncReceipt $fixture
+        $unchangedBefore = @($before.Files | Where-Object Destination -eq 'nested\unchanged.txt')[0]
+        $directoriesBefore = @($before.Directories | ForEach-Object {
+            "$($_.Destination)|$($_.Identity)"
+        })
+        [IO.File]::WriteAllText($updateSource, 'update only one receipt entry')
+        $null = Invoke-SyncFixture $fixture
+        $after = Get-SyncReceipt $fixture
+        $unchangedAfter = @($after.Files | Where-Object Destination -eq 'nested\unchanged.txt')[0]
+        $after.InstallationId | Should -BeExactly $before.InstallationId
+        $unchangedAfter.Type | Should -BeExactly $unchangedBefore.Type
+        $unchangedAfter.State | Should -BeExactly $unchangedBefore.State
+        $unchangedAfter.Identity | Should -BeExactly $unchangedBefore.Identity
+        @($after.Directories | ForEach-Object { "$($_.Destination)|$($_.Identity)" }) |
+            Should -Be $directoriesBefore
+        [IO.File]::ReadAllText($unchangedProject) | Should -BeExactly 'baseline:nested\unchanged.txt'
+    }
+
+    It 'stores and updates receipts in a linked worktree Git directory' {
+        Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory
+        $script:fixture = Initialize-SyncFixture
+        $worktree = Join-Path $fixture.CaseDirectory 'linked worktree'
+        & git -C $fixture.Project worktree add --quiet --orphan -b sync-linked $worktree
+        if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
+        & $script:installScript -ProjectPath $worktree -ConfigurationRoot $fixture.ConfigurationRoot `
+            -Configuration Example -Confirm:$false *>&1 | Out-Null
+        $mainReceiptPath = Get-ConfigurationReceiptPath -ProjectRoot $fixture.Project -Configuration Example
+        $linkedReceiptPath = Get-ConfigurationReceiptPath -ProjectRoot $worktree -Configuration Example
+        $linkedReceiptPath | Should -Not -BeExactly $mainReceiptPath
+        $linkedReceiptPath | Should -Match 'worktrees'
+        [IO.File]::WriteAllText((Join-Path $fixture.FilesRoot $relative), 'linked update')
+        & $script:syncScript -ProjectPath $worktree -ConfigurationRoot $fixture.ConfigurationRoot `
+            -Configuration Example -Confirm:$false *>&1 | Out-Null
+        [IO.File]::ReadAllText((Join-Path $worktree $relative)) | Should -BeExactly 'linked update'
+        (Read-ConfigurationReceipt -Path $linkedReceiptPath -Configuration Example).Files[0].State |
+            Should -BeExactly (Get-FileHash (Join-Path $worktree $relative) -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}

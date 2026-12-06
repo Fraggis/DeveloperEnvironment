@@ -87,3 +87,23 @@ Use the manifest `name` as `-Configuration` and pass the external package root a
 The installer refuses tracked Git destinations and unsafe destination parents. An identical unowned regular copy remains unmanaged unless `-Force` adopts it without replacement or rewriting. Adoption transfers management responsibility to the installer: a version 2 receipt records its expected content and existing filesystem identity, and later managed updates use receipt-backed validation. A different unowned regular file requires `-Force` and is replaced using a temporary backup, not adopted. Existing symlinks and other reparse points are never replaced or adopted. Externally modified or replaced managed objects remain protected even with `-Force`. Changes to installed files, Git excludes, and receipts are journaled and rolled back together when a handled transaction step fails.
 
 File statuses distinguish unmanaged unchanged objects from managed ones. The summary counts installed, updated (including replacements), adopted, and unchanged selected files and their resulting ownership; `-WhatIf` labels these as planned outcomes and writes nothing.
+
+## Bidirectional synchronization
+
+Run `Scripts/Sync-Configuration.ps1` with the same `ProjectPath`, `ConfigurationRoot`, and `Configuration` selection arguments. Synchronization is bidirectional; there is no direction or force parameter. It only acts on files owned by the selected configuration's version 2 receipt. The receipt's per-file SHA-256 `state` is reused as the common baseline, and its destination and filesystem identity continue to authorize the project copy. Synchronization does not adopt files or change the receipt schema.
+
+For baseline hash **B**, current source hash **S**, and current project hash **P**:
+
+| Source vs baseline | Project vs baseline | Result |
+|---|---|---|
+| Unchanged | Unchanged | No action |
+| Changed | Unchanged | Copy source to project |
+| Unchanged | Changed | Copy project to source |
+| Changed | Changed identically | No content transfer; advance the common baseline |
+| Changed | Changed differently | Conflict; preserve both copies and leave that baseline unchanged |
+
+These decisions use hashes, not timestamps. Conflicts are not merged or resolved automatically. If either copy is missing, it is reported as a deletion conflict and the surviving copy is preserved. A receipt-owned path removed from or no longer selected by the current manifest is also reported as a conflict rather than silently deleted or recreated.
+
+Bidirectional synchronization is initially limited to regular copy-managed files. Symbolic-link-managed files are explicitly reported as unsupported; synchronization will not read through, replace, or overwrite their links. Unsafe reparse-point paths and project files whose recorded filesystem identity no longer matches are rejected. `-WhatIf` displays the complete action plan and planned counts without changing files or receipts. `-Confirm` uses standard PowerShell confirmation.
+
+Replacements are staged beside their target and backed up. The receipt baseline is written only after all planned file replacements have succeeded; handled failures roll back both directions and the receipt. An interrupted process or a concurrent filesystem change may require manual inspection of a reported backup before retrying. Changes copied from the project into the configuration depot remain ordinary working-tree changes; synchronization does not stage, commit, or otherwise manipulate Git history.
