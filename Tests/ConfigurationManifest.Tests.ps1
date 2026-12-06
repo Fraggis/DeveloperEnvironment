@@ -25,7 +25,7 @@ Describe 'Get-ConfigurationManifest' {
             $before = @(Get-ChildItem -LiteralPath $root -Recurse -Force | Sort-Object FullName | ForEach-Object {
                     if ($_.PSIsContainer) { $_.FullName } else { "$($_.FullName):$((Get-FileHash -LiteralPath $_.FullName).Hash)" }
                 }) -join "`n"
-            $result = Get-ConfigurationManifest -RepositoryRoot $root -Configuration 'example'
+            $result = Get-ConfigurationManifest -ConfigurationRoot $root -Configuration 'example'
             $result.Name | Should -BeExactly 'Example'
             $result.Description | Should -BeExactly 'Example package'
             $result.PackagePath | Should -BeExactly $package
@@ -79,8 +79,21 @@ Describe 'Get-ConfigurationManifest' {
             { Get-ConfigurationManifest $root Missing } | Should -Throw "*Missing*not found*"
         }
 
-        It 'rejects a repository root that is not a directory' {
-            { Get-ConfigurationManifest (Join-Path $package 'source.md') Example } | Should -Throw '*RepositoryRoot*directory*'
+        It 'discovers packages under a caller-supplied root that is not a Git repository' {
+            $other = Join-Path $root 'second-package'
+            New-Item -ItemType Directory -Path $other | Out-Null
+            [IO.File]::WriteAllText((Join-Path $other 'other.txt'), 'other')
+            [IO.File]::WriteAllText(
+                (Join-Path $other 'configuration.json'),
+                '{"schemaVersion":1,"name":"Other","description":"Second package","files":[{"source":"other.txt","destination":"other.txt"}]}'
+            )
+            Test-Path -LiteralPath (Join-Path $root '.git') | Should -BeFalse
+            (Get-ConfigurationManifest -ConfigurationRoot $root -Configuration Other).PackagePath |
+                Should -BeExactly $other
+        }
+
+        It 'rejects a configuration root that is not a directory' {
+            { Get-ConfigurationManifest (Join-Path $package 'source.md') Example } | Should -Throw '*ConfigurationRoot*directory*'
         }
     }
 

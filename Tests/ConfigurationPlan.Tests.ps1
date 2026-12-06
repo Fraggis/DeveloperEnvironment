@@ -4,7 +4,7 @@ Describe 'Configuration planning' {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
-        $script:suite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
+        $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
 
         function Write-PlanManifest {
             param([object[]]$Files)
@@ -38,7 +38,7 @@ Describe 'Configuration planning' {
 
     It 'plans mixed files, directories, and exclusions without modifying the project' {
         $before = Get-Snapshot $repo
-        $plan = New-ConfigurationPlan -ProjectPath $repo -RepositoryRoot $packageRoot -Configuration Example
+        $plan = New-ConfigurationPlan -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example
         $plan.Entries.Count | Should -Be 2
         $plan.Entries[0].Action | Should -BeExactly 'CreateCopy'
         $plan.Entries[1].Action | Should -BeExactly 'CreateSymbolicLink'
@@ -105,5 +105,21 @@ Describe 'Configuration planning' {
         Initialize-TestJunctionFixture -Path (Join-Path $repo 'nested') -Target $outside
         { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*reparse point*'
         @(Get-ChildItem -LiteralPath $outside -Force).Count | Should -Be 0
+    }
+
+    It 'never replaces an existing symbolic link, even with Force' {
+        if (-not $script:suite.LinkAvailable) {
+            Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason
+            return
+        }
+        Write-PlanManifest @(@{ source = 'one.txt'; destination = 'protected.txt' })
+        $target = Join-Path $caseDirectory 'user-file.txt'
+        [IO.File]::WriteAllText($target, 'user data')
+        $destination = Join-Path $repo 'protected.txt'
+        Initialize-TestSymbolicLinkFixture -Path $destination -Target $target
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } |
+            Should -Throw '*Copy destination is not a regular file*'
+        (Get-Item -LiteralPath $destination -Force).LinkType | Should -BeExactly 'SymbolicLink'
+        [IO.File]::ReadAllText($target) | Should -BeExactly 'user data'
     }
 }

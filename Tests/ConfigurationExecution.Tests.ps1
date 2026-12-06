@@ -8,7 +8,7 @@ Describe 'Configuration execution' {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1')
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1')
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
-        $script:suite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
+        $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
 
         function Write-ExecutionManifest {
             param([object[]]$Files, [string]$Name = 'Example')
@@ -163,14 +163,6 @@ Describe 'Configuration execution' {
         { Invoke-ConfigurationPlan $plan -Confirm:$false } |
             Should -Throw "*Incompatible configuration plan*ReceiptOwned*"
         Get-Snapshot $repo | Should -BeExactly $before
-    }
-
-    It 'creates a single-instruction entry with the shared ownership contract' {
-        $plan = New-DeveloperEnvironmentPlan $repo (Join-Path $package 'one.txt') 'instruction.txt'
-        $plan.Kind | Should -BeExactly 'DeveloperEnvironment'
-        $plan.Entries[0].ReceiptOwned | Should -BeFalse
-        Invoke-ConfigurationPlan $plan -Confirm:$false
-        [IO.File]::ReadAllText((Join-Path $repo 'instruction.txt')) | Should -BeExactly 'new one'
     }
 
     It 'rolls back when a tracked ignore rule negates the Git exclusion' {
@@ -485,7 +477,7 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText($file) | Should -BeExactly 'user edit'
     }
 
-    It 'prevents another configuration and the single-instruction installer from claiming an owned file' {
+    It 'prevents another configuration from claiming an owned file' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/owned.txt' })
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
         $other = Join-Path $packageRoot 'other'
@@ -496,8 +488,6 @@ Describe 'Configuration execution' {
             files = @(@{ source = 'source.txt'; destination = 'NESTED/OWNED.TXT' })
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $other 'configuration.json') -Encoding utf8
         { New-ConfigurationPlan $repo $packageRoot Other -Force } | Should -Throw '*ownership conflict*'
-        { New-DeveloperEnvironmentPlan $repo (Join-Path $other 'source.txt') 'nested\owned.txt' -Force } |
-            Should -Throw '*ownership conflict*'
         [IO.File]::ReadAllText((Join-Path $repo 'nested\owned.txt')) | Should -BeExactly 'new one'
     }
 
@@ -607,7 +597,7 @@ Describe 'Configuration execution' {
         [IO.File]::WriteAllText($path, $Contents)
         $before = Get-Snapshot $repo
         $installer = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
-        { & $installer -ProjectPath $repo -RepositoryRoot $packageRoot -Configuration Example -Force -Confirm:$false } |
+        { & $installer -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Force -Confirm:$false } |
             Should -Throw '*Invalid receipt*'
         Get-Snapshot $repo | Should -BeExactly $before
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'original'
@@ -626,12 +616,16 @@ Describe 'Configuration execution' {
     }
 
     It 'runs the configuration script and keeps WhatIf read-only' {
+        Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\Configurations') | Should -BeFalse
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'one.txt' })
         $scriptPath = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
-        & $scriptPath -ProjectPath $repo -RepositoryRoot $packageRoot -Configuration Example -WhatIf
+        $preview = & $scriptPath -ProjectPath $repo -ConfigurationRoot $packageRoot `
+            -Configuration Example -WhatIf *>&1 | Out-String
+        $preview | Should -Match 'CreateCopy'
+        $preview | Should -Match ([regex]::Escape((Join-Path $repo 'one.txt')))
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $repo 'one.txt') | Should -BeFalse
-        & $scriptPath -ProjectPath $repo -RepositoryRoot $packageRoot -Configuration Example -Confirm:$false
+        & $scriptPath -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Confirm:$false
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeTrue
         [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
     }

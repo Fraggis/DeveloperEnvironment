@@ -184,16 +184,16 @@ function Read-ConfigurationPackage {
 function Get-ConfigurationManifest {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$ConfigurationRoot,
         [Parameter(Mandatory)][string]$Configuration
     )
 
     if ([string]::IsNullOrWhiteSpace($Configuration)) {
         throw 'Configuration must be a nonblank package name.'
     }
-    $root = Get-Item -LiteralPath $RepositoryRoot -Force -ErrorAction Stop
+    $root = Get-Item -LiteralPath $ConfigurationRoot -Force -ErrorAction Stop
     if ($root -isnot [IO.DirectoryInfo] -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "RepositoryRoot must be a directory without a reparse point: $RepositoryRoot"
+        throw "ConfigurationRoot must be a directory without a reparse point: $ConfigurationRoot"
     }
     $packages = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($directory in Get-ChildItem -LiteralPath $root.FullName -Directory -Force) {

@@ -1,6 +1,5 @@
 function Initialize-InstallerTestSuite {
     param(
-        [Parameter(Mandatory)][string]$TestsDirectory,
         [Parameter(Mandatory)][string]$TestDrive
     )
 
@@ -9,24 +8,20 @@ function Initialize-InstallerTestSuite {
         throw 'These tests require Pester 6.2 or later in the 6.x series.'
     }
 
-    $root = Split-Path -Parent $TestsDirectory
-    $source = Join-Path $root 'Configurations\LLVM\.github\instructions\llvm-test-verification.instructions.md'
     $suite = [pscustomobject]@{
-        Installer                 = Join-Path $root 'Scripts\Install-DeveloperEnvironment.ps1'
-        Source                    = $source
-        SourceHash                = (Get-FileHash -LiteralPath $source).Hash
         PreviousGitConfigNoSystem = $env:GIT_CONFIG_NOSYSTEM
         PreviousGitConfigGlobal   = $env:GIT_CONFIG_GLOBAL
         LinkAvailable             = $false
         LinkUnavailableReason     = $null
     }
-
     $env:GIT_CONFIG_NOSYSTEM = '1'
     $env:GIT_CONFIG_GLOBAL = if ($IsWindows) { 'NUL' } else { '/dev/null' }
 
-    $probe = Join-Path $TestDrive ('probe-' + [guid]::NewGuid().ToString('N') + '.md')
+    $target = Join-Path $TestDrive ('link-target-' + [guid]::NewGuid().ToString('N'))
+    $probe = Join-Path $TestDrive ('link-probe-' + [guid]::NewGuid().ToString('N'))
+    [IO.File]::WriteAllText($target, 'test')
     try {
-        New-Item -ItemType SymbolicLink -Path $probe -Target $source -ErrorAction Stop | Out-Null
+        New-Item -ItemType SymbolicLink -Path $probe -Target $target -ErrorAction Stop | Out-Null
         $suite.LinkAvailable = $true
     }
     catch [System.UnauthorizedAccessException] {
@@ -38,6 +33,7 @@ function Initialize-InstallerTestSuite {
     }
     finally {
         if ($suite.LinkAvailable) { Remove-Item -LiteralPath $probe -Force }
+        Remove-Item -LiteralPath $target -Force
     }
 
     return $suite
@@ -46,13 +42,8 @@ function Initialize-InstallerTestSuite {
 function Complete-InstallerTestSuite {
     param([Parameter(Mandatory)]$Suite)
 
-    try {
-        (Get-FileHash -LiteralPath $Suite.Source).Hash | Should -BeExactly $Suite.SourceHash
-    }
-    finally {
-        $env:GIT_CONFIG_NOSYSTEM = $Suite.PreviousGitConfigNoSystem
-        $env:GIT_CONFIG_GLOBAL = $Suite.PreviousGitConfigGlobal
-    }
+    $env:GIT_CONFIG_NOSYSTEM = $Suite.PreviousGitConfigNoSystem
+    $env:GIT_CONFIG_GLOBAL = $Suite.PreviousGitConfigGlobal
 }
 
 function Initialize-TestRepositoryFixture {
@@ -85,27 +76,6 @@ function Get-TestExclude {
     if ($LASTEXITCODE -ne 0) { throw 'git rev-parse failed' }
     if (-not [IO.Path]::IsPathRooted($path)) { $path = Join-Path $Repository $path }
     return [IO.Path]::GetFullPath($path)
-}
-
-function Invoke-TestInstaller {
-    param(
-        [Parameter(Mandatory)][string]$Repository,
-        [Parameter(Mandatory)][string]$Destination,
-        [ValidateSet('Copy', 'SymbolicLink')][string]$Mode = 'SymbolicLink',
-        [hashtable]$AdditionalParameters = @{}
-    )
-
-    $parameters = @{
-        ProjectPath     = $Repository
-        InstructionFile = $source
-        Destination     = $Destination
-        InstallMode     = $Mode
-        Confirm         = $false
-    }
-    foreach ($key in $AdditionalParameters.Keys) {
-        $parameters[$key] = $AdditionalParameters[$key]
-    }
-    & $installer @parameters
 }
 
 function Get-Snapshot {

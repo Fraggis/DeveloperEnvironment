@@ -4,7 +4,7 @@ Describe 'Configuration receipt validation' {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
-        $script:suite = Initialize-InstallerTestSuite -TestsDirectory $PSScriptRoot -TestDrive $TestDrive
+        $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
 
         function Write-TestOwnershipReceipt {
             param([string]$Configuration, [string[]]$Directories)

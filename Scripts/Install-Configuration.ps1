@@ -2,7 +2,7 @@
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
 param(
     [Parameter(Mandatory)][string]$ProjectPath,
-    [Parameter(Mandatory)][string]$RepositoryRoot,
+    [Parameter(Mandatory)][string]$ConfigurationRoot,
     [Parameter(Mandatory)][string]$Configuration,
     [switch]$Force
 )
@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1')
 
-$plan = New-ConfigurationPlan -ProjectPath $ProjectPath -RepositoryRoot $RepositoryRoot `
+$plan = New-ConfigurationPlan -ProjectPath $ProjectPath -ConfigurationRoot $ConfigurationRoot `
     -Configuration $Configuration -Force:$Force
 $parameters = @{ Plan = $plan }
 if ($PSBoundParameters.ContainsKey('WhatIf')) { $parameters.WhatIf = $PSBoundParameters.WhatIf }
