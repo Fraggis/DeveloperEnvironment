@@ -2,18 +2,52 @@
 
 ## Package layout
 
-The configuration root may be any existing directory. Each package is an immediate child directory containing a `configuration.json` file and its source files:
+The configuration root may be any existing directory. A glob-based package is an immediate child directory containing a `manifest.json` (or `configuration.json`) and a `Files` directory:
 
 ```text
 <configuration-root>/
-└── Example/
-    ├── configuration.json
-    └── settings.json
+└── LLVM/
+    ├── manifest.json
+    └── Files/
+        ├── .github/instructions/coding.md
+        ├── .vscode/settings.json
+        └── llvm/toolchain.txt
 ```
 
-The package directory name does not select the package; the manifest's `name` does. Names are matched case-insensitively and must be unique across the root. Package directories and source paths cannot traverse symlinks, junctions, or other reparse points. The configuration root itself does not need to be a Git repository.
+The package directory name does not select the package; the manifest's `name` does. Names are matched case-insensitively and must be unique across the root. A package must not contain both manifest names. The configuration root itself does not need to be a Git repository.
 
-## Manifest format
+## Glob manifest
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "LLVM",
+  "description": "LLVM development environment configuration",
+  "include": ["**/*"],
+  "exclude": ["**/*.bak", "**/*.tmp"],
+  "links": [".vscode/*.json", ".github/instructions/**/*.md"]
+}
+```
+
+`name` and `description` are required nonblank strings. `schemaVersion`, when present, must be integer `1`; it is required in `configuration.json` and optional in `manifest.json`. JSON is strict: duplicate and unknown properties are rejected.
+
+| Field | Behavior |
+|---|---|
+| `include` | Array of patterns for copies; defaults to `["**/*"]` when omitted. An explicit empty array selects no copies. |
+| `exclude` | Array of patterns excluded from all installation; defaults to empty. |
+| `links` | Array of patterns for symbolic links; defaults to empty. These patterns also select files not matched by `include`. |
+
+Only regular files under `Files` are eligible, and their paths relative to `Files` become their destination paths in the target worktree. The package manifest is not a source file. Files and directories are enumerated including hidden items; the `Files` directory and its contents must not be reparse points, even if a pattern would exclude them. Selected destination paths must satisfy the same safety rules as legacy destinations below. An empty selection is valid.
+
+Exclusion wins over everything, then a link match wins over a copy match. Files matching neither `include` nor `links` are ignored. Selected files are resolved before execution and sorted by their relative paths using ordinal ordering. `-WhatIf` displays the resolved copy and link actions.
+
+Patterns match the **entire** relative file path, case-insensitively using invariant matching, with `/` separators. `*` matches zero or more characters within one component, `?` matches one character within one component, and `**` as an entire component matches zero or more complete path components. Thus `**/*` matches both `root.txt` and `nested/root.txt`, `a/**/b.txt` also matches `a/b.txt`, and `a/**` matches files anywhere beneath `a`. Wildcards match leading dots. Empty components, absolute paths, `.` or `..`, backslashes, embedded `**`, character classes (`[` or `]`), and backtick escapes are invalid; other Windows-invalid or reserved path components are also rejected. Patterns do not support negation or brace expansion.
+
+Glob-selected destinations are excluded from Git locally, as with the default legacy setting. Symbolic links point to the source files in the configuration repository: that location must remain available, and moving or removing it breaks the links.
+
+## Legacy explicit mappings
+
+Existing packages using explicit mappings remain supported:
 
 ```json
 {
@@ -31,7 +65,7 @@ The package directory name does not select the package; the manifest's `name` do
 }
 ```
 
-The JSON is strict: the root allows only `schemaVersion`, `name`, `description`, and `files`; each file entry allows only `source`, `destination`, `installMode`, and `excludeFromGit`. Duplicate or unknown properties are rejected. `schemaVersion` must be integer `1`; `name` and `description` must be nonblank strings; `files` must be a nonempty array.
+`files` must be a nonempty array and cannot be combined with `include`, `exclude`, or `links`. Each file entry allows only `source`, `destination`, `installMode`, and `excludeFromGit`. Legacy source paths are relative to the package directory, not `Files`.
 
 | Field | Required | Behavior |
 |---|---:|---|
@@ -42,7 +76,7 @@ The JSON is strict: the root allows only `schemaVersion`, `name`, `description`,
 
 Paths accept either slash style and are normalized for the current platform. Rooted paths, traversal, empty or dot components, reserved Windows names, Git metadata names, and invalid filename characters are rejected. Source paths are relative to the package directory; destination paths are relative to the target Git worktree.
 
-Every immediate child directory containing `configuration.json` is treated as a package candidate. The installer validates discovered package manifests and reports malformed packages, duplicate names, or missing source files instead of silently ignoring those errors.
+Every immediate child directory containing either manifest name is treated as a package candidate. The installer validates discovered package manifests and reports malformed packages, duplicate names, missing source files, or unsafe source trees instead of silently ignoring those errors.
 
 ## Installation and ownership
 

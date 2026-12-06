@@ -2,6 +2,7 @@
 
 Describe 'Configuration planning' {
     BeforeAll {
+        Get-Module ConfigurationPlan, ConfigurationManifest, ConfigurationReceipt | Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive

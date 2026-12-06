@@ -6,7 +6,21 @@ DeveloperEnvironment installs development configuration packages into a target G
 
 Configuration packages are maintained separately from this installer, for example in `your configuration repository`. Supply the root directory containing packages when installing. That directory can be anywhere, does not need to be a Git repository, and is not inferred from the installer's location.
 
-Each package is a child directory of the configuration root. A package is discovered by its `configuration.json` manifest; the manifest's `name` selects it. Package files are resolved relative to that package directory, while installation destinations are relative to the target project Git worktree. Multiple packages can share one configuration root. See [the manifest reference](Docs/ConfigurationManifest.md) for the schema and path rules.
+Each package is a child directory of the configuration root. A package is discovered by `manifest.json` or `configuration.json`; the manifest's `name` selects it. Glob-based packages place source files under `Files/`; their relative paths become destinations in the target project Git worktree. Existing explicit `files` mappings remain supported. Multiple packages can share one configuration root. See [the manifest reference](Docs/ConfigurationManifest.md) for the schema and path rules.
+
+For example, `LLVM/manifest.json` can select files from `LLVM/Files/`:
+
+```json
+{
+  "name": "LLVM",
+  "description": "LLVM development environment configuration",
+  "include": ["**/*"],
+  "exclude": ["**/*.bak", "**/*.tmp"],
+  "links": [".vscode/*.json", ".github/instructions/**/*.md"]
+}
+```
+
+`include` defaults to `["**/*"]` when omitted. `exclude` takes precedence over `links`, which takes precedence over copying; links also select files outside `include`. Matching is case-insensitive against the entire relative path, using `/`: `*` and `?` match within a path component, and a whole-component `**` matches zero or more directories, so `**/*` includes root files. `-WhatIf` reports the concrete operations. Links refer back to the configuration repository, which must remain available at the same location.
 
 ## Preview and install
 

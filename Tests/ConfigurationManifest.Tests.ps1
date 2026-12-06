@@ -10,6 +10,182 @@ Describe 'Get-ConfigurationManifest' {
         }
     }
 
+        Context 'Glob configuration manifests' {
+            BeforeAll {
+                Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationManifest.psm1') -Force
+                . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
+                function Write-GlobManifest {
+                    param([hashtable]$Fields = @{})
+                    $manifest = @{ name = 'Example'; description = 'Glob package' }
+                    foreach ($key in $Fields.Keys) { $manifest[$key] = $Fields[$key] }
+                    [IO.File]::WriteAllText((Join-Path $package 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5))
+                }
+            }
+            BeforeEach {
+                $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+                $package = Join-Path $root 'example'
+                $filesRoot = Join-Path $package 'Files'
+                New-Item -ItemType Directory -Path (Join-Path $filesRoot 'nested\deep'), (Join-Path $filesRoot '.vscode') -Force | Out-Null
+                foreach ($path in @('root.txt', 'nested\a.md', 'nested\deep\b.MD', 'nested\deep\skip.tmp', '.vscode\settings.json')) {
+                    [IO.File]::WriteAllText((Join-Path $filesRoot $path), $path)
+                }
+                Write-GlobManifest
+            }
+
+            It 'defaults to all files, including root and hidden files, in ordinal path order' {
+                $files = (Get-ConfigurationManifest $root Example).Files
+                $files.Count | Should -Be 5
+                @($files.Destination) | Should -Be @('.vscode\settings.json', 'nested\a.md', 'nested\deep\b.MD', 'nested\deep\skip.tmp', 'root.txt')
+                @($files | Where-Object InstallMode -ne 'Copy').Count | Should -Be 0
+                @($files | Where-Object { -not $_.ExcludeFromGit }).Count | Should -Be 0
+            }
+
+            It 'combines includes, recursive wildcards, question marks, and case-insensitive matches' {
+                Write-GlobManifest @{ include = @('**/?.md', 'ROOT.T?T') }
+                $files = (Get-ConfigurationManifest $root Example).Files
+                @($files.Destination) | Should -Be @('nested\a.md', 'nested\deep\b.MD', 'root.txt')
+            }
+
+            It 'matches zero or more components for recursive directory patterns' {
+                Write-GlobManifest @{ include = @('nested/**/?.md') }
+                $files = (Get-ConfigurationManifest $root Example).Files
+                @($files.Destination) | Should -Be @('nested\a.md', 'nested\deep\b.MD')
+            }
+
+            It 'gives exclusions priority over links, and links priority over or independent of includes' {
+                Write-GlobManifest @{
+                    include = @('**/*.md')
+                    links = @('nested/**/*.md', '.vscode/*.json', '**/*.tmp')
+                    exclude = @('**/skip.*', '**/b.md')
+                }
+                $files = (Get-ConfigurationManifest $root Example).Files
+                @($files.Destination) | Should -Be @('.vscode\settings.json', 'nested\a.md')
+                @($files.InstallMode) | Should -Be @('SymbolicLink', 'SymbolicLink')
+            }
+
+            It 'allows empty patterns and empty selections' {
+                Write-GlobManifest @{ include = @(); links = @(); exclude = @() }
+                (Get-ConfigurationManifest $root Example).Files.Count | Should -Be 0
+            }
+
+            It 'validates invalid pattern <Pattern> in <Field>' -ForEach @(
+                @{ Field = 'include'; Pattern = '../*.md' }
+                @{ Field = 'include'; Pattern = '/absolute' }
+                @{ Field = 'exclude'; Pattern = 'a//b' }
+                @{ Field = 'links'; Pattern = 'a\*.md' }
+                @{ Field = 'links'; Pattern = 'a**b' }
+                @{ Field = 'include'; Pattern = '[ab].md' }
+                @{ Field = 'include'; Pattern = 'a/`*.md' }
+                @{ Field = 'exclude'; Pattern = '' }
+            ) {
+                Write-GlobManifest @{ $Field = @($Pattern) }
+                { Get-ConfigurationManifest $root Example } | Should -Throw "*$Field*"
+            }
+
+            It 'rejects non-array and non-string glob values' {
+                Write-GlobManifest @{ include = '*.md' }
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*include*array*'
+                Write-GlobManifest @{ links = @(42) }
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*links*glob pattern*'
+            }
+
+            It 'rejects a missing Files directory and mixed legacy and glob selectors' {
+                Write-GlobManifest @{ files = @(@{ source = 'root.txt'; destination = 'root.txt' }); include = @('**/*') }
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*cannot be combined*'
+                Write-GlobManifest
+                Remove-Item -LiteralPath $filesRoot -Recurse -Force
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*Files*directory*'
+            }
+
+            It 'rejects reparse points in the source tree even if excluded' {
+                try {
+                    Initialize-TestSymbolicLinkFixture -Path (Join-Path $filesRoot 'linked.txt') -Target (Join-Path $filesRoot 'root.txt')
+                }
+                catch [System.UnauthorizedAccessException] {
+                    Set-ItResult -Skipped -Because "Symbolic links unavailable: $($_.Exception.Message)"; return
+                }
+                catch [System.IO.IOException] {
+                    if ($_.Exception.Message -notmatch 'privilege|access|not permitted|denied') { throw }
+                    Set-ItResult -Skipped -Because "Symbolic links unavailable: $($_.Exception.Message)"; return
+                }
+                Write-GlobManifest @{ exclude = @('linked.txt') }
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*reparse point*'
+            }
+
+            It 'rejects excluded junctions without traversing them' {
+                if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Junctions are Windows-specific.'; return }
+                $outside = Join-Path $root 'outside'
+                New-Item -ItemType Directory -Path $outside | Out-Null
+                [IO.File]::WriteAllText((Join-Path $outside 'secret.txt'), 'outside')
+                Initialize-TestJunctionFixture -Path (Join-Path $filesRoot 'redirect') -Target $outside
+                Write-GlobManifest @{ exclude = @('redirect/**') }
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*reparse point*'
+            }
+
+            It 'accepts <Field> as a valid manifest property in manifest.json and configuration.json' -ForEach @(
+                @{ Field = 'include' }
+                @{ Field = 'exclude' }
+                @{ Field = 'links' }
+            ) {
+                Write-GlobManifest @{ $Field = @('**/*.md') }
+                { Get-ConfigurationManifest $root Example } | Should -Not -Throw
+                Remove-Item -LiteralPath (Join-Path $package 'manifest.json')
+                $json = '{"schemaVersion":1,"name":"Example","description":"d","' + $Field + '":["**/*.md"]}'
+                [IO.File]::WriteAllText((Join-Path $package 'configuration.json'), $json)
+                { Get-ConfigurationManifest $root Example } | Should -Not -Throw
+            }
+
+            It 'passes all three properties to selection' {
+                Write-GlobManifest @{ include = @('**/*.md'); exclude = @('**/b.md'); links = @('root.txt') }
+                $files = (Get-ConfigurationManifest $root Example).Files
+                @($files.Destination) | Should -Be @('nested\a.md', 'root.txt')
+                @($files.InstallMode) | Should -Be @('Copy', 'SymbolicLink')
+            }
+
+            It 'still rejects unknown and misspelled root properties' -ForEach @(
+                @{ Property = 'link' }
+                @{ Property = 'Include' }
+                @{ Property = 'excludes' }
+                @{ Property = 'unexpected' }
+            ) {
+                Write-GlobManifest @{ $Property = @('**/*') }
+                { Get-ConfigurationManifest $root Example } | Should -Throw "*unknown property '$Property'*"
+            }
+
+            It 'rejects duplicate glob properties' {
+                [IO.File]::WriteAllText((Join-Path $package 'manifest.json'),
+                    '{"name":"Example","description":"d","links":[],"links":[]}')
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*duplicate property*links*'
+            }
+
+            It 'rejects legacy files combined with <Field> instead of ignoring either declaration' -ForEach @(
+                @{ Field = 'include' }
+                @{ Field = 'exclude' }
+                @{ Field = 'links' }
+            ) {
+                Write-GlobManifest @{ files = @(@{ source = 'root.txt'; destination = 'root.txt' }); $Field = @('**/*') }
+                { Get-ConfigurationManifest $root Example } | Should -Throw "*$Field*cannot be combined*"
+            }
+
+            It 'keeps legacy files mappings working, including symbolic-link mode, with the glob-aware parser' {
+                [IO.File]::WriteAllText((Join-Path $package 'configuration.json'), (@{
+                            schemaVersion = 1; name = 'Legacy'; description = 'd'
+                            files = @(
+                                @{ source = 'Files/root.txt'; destination = 'copy.txt' }
+                                @{ source = 'Files/nested/a.md'; destination = 'link.md'; installMode = 'SymbolicLink' }
+                            )
+                        } | ConvertTo-Json -Depth 5))
+                Remove-Item -LiteralPath (Join-Path $package 'manifest.json')
+                $files = (Get-ConfigurationManifest $root Legacy).Files
+                @($files.InstallMode) | Should -Be @('Copy', 'SymbolicLink')
+                @($files.Destination) | Should -Be @('copy.txt', 'link.md')
+            }
+
+            It 'rejects two manifests in the same package' {
+                [IO.File]::WriteAllText((Join-Path $package 'configuration.json'), '{}')
+                { Get-ConfigurationManifest $root Example } | Should -Throw '*both configuration.json and manifest.json*'
+            }
+        }
     BeforeEach {
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $package = Join-Path $root 'package one'

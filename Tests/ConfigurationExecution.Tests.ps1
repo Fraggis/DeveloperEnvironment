@@ -2,7 +2,8 @@
 
 Describe 'Configuration execution' {
     BeforeAll {
-        Get-Module ConfigurationExecution, ConfigurationPlan, ConfigurationReceipt |
+        # Unload the whole chain so a stale ConfigurationManifest from an earlier session cannot be reused.
+        Get-Module ConfigurationExecution, ConfigurationPlan, ConfigurationManifest, ConfigurationReceipt |
             Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1')
@@ -16,6 +17,16 @@ Describe 'Configuration execution' {
                 schemaVersion = 1; name = $Name; description = $Name; files = $Files
             } | ConvertTo-Json -Depth 5
             [IO.File]::WriteAllText((Join-Path $package 'configuration.json'), $manifest)
+        }
+
+        function Initialize-ExecutionGlobPackage {
+            $files = Join-Path $package 'Files'
+            New-Item -ItemType Directory -Path (Join-Path $files 'nested') -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $files 'copy.txt'), 'copy source')
+            [IO.File]::WriteAllText((Join-Path $files 'nested\link.txt'), 'link source')
+            [IO.File]::WriteAllText((Join-Path $files 'nested\ignored.tmp'), 'ignored')
+            [IO.File]::WriteAllText((Join-Path $package 'configuration.json'),
+                '{"schemaVersion":1,"name":"Example","description":"Example","links":["nested/*.txt"],"exclude":["**/*.tmp"]}')
         }
 
         function Write-TestOwnershipReceipt {
@@ -432,6 +443,100 @@ Describe 'Configuration execution' {
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false
         (Get-Item -LiteralPath (Join-Path $repo 'nested\two.txt') -Force).LinkType | Should -Be 'SymbolicLink'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
+    }
+
+    It 'previews resolved glob actions without modifying the project' {
+        Initialize-ExecutionGlobPackage
+        $before = Get-Snapshot $repo
+        $output = & (Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1') `
+            -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -WhatIf *>&1 | Out-String
+        $output | Should -Match 'CreateCopy \[Copy\].*copy\.txt'
+        $output | Should -Match 'CreateSymbolicLink \[SymbolicLink\].*link\.txt'
+        $output | Should -Not -Match 'ignored\.tmp'
+        Get-Snapshot $repo | Should -BeExactly $before
+    }
+
+    It 'installs, receipts, and updates both glob deployment types' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        Initialize-ExecutionGlobPackage
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $receiptPath = Get-ConfigurationReceiptPath $repo Example
+        $receipt = Read-ConfigurationReceipt $receiptPath Example
+        $receipt.Files.Count | Should -Be 2
+        ($receipt.Files | Where-Object Destination -eq 'copy.txt').Type | Should -BeExactly 'Copy'
+        ($receipt.Files | Where-Object Destination -eq 'nested\link.txt').Type | Should -BeExactly 'SymbolicLink'
+        (Get-Item -LiteralPath (Join-Path $repo 'nested\link.txt') -Force).Target |
+            Should -BeExactly (Join-Path $package 'Files\nested\link.txt')
+        $before = Get-Snapshot $repo
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Get-Snapshot $repo | Should -BeExactly $before
+        [IO.File]::WriteAllText((Join-Path $package 'Files\copy.txt'), 'updated copy')
+        [IO.File]::WriteAllText((Join-Path $package 'Files\nested\link.txt'), 'updated link')
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        [IO.File]::ReadAllText((Join-Path $repo 'copy.txt')) | Should -BeExactly 'updated copy'
+        [IO.File]::ReadAllText((Join-Path $repo 'nested\link.txt')) | Should -BeExactly 'updated link'
+        $updated = Read-ConfigurationReceipt $receiptPath Example
+        $updated.InstallationId | Should -BeExactly $receipt.InstallationId
+        { Assert-ConfigurationReceiptState $updated $repo } | Should -Not -Throw
+    }
+
+    It 'rolls back both glob-selected types on a later failure' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        Initialize-ExecutionGlobPackage
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'injected mixed failure'
+        } -ParameterFilter { $Phase -eq 'AfterLink' }
+        $before = Get-Snapshot $repo
+        { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+            Should -Throw '*injected mixed failure*'
+        Get-Snapshot $repo | Should -BeExactly $before
+        Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
+    }
+
+    It 'retains ownership and symlink protection for glob-selected destinations' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        Initialize-ExecutionGlobPackage
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        [IO.File]::WriteAllText((Join-Path $repo 'copy.txt'), 'modified')
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*Receipt conflict*'
+        [IO.File]::WriteAllText((Join-Path $repo 'copy.txt'), 'copy source')
+        [IO.File]::WriteAllText((Join-Path $package 'configuration.json'),
+            '{"schemaVersion":1,"name":"Example","description":"Example","exclude":["**/*.tmp"]}')
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*Copy destination is not a regular file*'
+    }
+
+    It 'protects a glob-selected copy from modification and other package ownership' {
+        Initialize-ExecutionGlobPackage
+        [IO.File]::WriteAllText((Join-Path $package 'configuration.json'),
+            '{"schemaVersion":1,"name":"Example","description":"Example","include":["copy.txt"]}')
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        $other = Join-Path $packageRoot 'other'
+        New-Item -ItemType Directory -Path (Join-Path $other 'Files') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $other 'Files\copy.txt'), 'copy source')
+        [IO.File]::WriteAllText((Join-Path $other 'manifest.json'), '{"name":"Other","description":"Other"}')
+        { New-ConfigurationPlan $repo $packageRoot Other -Force } | Should -Throw '*ownership conflict*'
+        [IO.File]::WriteAllText((Join-Path $repo 'copy.txt'), 'modified')
+        { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*Receipt conflict*'
+    }
+
+    It 'plans and executes an empty glob selection' {
+        Initialize-ExecutionGlobPackage
+        [IO.File]::WriteAllText((Join-Path $package 'configuration.json'),
+            '{"schemaVersion":1,"name":"Example","description":"Example","include":[]}')
+        $plan = New-ConfigurationPlan $repo $packageRoot Example
+        $plan.Entries.Count | Should -Be 0
+        Invoke-ConfigurationPlan $plan -Confirm:$false
+        (Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example).Files.Count | Should -Be 0
+    }
+
+    It 'rejects a glob plan if the selected files change after planning' {
+        Initialize-ExecutionGlobPackage
+        $plan = New-ConfigurationPlan $repo $packageRoot Example
+        [IO.File]::WriteAllText((Join-Path $package 'Files\added.txt'), 'new')
+        $before = Get-Snapshot $repo
+        { Invoke-ConfigurationPlan $plan -Confirm:$false } | Should -Throw '*plan is stale*'
+        Get-Snapshot $repo | Should -BeExactly $before
     }
 
     It 'creates a receipt, repeats unchanged and updates a managed copy' {
