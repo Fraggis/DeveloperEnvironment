@@ -88,3 +88,7 @@ Run the suite from the repository root with Pester 6.2 or later in the 6.x serie
 Import-Module Pester -MinimumVersion 6.2.0 -MaximumVersion 6.99.99
 Invoke-Pester -Path .\Tests -Output Detailed
 ```
+
+Keep the suite sequential: Pester's experimental file-level parallel mode shares
+process-wide Git environment settings between workers, and Pester 6.2's
+temporary-directory allocation can collide between concurrent test containers.
