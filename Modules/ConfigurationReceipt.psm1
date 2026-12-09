@@ -188,7 +188,8 @@ function Read-ConfigurationReceipt {
 
 function Assert-ConfigurationReceiptState {
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Receipt, [Parameter(Mandatory)][string]$ProjectRoot)
+    param([Parameter(Mandatory)]$Receipt, [Parameter(Mandatory)][string]$ProjectRoot,
+        [switch]$AllowMissing)
 
     $root = [IO.Path]::GetFullPath($ProjectRoot)
     foreach ($entry in $Receipt.Files) {
@@ -199,7 +200,10 @@ function Assert-ConfigurationReceiptState {
         }
         Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
         $item = Get-ExistingItem $path
-        if ($null -eq $item) { throw "Receipt conflict: installed object is missing: $path" }
+        if ($null -eq $item) {
+            if ($AllowMissing) { continue }
+            throw "Receipt conflict: installed object is missing: $path"
+        }
         if ($entry.Type -ceq 'Copy') {
             if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "Receipt conflict: expected a regular file: $path"
@@ -229,6 +233,7 @@ function Assert-ConfigurationReceiptState {
         }
         Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
         $item = Get-ExistingItem $path
+        if ($null -eq $item -and $AllowMissing) { continue }
         if ($null -eq $item -or -not $item.PSIsContainer -or
             ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Receipt conflict: installed directory is missing or unsafe: $path"

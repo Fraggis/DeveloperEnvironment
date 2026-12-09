@@ -157,6 +157,10 @@ function Undo-TransactionRecord {
                 ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "Created directory changed: $($Record.Path)"
             }
+            if ($null -ne $Record.PSObject.Properties['RequireIdentity'] -and
+                $Record.RequireIdentity -and [string]::IsNullOrEmpty($Record.Identity)) {
+                throw "Created directory identity unavailable; inspect before cleanup: $($Record.Path)"
+            }
             if ($null -ne $Record.PSObject.Properties['Identity'] -and $null -ne $Record.Identity -and
                 (Get-ReceiptObjectIdentity $Record.Path) -cne $Record.Identity) {
                 throw "Created directory identity changed: $($Record.Path)"
@@ -203,6 +207,23 @@ function Undo-TransactionRecord {
             }
             [IO.File]::Move($Record.BackupPath, $Record.Path)
             Assert-TransactionFile -Path $Record.Path -Expected $Record.Original
+        }
+        'UninstallMove' {
+            Assert-SafeDestinationParent -RepositoryRoot $ProjectRoot -Path $Record.Path
+            Assert-SafeDestinationParent -RepositoryRoot $ProjectRoot -Path $Record.BackupPath
+            if ($null -ne (Get-ExistingItem $Record.Path)) {
+                throw "Destination occupied; refusing to restore uninstalled object: $($Record.Path)"
+            }
+            Assert-UninstallObject -ProjectRoot $ProjectRoot -Path $Record.BackupPath `
+                -Entry $Record.Entry -Directory:$Record.Directory
+            if ($Record.Directory) {
+                [IO.Directory]::Move($Record.BackupPath, $Record.Path)
+            }
+            else {
+                [IO.File]::Move($Record.BackupPath, $Record.Path)
+            }
+            Assert-UninstallObject -ProjectRoot $ProjectRoot -Path $Record.Path `
+                -Entry $Record.Entry -Directory:$Record.Directory
         }
         'Exclude' {
             $stream = $Record.Stream
@@ -787,4 +808,172 @@ function Invoke-ConfigurationPlan {
     Write-ConfigurationSummary -Plan $Plan -Planned $false
 }
 
-Export-ModuleMember -Function Invoke-ConfigurationPlan, Remove-CommittedInstallationBackup
+function Assert-UninstallObject {
+    param([string]$ProjectRoot, [string]$Path, $Entry, [switch]$Directory)
+
+    $relative = [IO.Path]::GetRelativePath($ProjectRoot, $Path)
+    $record = if ($Directory) {
+        [pscustomobject]@{ Destination = $relative; Identity = $Entry.Identity }
+    }
+    else {
+        [pscustomobject]@{
+            Destination = $relative; Identity = $Entry.Identity; Type = $Entry.Type; State = $Entry.State
+        }
+    }
+    $receipt = [pscustomobject]@{
+        SchemaVersion = 2
+        Files = $(if ($Directory) { @() } else { @($record) })
+        Directories = $(if ($Directory) { @($record) } else { @() })
+    }
+    Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $ProjectRoot
+}
+
+function Invoke-ConfigurationUninstall {
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    param([Parameter(Mandatory)][string]$ProjectPath, [Parameter(Mandatory)][string]$Configuration)
+
+    $ErrorActionPreference = 'Stop'
+    if (-not $IsWindows) {
+        throw 'Configuration uninstall requires reliable filesystem object identities, currently supported only on Windows.'
+    }
+    if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
+        throw "Project directory does not exist: $ProjectPath"
+    }
+    $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
+    $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
+    $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $Configuration })
+    if ($receiptMatches.Count -ne 1) {
+        throw "Expected one receipt for configuration '$Configuration'; found $($receiptMatches.Count)."
+    }
+    $receipt = $receiptMatches[0]
+    if ($receipt.SchemaVersion -ne 2) {
+        throw "Receipt '$($receipt.Path)' lacks object identity and cannot authorize uninstall. Inspect it manually."
+    }
+    $receiptIdentity = Get-ReceiptObjectIdentity $receipt.Path
+    Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
+    foreach ($entry in $receipt.Files) {
+        $path = Join-Path $root $entry.Destination
+        if ($null -eq (Get-ExistingItem $path)) {
+            Write-Information -MessageData "Already missing [$($entry.Type)]: $path" -InformationAction Continue
+        }
+        else {
+            Write-Information -MessageData "Remove [$($entry.Type)]: $path" -InformationAction Continue
+        }
+    }
+    foreach ($entry in $receipt.Directories) {
+        $path = Join-Path $root $entry.Destination
+        if ($null -eq (Get-ExistingItem $path)) {
+            Write-Information -MessageData "Already missing [Directory]: $path" -InformationAction Continue
+        }
+        else {
+            Write-Information -MessageData "Remove if empty [Directory]: $path" -InformationAction Continue
+        }
+    }
+    if (-not $PSCmdlet.ShouldProcess($root, "Uninstall configuration $($receipt.Configuration)")) { return }
+
+    $journal = [Collections.Generic.List[object]]::new()
+    $stage = Join-Path $root ('.developer-environment-uninstall-' + [guid]::NewGuid().ToString('N'))
+    try {
+        Assert-SafeDestinationParent -RepositoryRoot $receiptRoot -Path $receipt.Path
+        Assert-TransactionFile -Path $receipt.Path -Expected $receipt.OriginalBytes
+        if ((Get-ReceiptObjectIdentity $receipt.Path) -cne $receiptIdentity) {
+            throw "Receipt identity changed: $($receipt.Path)"
+        }
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
+        Assert-SafeDestinationParent -RepositoryRoot $root -Path $stage
+        if ($null -ne (Get-ExistingItem $stage)) { throw "Uninstall staging path already exists: $stage" }
+        New-Item -ItemType Directory -Path $stage -Confirm:$false -WhatIf:$false | Out-Null
+        $stageRecord = [pscustomobject]@{
+            Kind = 'Directory'; Path = $stage; Completed = $true; Identity = $null; RequireIdentity = $true
+        }
+        $journal.Add($stageRecord)
+        $stageRecord.Identity = Get-ReceiptObjectIdentity $stage
+
+        foreach ($entry in $receipt.Files) {
+            $path = Join-Path $root $entry.Destination
+            Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
+            if ($null -eq (Get-ExistingItem $path)) { continue }
+            Assert-UninstallObject -ProjectRoot $root -Path $path -Entry $entry
+            $backup = Join-Path $stage ([guid]::NewGuid().ToString('N'))
+            Invoke-TransactionCheckpoint -Phase 'BeforeUninstallMove' -Path $path
+            [IO.File]::Move($path, $backup)
+            $record = [pscustomobject]@{
+                Kind = 'UninstallMove'; Path = $path; BackupPath = $backup; Entry = $entry; Directory = $false
+            }
+            $journal.Add($record)
+            Assert-UninstallObject -ProjectRoot $root -Path $backup -Entry $entry
+            Invoke-TransactionCheckpoint -Phase 'AfterUninstallMove' -Path $path
+        }
+        foreach ($entry in @($receipt.Directories | Sort-Object { $_.Destination.Length } -Descending)) {
+            $path = Join-Path $root $entry.Destination
+            Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
+            if ($null -eq (Get-ExistingItem $path)) { continue }
+            Assert-UninstallObject -ProjectRoot $root -Path $path -Entry $entry -Directory
+            if (@(Get-ChildItem -LiteralPath $path -Force).Count -gt 0) {
+                Write-Information -MessageData "Preserve nonempty directory: $path" -InformationAction Continue
+                continue
+            }
+            $backup = Join-Path $stage ([guid]::NewGuid().ToString('N'))
+            Invoke-TransactionCheckpoint -Phase 'BeforeUninstallMove' -Path $path
+            [IO.Directory]::Move($path, $backup)
+            $record = [pscustomobject]@{
+                Kind = 'UninstallMove'; Path = $path; BackupPath = $backup; Entry = $entry; Directory = $true
+            }
+            $journal.Add($record)
+            Assert-UninstallObject -ProjectRoot $root -Path $backup -Entry $entry -Directory
+            if (@(Get-ChildItem -LiteralPath $backup -Force).Count -gt 0) {
+                throw "Directory became nonempty during uninstall: $path"
+            }
+            Invoke-TransactionCheckpoint -Phase 'AfterUninstallMove' -Path $path
+        }
+        foreach ($record in @($journal | Where-Object Kind -eq 'UninstallMove')) {
+            Assert-UninstallObject -ProjectRoot $root -Path $record.BackupPath `
+                -Entry $record.Entry -Directory:$record.Directory
+            if ($null -ne (Get-ExistingItem $record.Path)) {
+                throw "Uninstalled destination reappeared: $($record.Path)"
+            }
+        }
+        Invoke-TransactionCheckpoint -Phase 'BeforeUninstallReceipt' -Path $receipt.Path
+        Assert-SafeDestinationParent -RepositoryRoot $receiptRoot -Path $receipt.Path
+        Assert-TransactionFile -Path $receipt.Path -Expected $receipt.OriginalBytes
+        if ((Get-ReceiptObjectIdentity $receipt.Path) -cne $receiptIdentity) {
+            throw "Receipt identity changed: $($receipt.Path)"
+        }
+        [IO.File]::Delete($receipt.Path)
+    }
+    catch {
+        $failure = $_
+        $errors = [Collections.Generic.List[string]]::new()
+        for ($i = $journal.Count - 1; $i -ge 0; $i--) {
+            try { Undo-TransactionRecord -Record $journal[$i] -ProjectRoot $root }
+            catch { $errors.Add("$($journal[$i].Path): $($_.Exception.Message)") }
+        }
+        if ($errors.Count -gt 0) {
+            throw "Uninstall failed: $($failure.Exception.Message) Rollback failed: $($errors -join '; ')"
+        }
+        throw $failure
+    }
+
+    foreach ($record in @($journal | Where-Object Kind -eq 'UninstallMove')) {
+        try {
+            Assert-UninstallObject -ProjectRoot $root -Path $record.BackupPath `
+                -Entry $record.Entry -Directory:$record.Directory
+            if ($record.Directory) { [IO.Directory]::Delete($record.BackupPath, $false) }
+            elseif ($record.Entry.Type -ceq 'SymbolicLink') {
+                Remove-Item -LiteralPath $record.BackupPath -Force -Confirm:$false -WhatIf:$false
+            }
+            else { [IO.File]::Delete($record.BackupPath) }
+        }
+        catch {
+            Write-Warning "Uninstall committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
+        }
+    }
+    try { Undo-TransactionRecord -Record $stageRecord -ProjectRoot $root }
+    catch {
+        Write-Warning "Uninstall committed, but staging directory cleanup failed at '$stage': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
+    }
+    Write-Information -MessageData 'Uninstall completed successfully.' -InformationAction Continue
+}
+
+Export-ModuleMember -Function Invoke-ConfigurationPlan, Remove-CommittedInstallationBackup, Invoke-ConfigurationUninstall

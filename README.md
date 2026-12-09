@@ -68,6 +68,21 @@ Synchronization stages each replacement beside its file, retains backups, and up
 
 The public parameters are `ProjectPath`, `ConfigurationRoot`, and `Configuration`; synchronization is bidirectional and has no direction or force option. See [the configuration manifest reference](Docs/ConfigurationManifest.md) for additional ownership and synchronization details.
 
+## Uninstall
+
+Remove an installation using its receipt, even if the package or manifest is no longer available:
+
+```powershell
+.\Scripts\Uninstall-Configuration.ps1 `
+    -ProjectPath "<project-directory>" `
+    -Configuration "LLVM" `
+    -WhatIf
+```
+
+Remove `-WhatIf` to execute, or use `-Confirm` to approve the transaction. Uninstall requires a version 2 receipt. It validates every present managed object's type, recorded state, and filesystem identity before changing anything. Missing managed objects are reported and skipped; modified or replaced objects and unsafe paths cause a conflict. Links are removed without accessing their targets. Installer-created directories are removed only if their recorded identities still match and they are empty; pre-existing and nonempty directories are preserved.
+
+Objects are moved to same-volume staging so handled failures before commit can be rolled back with their identities intact. The receipt is removed at commit. As with installation, interrupted processes, concurrent changes, or failed rollback can require manual recovery; post-commit staging cleanup failures are reported with paths for inspection. Local Git exclusions are retained because receipts do not record which exclusions belong exclusively to an installation.
+
 ## Safety and ownership
 
 Planning validates package manifests and destination paths before making changes. Existing symlinks are never overwritten or adopted. Identical pre-existing copies remain unclaimed unless `-Force` adopts them: adoption transfers management responsibility, not just content equality, and records the existing object's identity and expected content in the receipt. Subsequent updates use receipt-backed validation. Arbitrary existing files are not treated as installer-owned. Versioned receipts record owned files, their state and filesystem identity, and installer-created directories. Externally modified or replaced managed objects cause a conflict, including when `-Force` is supplied.
