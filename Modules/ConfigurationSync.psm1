@@ -39,6 +39,34 @@ function Get-SyncSourcePathState {
     return 'Safe'
 }
 
+function Get-SyncProvenanceSourcePath {
+    param([string]$ConfigurationRoot, $Provenance, $PackageCache)
+
+    if ($null -eq $Provenance -or [string]::IsNullOrWhiteSpace($Provenance.ProviderPackage) -or
+        [string]::IsNullOrWhiteSpace($Provenance.SourceRelativePath)) {
+        throw 'A shared receipt has no provider provenance and cannot be synchronized safely.'
+    }
+    if (-not $PackageCache.ContainsKey($Provenance.ProviderPackage)) {
+        $closure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
+            -Configuration $Provenance.ProviderPackage -AllowMissingSources
+        $provider = @($closure.ResolvedPackages | Where-Object {
+            [string]::Equals($_.Name, $Provenance.ProviderPackage, [StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($provider.Count -ne 1) {
+            throw "Provider package '$($Provenance.ProviderPackage)' could not be resolved uniquely."
+        }
+        $PackageCache.Add($Provenance.ProviderPackage, $provider[0])
+    }
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $sourceMatches = @($PackageCache[$Provenance.ProviderPackage].Files | Where-Object {
+        [string]::Equals($_.SourceRelativePath, $Provenance.SourceRelativePath, $comparison)
+    })
+    if ($sourceMatches.Count -ne 1) {
+        throw "Provider '$($Provenance.ProviderPackage)' no longer declares source '$($Provenance.SourceRelativePath)'."
+    }
+    return $sourceMatches[0].SourcePath
+}
+
 function Get-ConfigurationSyncPlan {
     [CmdletBinding()]
     param(
@@ -53,6 +81,10 @@ function Get-ConfigurationSyncPlan {
     }
     $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
         -Configuration $Configuration -AllowMissingSources
+    $providerRoots = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($package in $manifest.ResolvedPackages) {
+        $providerRoots[$package.Name] = $package.PackagePath
+    }
     if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
         throw "Project directory does not exist: $ProjectPath"
     }
@@ -63,9 +95,13 @@ function Get-ConfigurationSyncPlan {
         throw "Ambiguous receipts for configuration '$($manifest.Name)'."
     }
     $receipt = if ($receiptMatches.Count -eq 1) { $receiptMatches[0] } else { $null }
+    foreach ($catalogReceipt in $catalog) {
+        $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
+            -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)
+    }
     $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $projectRoot -Configuration $manifest.Name
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $projectRoot '--absolute-git-dir'))
-    $receiptIdentity = if ($null -ne $receipt) { Get-ReceiptObjectIdentity $receiptPath } else { $null }
+    $receiptIdentity = if ($null -ne $receipt) { $receipt.ObjectIdentity } else { $null }
     $receiptFiles = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($null -ne $receipt) {
         foreach ($entry in $receipt.Files) { $receiptFiles[$entry.Destination] = $entry }
@@ -73,8 +109,46 @@ function Get-ConfigurationSyncPlan {
 
     $entries = [Collections.Generic.List[object]]::new()
     $selectedDestinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $providerCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $syncFiles = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $syncDestinations = [Collections.Generic.List[string]]::new()
     foreach ($file in $manifest.Files) {
+        if ($syncFiles.ContainsKey($file.Destination)) {
+            $group = $syncFiles[$file.Destination]
+            if ($group.File.InstallMode -cne $file.InstallMode) {
+                throw "Dependency destination conflict at '$($file.Destination)': deployment methods differ."
+            }
+            $group.Files.Add($file)
+        }
+        else {
+            $syncFiles.Add($file.Destination, [pscustomobject]@{
+                File = $file
+                Files = [Collections.Generic.List[object]]::new()
+            })
+            $syncDestinations.Add($file.Destination)
+            $syncFiles[$file.Destination].Files.Add($file)
+        }
+    }
+    $pathComparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $separator = [IO.Path]::DirectorySeparatorChar
+    for ($index = 0; $index -lt $syncDestinations.Count; $index++) {
+        for ($otherIndex = 0; $otherIndex -lt $syncDestinations.Count; $otherIndex++) {
+            if ($index -eq $otherIndex) { continue }
+            $candidatePath = $syncDestinations[$index]
+            $otherPath = $syncDestinations[$otherIndex]
+            if ($candidatePath.StartsWith("$otherPath$separator", $pathComparison)) {
+                throw "Dependency destination conflict: '$candidatePath' is nested under file destination '$otherPath'."
+            }
+        }
+    }
+    foreach ($syncDestination in $syncDestinations) {
+        $syncFile = $syncFiles[$syncDestination]
+        $file = $syncFile.File
         $relative = $file.Destination
+        if (-not $providerRoots.ContainsKey($file.ProviderPackage)) {
+            throw "Resolved file has an unknown provider package '$($file.ProviderPackage)'."
+        }
+        $providerRoot = $providerRoots[$file.ProviderPackage]
         $null = $selectedDestinations.Add($relative)
         $projectFile = [IO.Path]::GetFullPath((Join-Path $projectRoot $relative))
         if (-not (Test-PathIsWithinDirectory -ParentPath $projectRoot -ChildPath $projectFile)) {
@@ -86,6 +160,18 @@ function Get-ConfigurationSyncPlan {
         $entry = [pscustomobject]@{
             RelativePath = $relative
             SourcePath = $file.SourcePath
+            ProviderPackageRoot = $providerRoot
+            ProviderPackage = $file.ProviderPackage
+            SourceRelativePath = $file.SourceRelativePath
+            DependencyChains = @($file.DependencyChains)
+            Provenance = @($syncFile.Files | ForEach-Object {
+                [pscustomobject]@{
+                    ProviderPackage = $_.ProviderPackage
+                    SourceRelativePath = $_.SourceRelativePath
+                    DependencyChains = @($_.DependencyChains)
+                    SourcePath = $_.SourcePath
+                }
+            })
             ProjectPath = $projectFile
             ReceiptEntry = $receiptEntry
             Action = 'Conflict'
@@ -98,11 +184,28 @@ function Get-ConfigurationSyncPlan {
             ProjectHash = $null
             PlannedHash = $null
             BaselineAdvance = $false
+            SharedClaims = @()
         }
         if (-not $owned) {
             $entry.Reason = 'The project file is not owned by this configuration receipt; install it first.'
             $entries.Add($entry)
             continue
+        }
+        if ($receipt.SchemaVersion -eq 3) {
+            $missingProvenance = @($entry.Provenance | Where-Object {
+                $current = $_
+                -not @($receiptEntry.Provenance | Where-Object {
+                    [string]::Equals($_.ProviderPackage, $current.ProviderPackage,
+                        [StringComparison]::OrdinalIgnoreCase) -and
+                    [string]::Equals($_.SourceRelativePath, $current.SourceRelativePath,
+                        [StringComparison]::OrdinalIgnoreCase)
+                }).Count
+            })
+            if ($missingProvenance.Count -gt 0) {
+                $entry.Reason = 'The receipt provenance does not match the current provider mapping; reinstall before synchronization.'
+                $entries.Add($entry)
+                continue
+            }
         }
         $projectItem = Get-ExistingItem $projectFile
         if ($null -eq $projectItem) {
@@ -110,7 +213,7 @@ function Get-ConfigurationSyncPlan {
             $entries.Add($entry)
             continue
         }
-        $sourcePathState = Get-SyncSourcePathState -PackageRoot $manifest.PackagePath -Path $file.SourcePath
+        $sourcePathState = Get-SyncSourcePathState -PackageRoot $providerRoot -Path $file.SourcePath
         if ($sourcePathState -eq 'Missing') {
             $entry.Reason = 'The source file is missing (deletion conflict); the project copy was preserved.'
             $entries.Add($entry)
@@ -128,7 +231,7 @@ function Get-ConfigurationSyncPlan {
             $entries.Add($entry)
             continue
         }
-        if ($receipt.SchemaVersion -ne 2) {
+        if ($receipt.SchemaVersion -lt 2) {
             $entry.Action = 'Unsupported'
             $entry.Reason = 'The receipt has no recorded filesystem identity; reinstall to create a version 2 receipt.'
             $entries.Add($entry)
@@ -192,6 +295,66 @@ function Get-ConfigurationSyncPlan {
             $entry.Action = 'Conflict'
             $entry.Reason = 'Both copies changed differently since the receipt baseline.'
         }
+        $plannedBytes = if ($entry.Action -eq 'ToProject') { $entry.SourceBytes }
+            elseif ($entry.Action -eq 'ToSource') { $entry.ProjectBytes }
+            elseif ($entry.BaselineAdvance) { $entry.SourceBytes }
+            elseif ($entry.Action -eq 'Unchanged') { $entry.SourceBytes }
+            else { $null }
+        foreach ($mapping in $entry.Provenance) {
+            if ([string]::Equals([IO.Path]::GetFullPath($mapping.SourcePath),
+                    [IO.Path]::GetFullPath($file.SourcePath), [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $mappingRoot = $providerRoots[$mapping.ProviderPackage]
+            $mappingState = Get-SyncSourcePathState -PackageRoot $mappingRoot -Path $mapping.SourcePath
+            if ($mappingState -ne 'Safe' -or $null -eq $plannedBytes -or
+                -not (Test-BytesEqual $plannedBytes ([IO.File]::ReadAllBytes($mapping.SourcePath)))) {
+                $entry.Action = 'Conflict'
+                $entry.Reason = 'Resolved provider sources disagree or would diverge during synchronization.'
+            }
+        }
+        $sharedClaims = [Collections.Generic.List[object]]::new()
+        foreach ($candidateReceipt in $catalog) {
+            if ([string]::Equals($candidateReceipt.Configuration, $manifest.Name,
+                    [StringComparison]::OrdinalIgnoreCase)) { continue }
+            foreach ($candidateFile in $candidateReceipt.Files) {
+                if (-not [string]::Equals($candidateFile.Destination, $relative,
+                        [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($candidateReceipt.SchemaVersion -ne 3 -or $candidateFile.Type -cne 'Copy') {
+                    $entry.Action = 'Conflict'
+                    $entry.Reason = 'A shared destination has incompatible or legacy provenance.'
+                    continue
+                }
+                Assert-ConfigurationReceiptState -Receipt $candidateReceipt -ProjectRoot $projectRoot
+                if ($candidateFile.Provenance.Count -eq 0) {
+                    $entry.Action = 'Conflict'
+                    $entry.Reason = 'A shared destination has no provider provenance.'
+                    continue
+                }
+                $plannedBytes = if ($entry.Action -eq 'ToProject') { $entry.SourceBytes }
+                    elseif ($entry.Action -eq 'ToSource') { $entry.ProjectBytes }
+                    elseif ($entry.BaselineAdvance) { $entry.SourceBytes }
+                    elseif ($entry.Action -eq 'Unchanged') { $entry.SourceBytes }
+                    else { $null }
+                foreach ($otherProvenance in $candidateFile.Provenance) {
+                    $otherSource = Get-SyncProvenanceSourcePath -ConfigurationRoot $ConfigurationRoot `
+                        -Provenance $otherProvenance -PackageCache $providerCache
+                    if ([string]::Equals([IO.Path]::GetFullPath($otherSource),
+                            [IO.Path]::GetFullPath($file.SourcePath), [StringComparison]::OrdinalIgnoreCase)) {
+                        continue
+                    }
+                    if ($null -eq $plannedBytes -or
+                        -not (Test-Path -LiteralPath $otherSource -PathType Leaf) -or
+                        -not (Test-BytesEqual $plannedBytes ([IO.File]::ReadAllBytes($otherSource)))) {
+                        $entry.Action = 'Conflict'
+                        $entry.Reason = 'Shared provider sources would diverge after synchronization.'
+                    }
+                }
+                $sharedClaims.Add([pscustomobject]@{
+                    Receipt = $candidateReceipt
+                    File = $candidateFile
+                })
+            }
+        }
+        $entry.SharedClaims = $sharedClaims.ToArray()
         $entries.Add($entry)
     }
 
@@ -220,7 +383,7 @@ function Get-ConfigurationSyncPlan {
             if ($null -eq $projectItem) {
                 $entry.Reason = 'The project file is missing (deletion conflict); no file was recreated.'
             }
-            elseif ($receipt.SchemaVersion -eq 2 -and
+            elseif ($receipt.SchemaVersion -ge 2 -and
                 (Get-ReceiptObjectIdentity -Path $projectFile) -cne $receiptEntry.Identity) {
                 throw "Receipt conflict: installed object identity has changed: $projectFile"
             }
@@ -228,16 +391,32 @@ function Get-ConfigurationSyncPlan {
                 $entry.Action = 'Unsupported'
                 $entry.Reason = 'Symbolic-link-managed files are not supported for bidirectional synchronization.'
             }
-            elseif ($receipt.SchemaVersion -eq 2 -and
+            elseif ($receipt.SchemaVersion -ge 2 -and
                 ($projectItem.PSIsContainer -or
                     ($projectItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
                 $entry.Reason = 'The managed project path is not a regular file; it was preserved.'
             }
-            elseif ($receipt.SchemaVersion -ne 2) {
+            elseif ($receipt.SchemaVersion -lt 2) {
                 $entry.Action = 'Unsupported'
                 $entry.Reason = 'The receipt has no recorded filesystem identity.'
             }
             $entries.Add($entry)
+        }
+    }
+
+    $sharedUpdates = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries | Where-Object {
+        $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
+    }) {
+        foreach ($claim in $entry.SharedClaims) {
+            $claimReceipt = $claim.Receipt
+            if (-not $sharedUpdates.ContainsKey($claimReceipt.Path)) {
+                $sharedUpdates.Add($claimReceipt.Path, [pscustomobject]@{
+                    Receipt = $claimReceipt
+                    Entries = [Collections.Generic.List[object]]::new()
+                })
+            }
+            $sharedUpdates[$claimReceipt.Path].Entries.Add($entry)
         }
     }
 
@@ -250,6 +429,7 @@ function Get-ConfigurationSyncPlan {
         ReceiptRoot = $receiptRoot
         ReceiptIdentity = $receiptIdentity
         Entries = $entries.ToArray()
+        SharedReceiptUpdates = @($sharedUpdates.Values | Sort-Object { $_.Receipt.Configuration })
     }
 }
 
@@ -539,20 +719,73 @@ function Get-UpdatedSyncReceiptContent {
         $identity = if ($null -ne $entry) {
             Get-ReceiptObjectIdentity -Path $entry.ProjectPath
         } else { $receiptEntry.Identity }
-        [ordered]@{
+        $fileData = [ordered]@{
             destination = $receiptEntry.Destination
             type = $receiptEntry.Type
             state = $state
             identity = $identity
         }
+        if ($Plan.Receipt.SchemaVersion -eq 3) {
+            $fileData.provenance = @($receiptEntry.Provenance | Where-Object {
+                $null -ne $_.ProviderPackage
+            } | ForEach-Object {
+                [ordered]@{
+                    provider = $_.ProviderPackage
+                    source = $_.SourceRelativePath
+                    dependencyChains = @($_.DependencyChains)
+                }
+            })
+        }
+        $fileData
     }
     $directories = foreach ($directory in $Plan.Receipt.Directories) {
         [ordered]@{ destination = $directory.Destination; identity = $directory.Identity }
     }
     $data = [ordered]@{
-        schemaVersion = 2
+        schemaVersion = $Plan.Receipt.SchemaVersion
         configuration = $Plan.Receipt.Configuration
         installationId = $Plan.Receipt.InstallationId
+        updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+        files = @($files | Sort-Object { $_.destination })
+        directories = @($directories | Sort-Object { $_.destination })
+    }
+    return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
+}
+
+function Get-UpdatedSharedSyncReceiptContent {
+    param($Update)
+
+    $changed = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $Update.Entries) { $changed[$entry.RelativePath] = $entry }
+    $files = foreach ($receiptEntry in $Update.Receipt.Files) {
+        $entry = if ($changed.ContainsKey($receiptEntry.Destination)) {
+            $changed[$receiptEntry.Destination]
+        } else { $null }
+        [ordered]@{
+            destination = $receiptEntry.Destination
+            type = $receiptEntry.Type
+            state = if ($null -ne $entry) { $entry.PlannedHash } else { $receiptEntry.State }
+            identity = if ($null -ne $entry) {
+                Get-ReceiptObjectIdentity -Path $entry.ProjectPath
+            } else { $receiptEntry.Identity }
+            provenance = @($receiptEntry.Provenance | Where-Object {
+                $null -ne $_.ProviderPackage
+            } | ForEach-Object {
+                [ordered]@{
+                    provider = $_.ProviderPackage
+                    source = $_.SourceRelativePath
+                    dependencyChains = @($_.DependencyChains)
+                }
+            })
+        }
+    }
+    $directories = foreach ($directory in $Update.Receipt.Directories) {
+        [ordered]@{ destination = $directory.Destination; identity = $directory.Identity }
+    }
+    $data = [ordered]@{
+        schemaVersion = 3
+        configuration = $Update.Receipt.Configuration
+        installationId = $Update.Receipt.InstallationId
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         files = @($files | Sort-Object { $_.destination })
         directories = @($directories | Sort-Object { $_.destination })
@@ -604,7 +837,7 @@ function Invoke-ConfigurationSync {
             }
             elseif ($entry.Action -eq 'ToSource') {
                 Assert-SyncEntryCurrent $entry
-                $replacement = Invoke-SyncReplacement -Path $entry.SourcePath -Root $plan.PackageRoot `
+                $replacement = Invoke-SyncReplacement -Path $entry.SourcePath -Root $entry.ProviderPackageRoot `
                     -OriginalBytes $entry.SourceBytes -OriginalIdentity $entry.SourceIdentity `
                     -ReplacementBytes $entry.ProjectBytes -Journal $journal
                 $entry.PlannedHash = $entry.ProjectHash
@@ -624,8 +857,21 @@ function Invoke-ConfigurationSync {
             -OriginalBytes $plan.Receipt.OriginalBytes -OriginalIdentity $plan.ReceiptIdentity `
             -ReplacementBytes $receiptBytes -Journal $journal
         $writtenReceipt = Read-ConfigurationReceipt -Path $plan.ReceiptPath -Configuration $plan.Configuration
-        if ($null -eq $writtenReceipt -or $writtenReceipt.SchemaVersion -ne 2) {
-            throw 'Synchronized receipt verification failed.'
+        if ($null -eq $writtenReceipt -or $writtenReceipt.SchemaVersion -ne $plan.Receipt.SchemaVersion) {
+            throw 'Synchronized receipt verification failed; the schema version changed unexpectedly.'
+        }
+        foreach ($update in $plan.SharedReceiptUpdates) {
+            $relatedBytes = Get-UpdatedSharedSyncReceiptContent -Update $update
+            Invoke-SyncReplacement -Path $update.Receipt.Path -Root $plan.ReceiptRoot `
+                -OriginalBytes $update.Receipt.OriginalBytes `
+                -OriginalIdentity $update.Receipt.ObjectIdentity `
+                -ReplacementBytes $relatedBytes -Journal $journal | Out-Null
+            $relatedReceipt = Read-ConfigurationReceipt -Path $update.Receipt.Path `
+                -Configuration $update.Receipt.Configuration
+            if ($null -eq $relatedReceipt -or $relatedReceipt.SchemaVersion -ne 3) {
+                throw "Shared synchronized receipt verification failed: $($update.Receipt.Path)"
+            }
+            Assert-ConfigurationReceiptState -Receipt $relatedReceipt -ProjectRoot $plan.ProjectRoot
         }
         foreach ($entry in $changedEntries) {
             $recorded = @($writtenReceipt.Files | Where-Object {

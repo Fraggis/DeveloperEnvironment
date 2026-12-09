@@ -85,8 +85,8 @@ function Read-ConfigurationReceipt {
                 'schemaVersion', 'configuration', 'installationId', 'updatedUtc', 'files', 'directories'
             ) "Receipt '$Path'"
             if ($root['schemaVersion'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
-                $root['schemaVersion'].GetRawText() -cnotin @('1', '2')) {
-                throw 'schemaVersion must be the supported integer 1 or 2.'
+                $root['schemaVersion'].GetRawText() -cnotin @('1', '2', '3')) {
+                throw 'schemaVersion must be the supported integer 1, 2, or 3.'
             }
             $version = [int]$root['schemaVersion'].GetRawText()
             $name = Get-ReceiptString $root 'configuration' 'receipt'
@@ -116,8 +116,10 @@ function Read-ConfigurationReceipt {
             $index = 0
             foreach ($entry in $root['files'].EnumerateArray()) {
                 $location = "files[$index]"
-                $names = if ($version -eq 1) { @('destination', 'type', 'state') } else {
+                $names = if ($version -eq 1) { @('destination', 'type', 'state') } elseif ($version -eq 2) {
                     @('destination', 'type', 'state', 'identity')
+                } else {
+                    @('destination', 'type', 'state', 'identity', 'provenance')
                 }
                 $fields = Get-ReceiptPropertyMap $entry $names $location
                 $destination = ConvertTo-ReceiptRelativePath (Get-ReceiptString $fields 'destination' $location) "$location.destination"
@@ -133,13 +135,63 @@ function Read-ConfigurationReceipt {
                     }
                 }
                 else { throw "$location.type: unsupported object type '$type'." }
-                $identity = if ($version -eq 2) {
+                $identity = if ($version -ge 2) {
                     $value = Get-ReceiptString $fields 'identity' $location
                     if ($value -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
                     $value
                 } else { $null }
+                $provenance = @()
+                if ($version -eq 3) {
+                    if ($fields['provenance'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+                        throw "$location.provenance: expected an array."
+                    }
+                    $parsedProvenance = [Collections.Generic.List[object]]::new()
+                    foreach ($sourceEntry in $fields['provenance'].EnumerateArray()) {
+                        $sourceFields = Get-ReceiptPropertyMap $sourceEntry @(
+                            'provider', 'source', 'dependencyChains'
+                        ) "$location.provenance"
+                        $provider = Get-ReceiptString $sourceFields 'provider' "$location.provenance"
+                        $source = ConvertTo-ReceiptRelativePath (
+                            Get-ReceiptString $sourceFields 'source' "$location.provenance"
+                        ) "$location.provenance.source"
+                        if ($sourceFields['dependencyChains'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+                            throw "$location.provenance.dependencyChains: expected an array."
+                        }
+                        if ($sourceFields['dependencyChains'].GetArrayLength() -eq 0) {
+                            throw "$location.provenance.dependencyChains: expected at least one package chain."
+                        }
+                        $parsedChains = [Collections.Generic.List[object]]::new()
+                        foreach ($chain in $sourceFields['dependencyChains'].EnumerateArray()) {
+                            if ($chain.ValueKind -ne [System.Text.Json.JsonValueKind]::Array -or
+                                $chain.GetArrayLength() -eq 0) {
+                                throw "$location.provenance.dependencyChains: each chain must be a nonempty array."
+                            }
+                            $parts = [Collections.Generic.List[string]]::new()
+                            foreach ($part in $chain.EnumerateArray()) {
+                                if ($part.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
+                                    [string]::IsNullOrWhiteSpace($part.GetString())) {
+                                    throw "$location.provenance.dependencyChains: package names must be nonblank strings."
+                                }
+                                $parts.Add($part.GetString())
+                            }
+                            $parsedChains.Add($parts.ToArray())
+                        }
+                        $parsedProvenance.Add([pscustomobject]@{
+                            ProviderPackage = $provider
+                            SourceRelativePath = $source
+                            DependencyChains = $parsedChains.ToArray()
+                        })
+                    }
+                    if ($parsedProvenance.Count -eq 0) {
+                        $parsedProvenance.Add([pscustomobject]@{
+                            ProviderPackage = $null; SourceRelativePath = $null; DependencyChains = @()
+                        })
+                    }
+                    $provenance = $parsedProvenance.ToArray()
+                }
                 $files.Add([pscustomobject]@{
                     Destination = $destination; Type = $type; State = $state; Identity = $identity
+                    Provenance = $provenance
                 })
                 $index++
             }
@@ -219,12 +271,12 @@ function Assert-ConfigurationReceiptState {
             }
         }
         else { throw "Receipt conflict: invalid object type at $path" }
-        if ($Receipt.SchemaVersion -eq 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $entry.Identity) {
+        if ($Receipt.SchemaVersion -ge 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $entry.Identity) {
             throw "Receipt conflict: installed object identity has changed: $path"
         }
     }
     foreach ($directory in $Receipt.Directories) {
-        $relative = ConvertTo-ReceiptRelativePath $(if ($Receipt.SchemaVersion -eq 2) {
+        $relative = ConvertTo-ReceiptRelativePath $(if ($Receipt.SchemaVersion -ge 2) {
             $directory.Destination
         } else { $directory }) 'receipt directory'
         $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
@@ -238,7 +290,7 @@ function Assert-ConfigurationReceiptState {
             ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Receipt conflict: installed directory is missing or unsafe: $path"
         }
-        if ($Receipt.SchemaVersion -eq 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $directory.Identity) {
+        if ($Receipt.SchemaVersion -ge 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $directory.Identity) {
             throw "Receipt conflict: installed directory identity has changed: $path"
         }
     }
@@ -269,13 +321,41 @@ function Get-ConfigurationReceiptCatalog {
         }
         $receipts.Add($receipt)
     }
+    $claimsByDestination = [Collections.Generic.Dictionary[string, Collections.Generic.List[object]]]::new(
+        [StringComparer]::OrdinalIgnoreCase
+    )
+    foreach ($receipt in $receipts) {
+        foreach ($file in $receipt.Files) {
+            if (-not $claimsByDestination.ContainsKey($file.Destination)) {
+                $claimsByDestination.Add($file.Destination, [Collections.Generic.List[object]]::new())
+            }
+            $claimsByDestination[$file.Destination].Add([pscustomobject]@{
+                Receipt = $receipt
+                File = $file
+            })
+        }
+    }
+    foreach ($destination in $claimsByDestination.Keys) {
+        $claims = $claimsByDestination[$destination]
+        if ($claims.Count -lt 2) { continue }
+        $first = $claims[0]
+        foreach ($claim in $claims | Select-Object -Skip 1) {
+            if ($first.Receipt.SchemaVersion -ne 3 -or $claim.Receipt.SchemaVersion -ne 3 -or
+                $first.File.Type -cne $claim.File.Type -or $first.File.State -cne $claim.File.State -or
+                $first.File.Identity -cne $claim.File.Identity -or
+                @($first.File.Provenance | Where-Object ProviderPackage).Count -eq 0 -or
+                @($claim.File.Provenance | Where-Object ProviderPackage).Count -eq 0) {
+                throw "Receipt ownership conflict: shared destination '$destination' has incompatible ownership claims."
+            }
+        }
+    }
     foreach ($receipt in $receipts) {
         $directories = @($receipt.Directories | ForEach-Object {
             if ($receipt.SchemaVersion -eq 1) { $_ } else { $_.Destination }
         })
         Assert-ReceiptOwnershipAvailable -Catalog $receipts.ToArray() `
             -Destinations @($receipt.Files | ForEach-Object { $_.Destination }) `
-            -Directories $directories -Configuration $receipt.Configuration
+            -Directories $directories -Configuration $receipt.Configuration -AllowSharedFiles
     }
     return $receipts.ToArray()
 }
@@ -359,7 +439,8 @@ function Assert-ReceiptOwnershipAvailable {
         [AllowEmptyCollection()][object[]]$Catalog,
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Destinations,
         [AllowEmptyCollection()][string[]]$Directories = @(),
-        [string]$Configuration
+        [string]$Configuration,
+        [switch]$AllowSharedFiles
     )
 
     $separator = [IO.Path]::DirectorySeparatorChar
@@ -372,6 +453,8 @@ function Assert-ReceiptOwnershipAvailable {
                 if ([string]::Equals($destination, $file.Destination, $comparison) -or
                     $destination.StartsWith("$($file.Destination)$separator", $comparison) -or
                     $file.Destination.StartsWith("$destination$separator", $comparison)) {
+                    if ($AllowSharedFiles -and
+                        [string]::Equals($destination, $file.Destination, $comparison)) { continue }
                     throw "Receipt ownership conflict: '$destination' overlaps configuration '$($receipt.Configuration)' at '$($file.Destination)'."
                 }
             }

@@ -274,6 +274,127 @@ Describe 'Get-ConfigurationManifest' {
     }
 
     Context 'Strict schema' {
+        It 'resolves a selective transitive dependency closure in provider-first order' {
+            $openSource = Join-Path $root 'open-source'
+            $compiler = Join-Path $root 'compiler'
+            New-Item -ItemType Directory -Path $openSource, $compiler | Out-Null
+            [IO.File]::WriteAllText((Join-Path $openSource 'standards.md'), 'standards')
+            [IO.File]::WriteAllText((Join-Path $openSource 'testing.md'), 'testing')
+            [IO.File]::WriteAllText((Join-Path $openSource 'unused.md'), 'unused')
+            [IO.File]::WriteAllText((Join-Path $compiler 'compiler.md'), 'compiler')
+            [IO.File]::WriteAllText((Join-Path $openSource 'configuration.json'), (@{
+                schemaVersion = 1; name = 'OpenSource'; description = 'Shared'
+                files = @(
+                    @{ source = 'standards.md'; destination = '.github/instructions/standards.md' }
+                    @{ source = 'testing.md'; destination = '.github/instructions/testing.md' }
+                    @{ source = 'unused.md'; destination = 'unused.md' }
+                )
+            } | ConvertTo-Json -Depth 6))
+            [IO.File]::WriteAllText((Join-Path $compiler 'configuration.json'), (@{
+                schemaVersion = 1; name = 'Compiler'; description = 'Compiler'
+                files = @(@{ source = 'compiler.md'; destination = 'compiler.md' })
+                dependencies = @(@{
+                    package = 'OpenSource'
+                    files = @('standards.md', 'testing.md')
+                })
+            } | ConvertTo-Json -Depth 6))
+            Set-TestManifest (@{
+                schemaVersion = 1; name = 'Example'; description = 'Example'
+                files = @(@{ source = 'source.md'; destination = 'example.md' })
+                dependencies = @(@{ package = 'Compiler' })
+            } | ConvertTo-Json -Depth 6)
+
+            $result = Get-ConfigurationManifest $root Example
+            @($result.ResolvedPackages | ForEach-Object Name) |
+                Should -Be @('OpenSource', 'Compiler', 'Example')
+            @($result.Files | ForEach-Object ProviderPackage) |
+                Should -Be @('OpenSource', 'OpenSource', 'Compiler', 'Example')
+            @($result.Files | ForEach-Object SourceRelativePath) |
+                Should -Contain 'standards.md'
+            @($result.Files.Destination) | Should -Not -Contain 'unused.md'
+            @($result.Files[0].DependencyChains[0]) |
+                Should -Be @('Example', 'Compiler', 'OpenSource')
+        }
+
+        It 'selects all dependency files when files is omitted and permits an empty selection' {
+            $dependency = Join-Path $root 'dependency'
+            New-Item -ItemType Directory -Path $dependency | Out-Null
+            [IO.File]::WriteAllText((Join-Path $dependency 'one.md'), 'one')
+            [IO.File]::WriteAllText((Join-Path $dependency 'two.md'), 'two')
+            [IO.File]::WriteAllText((Join-Path $dependency 'configuration.json'), (@{
+                schemaVersion = 1; name = 'Dependency'; description = 'Dependency'
+                files = @(
+                    @{ source = 'one.md'; destination = 'one.md' }
+                    @{ source = 'two.md'; destination = 'two.md' }
+                )
+            } | ConvertTo-Json -Depth 5))
+            Set-TestManifest (@{
+                schemaVersion = 1; name = 'Example'; description = 'Example'
+                files = @(@{ source = 'source.md'; destination = 'example.md' })
+                dependencies = @(@{ package = 'Dependency' })
+            } | ConvertTo-Json -Depth 5)
+            (Get-ConfigurationManifest $root Example).Files.Count | Should -Be 3
+
+            Set-TestManifest (@{
+                schemaVersion = 1; name = 'Example'; description = 'Example'
+                files = @(@{ source = 'source.md'; destination = 'example.md' })
+                dependencies = @(@{ package = 'Dependency'; files = @() })
+            } | ConvertTo-Json -Depth 5)
+            (Get-ConfigurationManifest $root Example).Files.Count | Should -Be 1
+        }
+
+        It 'rejects missing packages, cycles, duplicate declarations, undeclared files, and unsafe selections' {
+            Set-TestManifest (@{
+                schemaVersion = 1; name = 'Example'; description = 'Example'
+                files = @(@{ source = 'source.md'; destination = 'example.md' })
+                dependencies = @(@{ package = 'Missing' })
+            } | ConvertTo-Json -Depth 5)
+            { Get-ConfigurationManifest $root Example } | Should -Throw '*not found*'
+
+            $other = Join-Path $root 'other'
+            New-Item -ItemType Directory -Path $other | Out-Null
+            [IO.File]::WriteAllText((Join-Path $other 'source.md'), 'other')
+            [IO.File]::WriteAllText((Join-Path $other 'configuration.json'), (@{
+                schemaVersion = 1; name = 'Other'; description = 'Other'
+                files = @(@{ source = 'source.md'; destination = 'other.md' })
+                dependencies = @(@{ package = 'Example' })
+            } | ConvertTo-Json -Depth 5))
+            Set-TestManifest (@{
+                schemaVersion = 1; name = 'Example'; description = 'Example'
+                files = @(@{ source = 'source.md'; destination = 'example.md' })
+                dependencies = @(@{ package = 'Other' })
+            } | ConvertTo-Json -Depth 5)
+            { Get-ConfigurationManifest $root Example } | Should -Throw '*cycle*'
+
+            [IO.File]::Delete((Join-Path $other 'configuration.json'))
+            Set-TestManifest (@{
+                schemaVersion = 1; name = 'Example'; description = 'Example'
+                files = @(@{ source = 'source.md'; destination = 'example.md' })
+                dependencies = @(@{ package = 'Example' }, @{ package = 'example' })
+            } | ConvertTo-Json -Depth 5)
+            { Get-ConfigurationManifest $root Example } | Should -Throw '*duplicate dependency*'
+        }
+
+        It 'rejects malformed, undeclared, and escaping dependency selections' {
+            $dependency = Join-Path $root 'dependency'
+            New-Item -ItemType Directory -Path $dependency | Out-Null
+            [IO.File]::WriteAllText((Join-Path $dependency 'one.md'), 'one')
+            [IO.File]::WriteAllText((Join-Path $dependency 'configuration.json'), (@{
+                schemaVersion = 1; name = 'Dependency'; description = 'Dependency'
+                files = @(@{ source = 'one.md'; destination = 'one.md' })
+            } | ConvertTo-Json -Depth 5))
+            Set-TestManifest (@{
+                schemaVersion = 1; name = 'Example'; description = 'Example'
+                files = @(@{ source = 'source.md'; destination = 'example.md' })
+                dependencies = @(@{ package = 'Dependency'; files = @('missing.md') })
+            } | ConvertTo-Json -Depth 5)
+            { Get-ConfigurationManifest $root Example } | Should -Throw '*selected file*'
+            Set-TestManifest '{"schemaVersion":1,"name":"Example","description":"Example","files":[{"source":"source.md","destination":"example.md"}],"dependencies":[{"package":"Dependency","files":["../outside.md"]}]}'
+            { Get-ConfigurationManifest $root Example } | Should -Throw '*invalid or reserved file path*'
+            Set-TestManifest '{"schemaVersion":1,"name":"Example","description":"Example","dependencies":[{"package":42}]}'
+            { Get-ConfigurationManifest $root Example } | Should -Throw '*dependencies*package*'
+        }
+
         It 'rejects invalid UTF-8 with package diagnostics' {
             [IO.File]::WriteAllBytes((Join-Path $package 'configuration.json'), [byte[]](0x7B, 0xFF, 0x7D))
             { Get-ConfigurationManifest $root Example } | Should -Throw '*package one*strict JSON*'

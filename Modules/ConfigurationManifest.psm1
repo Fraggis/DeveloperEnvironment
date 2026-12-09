@@ -172,6 +172,7 @@ function Get-ManifestGlobFile {
         $destinations.Add($destination)
         $files.Add([pscustomobject]@{
                 SourcePath = [IO.Path]::GetFullPath((Join-Path $filesRoot $destination))
+            SourceRelativePath = Join-Path 'Files' $destination
                 Destination = $destination
                 InstallMode = if ($isLink) { 'SymbolicLink' } else { 'Copy' }
                 ExcludeFromGit = $true
@@ -204,7 +205,9 @@ function Read-ConfigurationPackage {
         throw "${location}: $ManifestName is not strict JSON: $($_.Exception.Message)"
     }
     try {
-        $properties = Get-ManifestObject $document.RootElement @('schemaVersion', 'name', 'description', 'files', 'include', 'exclude', 'links') $location
+        $properties = Get-ManifestObject $document.RootElement @(
+            'schemaVersion', 'name', 'description', 'files', 'include', 'exclude', 'links', 'dependencies'
+        ) $location
         if (($properties.ContainsKey('schemaVersion') -and (
             $properties['schemaVersion'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
             $properties['schemaVersion'].GetRawText() -cne '1')) -or
@@ -213,10 +216,57 @@ function Read-ConfigurationPackage {
         }
         $name = Get-ManifestString $properties 'name' $location
         $description = Get-ManifestString $properties 'description' $location
+        $dependencies = [Collections.Generic.List[object]]::new()
+        $dependencyNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($properties.ContainsKey('dependencies')) {
+            if ($properties['dependencies'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+                throw "${location}.dependencies: must be an array."
+            }
+            $dependencyIndex = 0
+            foreach ($dependency in $properties['dependencies'].EnumerateArray()) {
+                $dependencyLocation = "${location}.dependencies[$dependencyIndex]"
+                $fields = Get-ManifestObject $dependency @('package', 'files') $dependencyLocation
+                $packageName = Get-ManifestString $fields 'package' $dependencyLocation
+                if (-not $dependencyNames.Add($packageName)) {
+                    throw "${dependencyLocation}.package: duplicate dependency '$packageName'."
+                }
+                $selectedFiles = $null
+                if ($fields.ContainsKey('files')) {
+                    if ($fields['files'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+                        throw "${dependencyLocation}.files: must be an array of relative file paths."
+                    }
+                    $selectedFiles = [Collections.Generic.List[string]]::new()
+                    $selectedNames = [Collections.Generic.HashSet[string]]::new(
+                        $(if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal })
+                    )
+                    $fileIndex = 0
+                    foreach ($selectedFile in $fields['files'].EnumerateArray()) {
+                        $fileLocation = "${dependencyLocation}.files[$fileIndex]"
+                        if ($selectedFile.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
+                            [string]::IsNullOrWhiteSpace($selectedFile.GetString())) {
+                            throw "${fileLocation}: must be a nonblank relative file path."
+                        }
+                        $relativePath = ConvertTo-ManifestPath $selectedFile.GetString() $fileLocation
+                        if (-not $selectedNames.Add($relativePath)) {
+                            throw "${fileLocation}: duplicate selected file '$relativePath'."
+                        }
+                        $selectedFiles.Add($relativePath)
+                        $fileIndex++
+                    }
+                }
+                $dependencies.Add([pscustomobject]@{
+                    Package = $packageName
+                    Files = $selectedFiles
+                    SelectAll = -not $fields.ContainsKey('files')
+                })
+                $dependencyIndex++
+            }
+        }
         if (-not $properties.ContainsKey('files')) {
             $resolved = Get-ManifestGlobFile $Package $properties $location
             return [pscustomobject]@{
-                Name = $name; Description = $description; PackagePath = $Package.FullName; Files = $resolved
+                Name = $name; Description = $description; PackagePath = $Package.FullName
+                Files = $resolved; Dependencies = $dependencies.ToArray()
             }
         }
         foreach ($property in @('include', 'exclude', 'links')) {
@@ -290,6 +340,7 @@ function Read-ConfigurationPackage {
             }
             $files.Add([pscustomobject]@{
                     SourcePath     = [IO.Path]::GetFullPath($current)
+                    SourceRelativePath = $source
                     Destination    = $destination
                     InstallMode    = $mode
                     ExcludeFromGit = $exclude
@@ -301,6 +352,7 @@ function Read-ConfigurationPackage {
             Description = $description
             PackagePath = $Package.FullName
             Files       = $files.ToArray()
+            Dependencies = $dependencies.ToArray()
         }
     }
     catch {
@@ -345,7 +397,110 @@ function Get-ConfigurationManifest {
     if (-not $packages.ContainsKey($Configuration)) {
         throw "Configuration '$Configuration' was not found in '$($root.FullName)'."
     }
-    return $packages[$Configuration]
+    $selected = $packages[$Configuration]
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $state = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $chains = [Collections.Generic.Dictionary[string, Collections.Generic.List[object]]]::new(
+        [StringComparer]::OrdinalIgnoreCase
+    )
+    $order = [Collections.Generic.List[object]]::new()
+    $stack = [Collections.Generic.List[string]]::new()
+    $visitState = $null
+    $visit = $null
+    $visit = {
+        param($Package, [string[]]$Chain)
+
+        if ($state.TryGetValue($Package.Name, [ref]$visitState) -and $visitState -eq 'visiting') {
+            $cycleStart = $stack.FindIndex([Predicate[string]]{ param($item) $item -ieq $Package.Name })
+            $cycle = @($stack | Select-Object -Skip $cycleStart) + $Package.Name
+            throw "Dependency cycle detected: $($cycle -join ' -> ')."
+        }
+        if (-not $chains.ContainsKey($Package.Name)) {
+            $chains.Add($Package.Name, [Collections.Generic.List[object]]::new())
+        }
+        $chainKey = $Chain -join [char]0
+        if (-not @($chains[$Package.Name] | Where-Object { ($_ -join [char]0) -ieq $chainKey }).Count) {
+            $chains[$Package.Name].Add($Chain)
+        }
+        if ($state.ContainsKey($Package.Name) -and $state[$Package.Name] -eq 'visited') { return }
+
+        $state[$Package.Name] = 'visiting'
+        $stack.Add($Package.Name)
+        foreach ($dependency in $Package.Dependencies) {
+            if (-not $packages.ContainsKey($dependency.Package)) {
+                throw "Package '$($Package.Name)'.dependencies: package '$($dependency.Package)' was not found in '$($root.FullName)'."
+            }
+            $dependencyPackage = $packages[$dependency.Package]
+            $dependencyChain = @($Chain) + $dependencyPackage.Name
+            & $visit $dependencyPackage $dependencyChain
+
+            if ($dependency.SelectAll) { continue }
+            foreach ($selectedFile in $dependency.Files) {
+                $sourceMatches = @($dependencyPackage.Files | Where-Object {
+                    [string]::Equals($_.SourceRelativePath, $selectedFile, $comparison)
+                })
+                if ($sourceMatches.Count -eq 0) {
+                    throw "Package '$($Package.Name)'.dependencies for '$($dependency.Package)': selected file '$selectedFile' is not declared by that package."
+                }
+            }
+        }
+        $stack.RemoveAt($stack.Count - 1)
+        $state[$Package.Name] = 'visited'
+        $order.Add($Package)
+    }
+    & $visit $selected @($selected.Name)
+
+    $resolvedFiles = [Collections.Generic.List[object]]::new()
+    foreach ($package in $order) {
+        $chainsForPackage = $chains[$package.Name].ToArray()
+        $isRoot = [string]::Equals($package.Name, $selected.Name, [StringComparison]::OrdinalIgnoreCase)
+        $selections = @($package.Files)
+        if (-not $isRoot) {
+            $selections = [Collections.Generic.List[object]]::new()
+            foreach ($parent in $order) {
+                foreach ($dependency in $parent.Dependencies) {
+                    if (-not [string]::Equals($dependency.Package, $package.Name, [StringComparison]::OrdinalIgnoreCase)) {
+                        continue
+                    }
+                    $dependencyFiles = if ($dependency.SelectAll) { @($package.Files) } else {
+                        @($package.Files | Where-Object {
+                            $sourceRelativePath = $_.SourceRelativePath
+                            @($dependency.Files | Where-Object {
+                                [string]::Equals($_, $sourceRelativePath, $comparison)
+                            }).Count -gt 0
+                        })
+                    }
+                    foreach ($file in $dependencyFiles) {
+                        if (-not @($selections | Where-Object {
+                            [string]::Equals($_.SourcePath, $file.SourcePath, $comparison) -and
+                            [string]::Equals($_.Destination, $file.Destination, $comparison)
+                        }).Count) { $selections.Add($file) }
+                    }
+                }
+            }
+        }
+        foreach ($file in $selections) {
+            $resolvedFiles.Add([pscustomobject]@{
+                SourcePath = $file.SourcePath
+                SourceRelativePath = $file.SourceRelativePath
+                ProviderPackage = $package.Name
+                ConsumerConfiguration = $selected.Name
+                DependencyChains = $chainsForPackage
+                Destination = $file.Destination
+                InstallMode = $file.InstallMode
+                ExcludeFromGit = $file.ExcludeFromGit
+            })
+        }
+    }
+    return [pscustomobject]@{
+        Name = $selected.Name
+        Description = $selected.Description
+        PackagePath = $selected.PackagePath
+        Dependencies = $selected.Dependencies
+        DeclaredFiles = $selected.Files
+        ResolvedPackages = $order.ToArray()
+        Files = $resolvedFiles.ToArray()
+    }
 }
 
 Export-ModuleMember -Function Get-ConfigurationManifest

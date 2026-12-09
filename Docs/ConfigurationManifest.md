@@ -16,6 +16,58 @@ The configuration root may be any existing directory. A glob-based package is an
 
 The package directory name does not select the package; the manifest's `name` does. Names are matched case-insensitively and must be unique across the root. A package must not contain both manifest names. The configuration root itself does not need to be a Git repository.
 
+## Dependencies
+
+Either manifest format may declare an optional `dependencies` array. Omitting it preserves the package's existing behavior.
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "LLVM",
+  "description": "LLVM development environment configuration",
+  "files": [
+    { "source": "llvm.md", "destination": ".github/instructions/llvm.md" }
+  ],
+  "dependencies": [
+    {
+      "package": "OpenSource",
+      "files": [
+        ".github/instructions/project-standards.instructions.md",
+        ".github/instructions/testing.instructions.md"
+      ]
+    }
+  ]
+}
+```
+
+`package` is matched case-insensitively against another manifest's `name`. Dependency packages are found directly under the same `ConfigurationRoot`; directory names are not references. Resolution is recursive, dependencies are planned before their consumers, and each package is resolved once. Missing packages, invalid manifests, duplicate declarations, undeclared selected files, and dependency cycles fail during planning before the target project is changed.
+
+If `files` is omitted, every file declared by the dependency manifest is consumed. If present, `files` is an exact list of source paths relative to the dependency package directory. The paths must match files declared by its manifest; they do not support globs or arbitrary filesystem selection. For legacy `files` mappings the selection path is the mapping's `source`. For glob packages, source files live under `Files/`, so a path such as `Files/.github/instructions/testing.md` is selected relative to the package root. Empty `files` arrays are valid and select nothing. Rooted, traversing, invalid, missing, or undeclared paths are rejected.
+
+For example, `OpenSource/configuration.json` can declare the files and destinations:
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "OpenSource",
+  "description": "Shared development instructions",
+  "files": [
+    {
+      "source": ".github/instructions/project-standards.instructions.md",
+      "destination": ".github/instructions/project-standards.instructions.md"
+    },
+    {
+      "source": ".github/instructions/testing.instructions.md",
+      "destination": ".github/instructions/testing.instructions.md"
+    }
+  ]
+}
+```
+
+The LLVM manifest consumes only the two listed OpenSource files. Their definitions and contents remain in OpenSource; installation never copies them into LLVM or edits configuration packages. The selected package and its transitive dependencies contribute to one combined installation plan.
+
+Different destinations install normally. Same-destination files with identical content can be deployed once while retaining all providers; their deployment methods must also agree. Different content or incompatible deployment methods cause a conflict. There is no package precedence or automatic override.
+
 ## Glob manifest
 
 ```json
@@ -82,15 +134,15 @@ Every immediate child directory containing either manifest name is treated as a 
 
 ## Installation and ownership
 
-Use the manifest `name` as `-Configuration` and pass the external package root as `-ConfigurationRoot` to `Scripts/Install-Configuration.ps1`. Use `-WhatIf` to review the plan before execution.
+Use the requested manifest `name` as `-Configuration` and pass the external package root as `-ConfigurationRoot` to `Scripts/Install-Configuration.ps1`. Dependencies are looked up in that same root. Use `-WhatIf` to review the combined plan before execution.
 
-The installer refuses tracked Git destinations and unsafe destination parents. An identical unowned regular copy remains unmanaged unless `-Force` adopts it without replacement or rewriting. Adoption transfers management responsibility to the installer: a version 2 receipt records its expected content and existing filesystem identity, and later managed updates use receipt-backed validation. A different unowned regular file requires `-Force` and is replaced using a temporary backup, not adopted. Existing symlinks and other reparse points are never replaced or adopted. Externally modified or replaced managed objects remain protected even with `-Force`. Changes to installed files, Git excludes, and receipts are journaled and rolled back together when a handled transaction step fails.
+The installer refuses tracked Git destinations and unsafe destination parents. An identical unowned regular copy remains unmanaged unless `-Force` adopts it without replacement or rewriting. Adoption transfers management responsibility to the installer: a version 3 receipt records its expected content, filesystem identity, and provider provenance, and later managed updates use receipt-backed validation. A different unowned regular file requires `-Force` and is replaced using a temporary backup, not adopted. Existing symlinks and other reparse points are never replaced or adopted. Externally modified or replaced managed objects remain protected even with `-Force`. Changes to installed files, Git excludes, and every affected receipt are journaled and rolled back together when a handled transaction step fails.
 
 File statuses distinguish unmanaged unchanged objects from managed ones. The summary counts installed, updated (including replacements), adopted, and unchanged selected files and their resulting ownership; `-WhatIf` labels these as planned outcomes and writes nothing.
 
 ## Bidirectional synchronization
 
-Run `Scripts/Sync-Configuration.ps1` with the same `ProjectPath`, `ConfigurationRoot`, and `Configuration` selection arguments. Synchronization is bidirectional; there is no direction or force parameter. It only acts on files owned by the selected configuration's version 2 receipt. The receipt's per-file SHA-256 `state` is reused as the common baseline, and its destination and filesystem identity continue to authorize the project copy. Synchronization does not adopt files or change the receipt schema.
+Run `Scripts/Sync-Configuration.ps1` with the same `ProjectPath`, `ConfigurationRoot`, and `Configuration` selection arguments. Synchronization is bidirectional; there is no direction or force parameter. It only acts on files owned by the selected configuration's version 2 or 3 receipt. Version 3 provenance resolves dependency files against their actual provider package and source-relative path. The receipt's per-file SHA-256 `state` is reused as the common baseline, and its destination and filesystem identity continue to authorize the project copy. A shared source is synchronized once, with affected receipt baselines updated transactionally. If different provider sources would diverge, synchronization reports a conflict instead of choosing one.
 
 For baseline hash **B**, current source hash **S**, and current project hash **P**:
 
@@ -110,6 +162,12 @@ Replacements are staged beside their target and backed up. The receipt baseline 
 
 ## Uninstall
 
-Run `Scripts/Uninstall-Configuration.ps1` with `ProjectPath` and `Configuration`; no package root or manifest is needed. A version 2 receipt is required because version 1 does not record filesystem identities. Before removing anything, uninstall verifies the recorded type, hash or link target, and identity of every present managed object, and the identities of installer-created directories. Missing objects are reported and skipped. Modified or replaced objects, invalid receipts, and unsafe paths stop the operation. Links are never followed, and their targets need not exist.
+Run `Scripts/Uninstall-Configuration.ps1` with `ProjectPath` and `Configuration`; no package root or manifest is needed. A version 2 or 3 receipt is required because version 1 does not record filesystem identities. Before removing anything, uninstall verifies the recorded type, hash or link target, and identity of every present managed object, and the identities of installer-created directories. Missing objects are reported and skipped. Modified or replaced objects, invalid receipts, and unsafe paths stop the operation. Links are never followed, and their targets need not exist.
+
+Each version 3 receipt represents one consuming configuration's claims. A file's `provenance` array records its provider package, source-relative path, and dependency chains; the receipt's `configuration` identifies the consumer. Shared receipts are accepted only when type, content/target state, and filesystem identity match. Updating or synchronizing a shared destination updates the affected receipts in the same transaction. Uninstall releases only its own claim and preserves a destination while any other receipt claims it. Direct installation of a dependency creates a separate claim, so uninstalling a consumer or that dependency alone cannot remove files still needed by another installed configuration. The last owner's uninstall performs the existing identity-checked staged removal.
+
+On reinstall, dependency-provided claims no longer selected by the consumer are released transactionally. Their destination is removed only when no other receipt claims it; otherwise it is preserved for the remaining owners. The old receipt state and filesystem identity are checked before release, and handled failures restore both the receipt and any staged destination. Ordinary files previously managed by a configuration but later removed from its manifest retain the existing behavior: their receipt ownership is preserved until explicit uninstall.
+
+Version 1 receipts are never upgraded into update or uninstall authority. A version 2 receipt remains a valid single-owner receipt; reinstalling/updating it upgrades it to version 3. Synchronizing a v2 receipt preserves schema version 2 because it has no recorded provider provenance; reinstallation is required to upgrade it. Before sharing a v2 claim, the installer must verify the current manifest mapping, source bytes, installed state, and filesystem identity, then upgrade the related receipt in the same transaction. If that mapping cannot be proven, sharing is refused. Old entries retained in a migrated receipt without a current source mapping remain owned by that receipt but cannot be shared or synchronized as dependency sources until reinstalled with verifiable provenance.
 
 Only empty, identity-matching installer-created directories are removed; pre-existing directories and directories containing user data are kept. Git exclusions are retained because the receipt does not establish exclusive ownership of them. `-WhatIf` previews without changes and `-Confirm` uses standard PowerShell confirmation. Same-volume staging preserves identities for rollback of handled failures before receipt removal; failed rollback, interruption, concurrent changes, or post-commit cleanup failures require manual inspection.

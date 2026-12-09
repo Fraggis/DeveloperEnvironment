@@ -580,7 +580,7 @@ Describe 'Configuration execution' {
         { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*Copy destination is not a regular file*'
     }
 
-    It 'protects a glob-selected copy from modification and other package ownership' {
+    It 'allows identical glob copies to share ownership while protecting modified files' {
         Initialize-ExecutionGlobPackage
         [IO.File]::WriteAllText((Join-Path $package 'configuration.json'),
             '{"schemaVersion":1,"name":"Example","description":"Example","include":["copy.txt"]}')
@@ -589,7 +589,10 @@ Describe 'Configuration execution' {
         New-Item -ItemType Directory -Path (Join-Path $other 'Files') -Force | Out-Null
         [IO.File]::WriteAllText((Join-Path $other 'Files\copy.txt'), 'copy source')
         [IO.File]::WriteAllText((Join-Path $other 'manifest.json'), '{"name":"Other","description":"Other"}')
-        { New-ConfigurationPlan $repo $packageRoot Other -Force } | Should -Throw '*ownership conflict*'
+        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Other -Force) -Confirm:$false
+        @(Get-ConfigurationReceiptCatalog $repo | ForEach-Object {
+            $_.Files | Where-Object Destination -eq 'copy.txt'
+        }).Count | Should -Be 2
         [IO.File]::WriteAllText((Join-Path $repo 'copy.txt'), 'modified')
         { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*Receipt conflict*'
     }
@@ -619,7 +622,7 @@ Describe 'Configuration execution' {
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $receipt = Read-ConfigurationReceipt $receiptPath Example
-        $receipt.SchemaVersion | Should -Be 2
+        $receipt.SchemaVersion | Should -Be 3
         $receipt.Files.Count | Should -Be 1
         $receipt.Files[0].Destination | Should -BeExactly 'nested\deep\one.txt'
         $receipt.Directories.Count | Should -Be 1

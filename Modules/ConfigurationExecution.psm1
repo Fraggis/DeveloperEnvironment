@@ -208,6 +208,17 @@ function Undo-TransactionRecord {
             [IO.File]::Move($Record.BackupPath, $Record.Path)
             Assert-TransactionFile -Path $Record.Path -Expected $Record.Original
         }
+        'DependencyRelease' {
+            if (-not $Record.Completed) { return }
+            Assert-SafeDestinationParent -RepositoryRoot $ProjectRoot -Path $Record.Path
+            Assert-SafeDestinationParent -RepositoryRoot $ProjectRoot -Path $Record.BackupPath
+            if ($null -ne (Get-ExistingItem $Record.Path)) {
+                throw "Destination occupied; refusing to restore released dependency file: $($Record.Path)"
+            }
+            Assert-UninstallObject -ProjectRoot $ProjectRoot -Path $Record.BackupPath -Entry $Record.Entry
+            [IO.File]::Move($Record.BackupPath, $Record.Path)
+            Assert-UninstallObject -ProjectRoot $ProjectRoot -Path $Record.Path -Entry $Record.Entry
+        }
         'UninstallMove' {
             Assert-SafeDestinationParent -RepositoryRoot $ProjectRoot -Path $Record.Path
             Assert-SafeDestinationParent -RepositoryRoot $ProjectRoot -Path $Record.BackupPath
@@ -278,6 +289,15 @@ function Get-TransactionReceiptContent {
             $files[$entry.Destination] = [ordered]@{
                 destination = $entry.Destination; type = $entry.Type
                 state = $entry.State; identity = $entry.Identity
+                provenance = @($entry.Provenance | Where-Object {
+                    $null -ne $_.ProviderPackage
+                } | ForEach-Object {
+                    [ordered]@{
+                        provider = $_.ProviderPackage
+                        source = $_.SourceRelativePath
+                        dependencyChains = @($_.DependencyChains)
+                    }
+                })
             }
         }
         foreach ($directory in $Plan.Receipt.Directories) {
@@ -287,7 +307,8 @@ function Get-TransactionReceiptContent {
         }
     }
     foreach ($entry in $Plan.Entries) {
-        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned) { continue }
+        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
+            @($entry.SharedClaims).Count -eq 0) { continue }
         if ($entry.Action -eq 'AdoptCopy') {
             Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $entry.DestinationPath
             Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.SourceBytes
@@ -299,6 +320,13 @@ function Get-TransactionReceiptContent {
                 state = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
                     $entry.SourceBytes)).ToLowerInvariant()
                 identity = $entry.AdoptionIdentity
+                provenance = @($entry.Provenance | ForEach-Object {
+                    [ordered]@{
+                        provider = $_.ProviderPackage
+                        source = $_.SourceRelativePath
+                        dependencyChains = @($_.DependencyChains)
+                    }
+                })
             }
             continue
         }
@@ -309,7 +337,17 @@ function Get-TransactionReceiptContent {
         $files[$entry.RelativePath] = [ordered]@{
             destination = $entry.RelativePath; type = $entry.InstallMode
             state = $state; identity = Get-ReceiptObjectIdentity -Path $entry.DestinationPath
+            provenance = @($entry.Provenance | ForEach-Object {
+                [ordered]@{
+                    provider = $_.ProviderPackage
+                    source = $_.SourceRelativePath
+                    dependencyChains = @($_.DependencyChains)
+                }
+            })
         }
+    }
+    foreach ($release in $Plan.DependencyReleases) {
+        $null = $files.Remove($release.Entry.Destination)
     }
     foreach ($directory in $Plan.Directories) {
         $relative = [IO.Path]::GetRelativePath($Plan.ProjectRoot, $directory)
@@ -319,7 +357,7 @@ function Get-TransactionReceiptContent {
     }
     $id = if ($null -ne $Plan.Receipt) { $Plan.Receipt.InstallationId } else { [guid]::NewGuid().ToString('D') }
     $data = [ordered]@{
-        schemaVersion = 2
+        schemaVersion = 3
         configuration = $Plan.Configuration
         installationId = $id
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
@@ -327,6 +365,127 @@ function Get-TransactionReceiptContent {
         directories = @($directories.Values | Sort-Object { $_.destination })
     }
     return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
+}
+
+function Get-SharedTransactionReceiptContent {
+    param($Plan, $Update)
+
+    $receipt = $Update.Receipt
+    $files = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $receipt.Files) {
+        $files[$entry.Destination] = [ordered]@{
+            destination = $entry.Destination
+            type = $entry.Type
+            state = $entry.State
+            identity = $entry.Identity
+            provenance = @($entry.Provenance | Where-Object {
+                $null -ne $_.ProviderPackage
+            } | ForEach-Object {
+                [ordered]@{
+                    provider = $_.ProviderPackage
+                    source = $_.SourceRelativePath
+                    dependencyChains = @($_.DependencyChains)
+                }
+            })
+        }
+    }
+    foreach ($entry in $Update.Entries) {
+        $copy = $files[$entry.RelativePath]
+        $copy.state = [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData($entry.SourceBytes)
+        ).ToLowerInvariant()
+        $copy.identity = Get-ReceiptObjectIdentity -Path $entry.DestinationPath
+        if ($Update.ProvenanceByDestination.ContainsKey($entry.RelativePath)) {
+            $copy.provenance = @($Update.ProvenanceByDestination[$entry.RelativePath] | ForEach-Object {
+                [ordered]@{
+                    provider = $_.ProviderPackage
+                    source = $_.SourceRelativePath
+                    dependencyChains = @($_.DependencyChains)
+                }
+            })
+        }
+    }
+    $directories = @($receipt.Directories | ForEach-Object {
+        [ordered]@{ destination = $_.Destination; identity = $_.Identity }
+    })
+    $data = [ordered]@{
+        schemaVersion = 3
+        configuration = $receipt.Configuration
+        installationId = $receipt.InstallationId
+        updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+        files = @($files.Values | Sort-Object { $_.destination })
+        directories = @($directories | Sort-Object { $_.destination })
+    }
+    return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
+}
+
+function Invoke-TransactionReceiptWrite {
+    param(
+        $Plan,
+        [Parameter(Mandatory)][string]$Path,
+        $Receipt,
+        [Parameter(Mandatory)][byte[]]$ReceiptBytes,
+        [Parameter(Mandatory)][AllowEmptyCollection()][Collections.Generic.List[object]]$Journal
+    )
+
+    $stage = Join-Path (Split-Path -Parent $Path) (
+        '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.stage'
+    )
+    Invoke-TransactionCheckpoint -Phase 'BeforeReceiptStage' -Path $stage
+    Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path $stage
+    $stream = [IO.File]::Open($stage, [IO.FileMode]::CreateNew,
+        [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $record = [pscustomobject]@{
+        Kind = 'CreatedFile'; Path = $stage; Root = $Plan.ReceiptRoot
+        Stream = $stream; Expected = $ReceiptBytes; Identity = $null
+    }
+    $Journal.Add($record)
+    $stream.Write($ReceiptBytes, 0, $ReceiptBytes.Length)
+    $stream.Flush()
+    Invoke-TransactionCheckpoint -Phase 'DuringReceiptStage' -Path $stage
+    if (-not (Test-BytesEqual (Read-TransactionStream $stream) $ReceiptBytes)) {
+        throw "Receipt staging verification failed: $stage"
+    }
+    $stream.Dispose()
+    $record.Stream = $null
+    if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $stage }
+    Invoke-TransactionCheckpoint -Phase 'BeforeReceiptReplace' -Path $Path
+    Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path $Path
+    if ($null -ne $Receipt) {
+        Assert-TransactionFile -Path $Path -Expected $Receipt.OriginalBytes
+        if ($Receipt.SchemaVersion -ge 2 -and
+            (Get-ReceiptObjectIdentity -Path $Path) -cne $Receipt.ObjectIdentity) {
+            throw "Receipt identity changed: $Path"
+        }
+        $backup = Join-Path (Split-Path -Parent $Path) (
+            '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.backup'
+        )
+        [IO.File]::Move($Path, $backup)
+        $backupRecord = [pscustomobject]@{
+            Kind = 'Backup'; Path = $Path; Root = $Plan.ReceiptRoot
+            BackupPath = $backup; Original = $Receipt.OriginalBytes; Receipt = $true
+            InstalledBytes = $ReceiptBytes; Identity = $null
+        }
+        $Journal.Add($backupRecord)
+        if ($IsWindows) { $backupRecord.Identity = Get-ReceiptObjectIdentity $backup }
+    }
+    elseif ($null -ne (Get-ExistingItem $Path)) {
+        throw "Receipt appeared after planning: $Path"
+    }
+    $null = $Journal.Remove($record)
+    $Journal.Add($record)
+    [IO.File]::Move($stage, $Path)
+    $record.Path = $Path
+    if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $Path }
+    Assert-TransactionFile -Path $Path -Expected $ReceiptBytes
+    $writtenReceipt = Read-ConfigurationReceipt -Path $Path -Configuration $(if ($null -ne $Receipt) {
+        $Receipt.Configuration
+    } else { $Plan.Configuration })
+    if ($writtenReceipt.SchemaVersion -ne 3) {
+        throw "Receipt verification failed: expected schema version 3 at '$Path'."
+    }
+    Assert-ConfigurationReceiptState -Receipt $writtenReceipt -ProjectRoot $Plan.ProjectRoot
+    Invoke-TransactionCheckpoint -Phase 'AfterReceiptReplace' -Path $Path
 }
 
 function Get-TransactionBackupAssociation {
@@ -363,8 +522,8 @@ function Get-TransactionBackupAssociation {
 function Assert-ConfigurationPlanContract {
     param($Plan)
 
-    $required = @('Entries', 'ReceiptCatalog', 'Receipt', 'ReceiptPath', 'ReceiptRoot', 'ReceiptDirectories',
-        'ExclusionOutcomes')
+    $required = @('Entries', 'DependencyReleases', 'ReceiptCatalog', 'Receipt', 'ReceiptPath', 'ReceiptRoot',
+        'ReceiptDirectories', 'ExclusionOutcomes')
     foreach ($name in $required) {
         if ($null -eq $Plan.PSObject.Properties[$name]) {
             throw "Incompatible configuration plan: missing '$name'. Restart PowerShell to load matching installer modules."
@@ -387,7 +546,9 @@ function Write-ConfigurationSummary {
     $updated = @($Plan.Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')).Count
     $adopted = @($Plan.Entries | Where-Object Action -eq 'AdoptCopy').Count
     $unchanged = @($Plan.Entries | Where-Object Action -eq 'Unchanged').Count
-    $unmanaged = @($Plan.Entries | Where-Object { $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned }).Count
+    $unmanaged = @($Plan.Entries | Where-Object {
+        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and @($_.SharedClaims).Count -eq 0
+    }).Count
     $managed = $Plan.Entries.Count - $unmanaged
     $lines = @(
         $(if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' })
@@ -399,7 +560,8 @@ function Write-ConfigurationSummary {
         "  Unmanaged: $unmanaged"
     )
     if (@($Plan.Entries | Where-Object {
-        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and $_.InstallMode -eq 'Copy'
+        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and
+        @($_.SharedClaims).Count -eq 0 -and $_.InstallMode -eq 'Copy'
     }).Count -gt 0) {
         $lines += 'Use -Force to adopt identical existing files.'
     }
@@ -433,8 +595,19 @@ function Invoke-ConfigurationPlan {
             default { throw "Unknown configuration action: $($entry.Action)" }
         }
         $mode = $entry.InstallMode
-        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned) { $mode += ', unmanaged' }
+        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
+            @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
+        elseif ($entry.Action -eq 'Unchanged' -and @($entry.SharedClaims).Count -gt 0) { $mode += ', shared' }
         Write-Host "${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
+    }
+    foreach ($release in $Plan.DependencyReleases) {
+        if ($release.RemoveDestination) {
+            Write-Host "Release dependency claim and remove final file: $($release.Entry.Destination)"
+        }
+        else {
+            $owners = @($release.RemainingClaims.Configuration | Sort-Object -Unique) -join ', '
+            Write-Host "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))"
+        }
     }
     foreach ($exclusion in $Plan.ExclusionOutcomes) {
         $message = switch ($exclusion.Outcome) {
@@ -445,7 +618,8 @@ function Invoke-ConfigurationPlan {
         Write-Host $message
     }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
-        $Plan.NewExcludePatterns.Count -gt 0 -or $null -eq $Plan.Receipt
+        $Plan.DependencyReleases.Count -gt 0 -or $Plan.NewExcludePatterns.Count -gt 0 -or
+        $null -eq $Plan.Receipt
     if (-not $hasChanges) {
         Assert-TransactionIgnored $Plan
         Write-ConfigurationSummary -Plan $Plan -Planned ([bool]$WhatIfPreference)
@@ -484,6 +658,9 @@ function Invoke-ConfigurationPlan {
             if ($entry.Action -notin @('Unchanged', 'AdoptCopy')) {
                 $null = $parents.Add((Split-Path -Parent $entry.DestinationPath))
             }
+        }
+        foreach ($release in $Plan.DependencyReleases | Where-Object RemoveDestination) {
+            $null = $parents.Add((Split-Path -Parent $release.DestinationPath))
         }
         if ($Plan.NewExcludePatterns.Count -gt 0) {
             $null = $parents.Add((Split-Path -Parent $Plan.ExcludePath))
@@ -661,6 +838,30 @@ function Invoke-ConfigurationPlan {
                 throw "Source changed during installation: $($entry.SourcePath)"
             }
         }
+        foreach ($release in $Plan.DependencyReleases | Where-Object RemoveDestination) {
+            $path = $release.DestinationPath
+            Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $path
+            Assert-UninstallObject -ProjectRoot $Plan.ProjectRoot -Path $path -Entry $release.Entry
+            $backup = Join-Path (Split-Path -Parent $path) (
+                '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.release'
+            )
+            if ($null -ne (Get-ExistingItem $backup)) {
+                throw "Dependency release staging path already exists: $backup"
+            }
+            $record = [pscustomobject]@{
+                Kind = 'DependencyRelease'
+                Path = $path
+                BackupPath = $backup
+                Entry = $release.Entry
+                Completed = $false
+            }
+            $journal.Add($record)
+            Invoke-TransactionCheckpoint -Phase 'BeforeDependencyRelease' -Path $path
+            [IO.File]::Move($path, $backup)
+            $record.Completed = $true
+            Assert-UninstallObject -ProjectRoot $Plan.ProjectRoot -Path $backup -Entry $release.Entry
+            Invoke-TransactionCheckpoint -Phase 'AfterDependencyRelease' -Path $path
+        }
         Assert-TransactionIgnored $Plan
         foreach ($record in $journal) {
             if ($record.Kind -eq 'CreatedFile' -and $null -ne $record.Stream) {
@@ -681,55 +882,13 @@ function Invoke-ConfigurationPlan {
             if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $directory }
         }
         $receiptBytes = Get-TransactionReceiptContent $Plan
-        $stage = Join-Path (Split-Path -Parent $Plan.ReceiptPath) (
-            '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.stage'
-        )
-        Invoke-TransactionCheckpoint -Phase 'BeforeReceiptStage' -Path $stage
-        Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path $stage
-        $stream = [IO.File]::Open($stage, [IO.FileMode]::CreateNew,
-            [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-        $record = [pscustomobject]@{
-            Kind = 'CreatedFile'; Path = $stage; Root = $Plan.ReceiptRoot
-            Stream = $stream; Expected = $receiptBytes; Identity = $null
+        Invoke-TransactionReceiptWrite -Plan $Plan -Path $Plan.ReceiptPath `
+            -Receipt $Plan.Receipt -ReceiptBytes $receiptBytes -Journal $journal
+        foreach ($update in $Plan.SharedReceiptUpdates) {
+            $relatedBytes = Get-SharedTransactionReceiptContent -Plan $Plan -Update $update
+            Invoke-TransactionReceiptWrite -Plan $Plan -Path $update.Receipt.Path `
+                -Receipt $update.Receipt -ReceiptBytes $relatedBytes -Journal $journal
         }
-        $journal.Add($record)
-        $stream.Write($receiptBytes, 0, $receiptBytes.Length)
-        $stream.Flush()
-        Invoke-TransactionCheckpoint -Phase 'DuringReceiptStage' -Path $stage
-        if (-not (Test-BytesEqual (Read-TransactionStream $stream) $receiptBytes)) {
-            throw "Receipt staging verification failed: $stage"
-        }
-        $stream.Dispose()
-        $record.Stream = $null
-        if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $stage }
-        Invoke-TransactionCheckpoint -Phase 'BeforeReceiptReplace' -Path $Plan.ReceiptPath
-        Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path $Plan.ReceiptPath
-        if ($null -ne $Plan.Receipt) {
-            Assert-TransactionFile -Path $Plan.ReceiptPath -Expected $Plan.Receipt.OriginalBytes
-            $backup = Join-Path (Split-Path -Parent $Plan.ReceiptPath) (
-                '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.backup'
-            )
-            [IO.File]::Move($Plan.ReceiptPath, $backup)
-            $backupRecord = [pscustomobject]@{
-                Kind = 'Backup'; Path = $Plan.ReceiptPath; Root = $Plan.ReceiptRoot
-                BackupPath = $backup; Original = $Plan.Receipt.OriginalBytes; Receipt = $true
-                InstalledBytes = $receiptBytes; Identity = $null
-            }
-            $journal.Add($backupRecord)
-            if ($IsWindows) { $backupRecord.Identity = Get-ReceiptObjectIdentity $backup }
-        }
-        elseif ($null -ne (Get-ExistingItem $Plan.ReceiptPath)) {
-            throw "Receipt appeared after planning: $($Plan.ReceiptPath)"
-        }
-        $null = $journal.Remove($record)
-        $journal.Add($record)
-        [IO.File]::Move($stage, $Plan.ReceiptPath)
-        $record.Path = $Plan.ReceiptPath
-        if ($IsWindows) { $record.Identity = Get-ReceiptObjectIdentity $record.Path }
-        Assert-TransactionFile -Path $Plan.ReceiptPath -Expected $receiptBytes
-        $writtenReceipt = Read-ConfigurationReceipt -Path $Plan.ReceiptPath -Configuration $Plan.Configuration
-        Assert-ConfigurationReceiptState -Receipt $writtenReceipt -ProjectRoot $Plan.ProjectRoot
-        Invoke-TransactionCheckpoint -Phase 'AfterReceiptReplace' -Path $Plan.ReceiptPath
         $backupAssociations = @(Get-TransactionBackupAssociation -Journal $journal)
     }
     catch {
@@ -805,6 +964,23 @@ function Invoke-ConfigurationPlan {
             Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
         }
     }
+    foreach ($record in @($journal | Where-Object {
+        $_.Kind -eq 'DependencyRelease' -and $_.Completed
+    })) {
+        try {
+            Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $record.Path
+            Assert-UninstallObject -ProjectRoot $Plan.ProjectRoot -Path $record.BackupPath -Entry $record.Entry
+            if ($record.Entry.Type -ceq 'SymbolicLink') {
+                Remove-Item -LiteralPath $record.BackupPath -Force -Confirm:$false -WhatIf:$false
+            }
+            else {
+                [IO.File]::Delete($record.BackupPath)
+            }
+        }
+        catch {
+            Write-Warning "Installation committed, but released dependency cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
+        }
+    }
     Write-ConfigurationSummary -Plan $Plan -Planned $false
 }
 
@@ -847,14 +1023,29 @@ function Invoke-ConfigurationUninstall {
         throw "Expected one receipt for configuration '$Configuration'; found $($receiptMatches.Count)."
     }
     $receipt = $receiptMatches[0]
-    if ($receipt.SchemaVersion -ne 2) {
+    if ($receipt.SchemaVersion -lt 2) {
         throw "Receipt '$($receipt.Path)' lacks object identity and cannot authorize uninstall. Inspect it manually."
+    }
+    $sharedDestinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $receipt.Files) {
+        foreach ($otherReceipt in $catalog) {
+            if ([string]::Equals($otherReceipt.Configuration, $receipt.Configuration,
+                    [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (@($otherReceipt.Files | Where-Object {
+                [string]::Equals($_.Destination, $entry.Destination, [StringComparison]::OrdinalIgnoreCase)
+            }).Count -gt 0) {
+                $null = $sharedDestinations.Add($entry.Destination)
+            }
+        }
     }
     $receiptIdentity = Get-ReceiptObjectIdentity $receipt.Path
     Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
     foreach ($entry in $receipt.Files) {
         $path = Join-Path $root $entry.Destination
-        if ($null -eq (Get-ExistingItem $path)) {
+        if ($sharedDestinations.Contains($entry.Destination)) {
+            Write-Information -MessageData "Preserve shared [$($entry.Type)]: $path" -InformationAction Continue
+        }
+        elseif ($null -eq (Get-ExistingItem $path)) {
             Write-Information -MessageData "Already missing [$($entry.Type)]: $path" -InformationAction Continue
         }
         else {
@@ -891,6 +1082,7 @@ function Invoke-ConfigurationUninstall {
         $stageRecord.Identity = Get-ReceiptObjectIdentity $stage
 
         foreach ($entry in $receipt.Files) {
+            if ($sharedDestinations.Contains($entry.Destination)) { continue }
             $path = Join-Path $root $entry.Destination
             Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
             if ($null -eq (Get-ExistingItem $path)) { continue }

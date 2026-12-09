@@ -5,6 +5,39 @@ Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationManifest.psm1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
 
+function Get-PlanProvenanceSourcePath {
+    param(
+        [Parameter(Mandatory)][string]$ConfigurationRoot,
+        [Parameter(Mandatory)]$Provenance,
+        [Parameter(Mandatory)][Collections.Generic.Dictionary[string, object]]$PackageCache
+    )
+
+    $packageName = $Provenance.ProviderPackage
+    if ([string]::IsNullOrWhiteSpace($packageName) -or
+        [string]::IsNullOrWhiteSpace($Provenance.SourceRelativePath)) {
+        throw 'An existing shared receipt has no provider provenance and cannot be safely shared.'
+    }
+    if (-not $PackageCache.ContainsKey($packageName)) {
+        $packageClosure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
+            -Configuration $packageName
+        $provider = @($packageClosure.ResolvedPackages | Where-Object {
+            [string]::Equals($_.Name, $packageName, [StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($provider.Count -ne 1) {
+            throw "Provider package '$packageName' could not be resolved uniquely."
+        }
+        $PackageCache.Add($packageName, $provider[0])
+    }
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $sourceMatches = @($PackageCache[$packageName].Files | Where-Object {
+        [string]::Equals($_.SourceRelativePath, $Provenance.SourceRelativePath, $comparison)
+    })
+    if ($sourceMatches.Count -ne 1) {
+        throw "Provider '$packageName' no longer declares source '$($Provenance.SourceRelativePath)'."
+    }
+    return $sourceMatches[0].SourcePath
+}
+
 function New-ConfigurationPlan {
     [CmdletBinding()]
     param(
@@ -24,11 +57,15 @@ function New-ConfigurationPlan {
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
     $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
+    foreach ($catalogReceipt in $catalog) {
+        $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
+            -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)
+    }
     $receipt = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
     if ($receipt.Count -gt 1) { throw "Ambiguous receipts for configuration '$($manifest.Name)'." }
     $receipt = if ($receipt.Count -eq 1) { $receipt[0] } else { $null }
     if ($null -ne $receipt) {
-        if ($receipt.SchemaVersion -ne 2) {
+        if ($receipt.SchemaVersion -lt 2) {
             throw "Receipt '$($receipt.Path)' lacks object identity and cannot authorize an update. Inspect it manually."
         }
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
@@ -42,8 +79,58 @@ function New-ConfigurationPlan {
     $comparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
     $directories = [Collections.Generic.HashSet[string]]::new($comparer)
     $entries = [Collections.Generic.List[object]]::new()
-
+    $resolvedFiles = [Collections.Generic.Dictionary[string, object]]::new($comparer)
+    $resolvedDestinations = [Collections.Generic.List[string]]::new()
     foreach ($file in $manifest.Files) {
+        $sourceBytes = [IO.File]::ReadAllBytes($file.SourcePath)
+        $provenance = [pscustomobject]@{
+            ProviderPackage = $file.ProviderPackage
+            SourceRelativePath = $file.SourceRelativePath
+            DependencyChains = @($file.DependencyChains)
+        }
+        if ($resolvedFiles.ContainsKey($file.Destination)) {
+            $existing = $resolvedFiles[$file.Destination]
+            $providerNames = @($existing.Provenance.ProviderPackage) + $file.ProviderPackage |
+                Sort-Object -Unique
+            if ($existing.File.InstallMode -cne $file.InstallMode) {
+                throw "Dependency destination conflict at '$($file.Destination)' between provider packages '$($providerNames -join ', ')': deployment methods differ."
+            }
+            if (-not (Test-BytesEqual $existing.SourceBytes $sourceBytes)) {
+                throw "Dependency destination conflict at '$($file.Destination)' between provider packages '$($providerNames -join ', ')': source contents differ."
+            }
+            if ($file.InstallMode -eq 'SymbolicLink' -and
+                -not [string]::Equals($existing.File.SourcePath, $file.SourcePath, $comparison)) {
+                throw "Dependency destination conflict at '$($file.Destination)' between provider packages '$($providerNames -join ', ')': symbolic-link sources differ."
+            }
+            $existing.Provenance.Add($provenance)
+        }
+        else {
+            $resolvedFiles.Add($file.Destination, [pscustomobject]@{
+                File = $file
+                SourceBytes = $sourceBytes
+                Provenance = [Collections.Generic.List[object]]::new()
+            })
+            $resolvedDestinations.Add($file.Destination)
+            $resolvedFiles[$file.Destination].Provenance.Add($provenance)
+        }
+    }
+    $separator = [IO.Path]::DirectorySeparatorChar
+    for ($index = 0; $index -lt $resolvedDestinations.Count; $index++) {
+        for ($otherIndex = 0; $otherIndex -lt $resolvedDestinations.Count; $otherIndex++) {
+            if ($index -eq $otherIndex) { continue }
+            $candidatePath = $resolvedDestinations[$index]
+            $otherPath = $resolvedDestinations[$otherIndex]
+            if ($candidatePath.StartsWith("$otherPath$separator", $comparison)) {
+                throw "Dependency destination conflict: '$candidatePath' is nested under file destination '$otherPath'."
+            }
+        }
+    }
+    $providerCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $sharedClaims = [Collections.Generic.List[object]]::new()
+
+    foreach ($resolvedDestination in $resolvedDestinations) {
+        $resolved = $resolvedFiles[$resolvedDestination]
+        $file = $resolved.File
         $destination = [IO.Path]::GetFullPath((Join-Path $root $file.Destination))
         if (-not (Test-PathIsWithinDirectory $root $destination)) {
             throw "Destination must be inside the target repository: $($file.Destination)"
@@ -54,11 +141,73 @@ function New-ConfigurationPlan {
         if ($LASTEXITCODE -ne 0) { throw "Git could not inspect '$gitPath': $tracked" }
         if ($tracked.Count -gt 0) { throw "Destination is tracked by Git: $gitPath" }
 
-        $sourceBytes = [IO.File]::ReadAllBytes($file.SourcePath)
+        $sourceBytes = $resolved.SourceBytes
         $item = Get-ExistingItem $destination
         $owned = $null -ne $receipt -and @($receipt.Files | Where-Object {
             [string]::Equals($_.Destination, $file.Destination, [StringComparison]::OrdinalIgnoreCase)
         }).Count -gt 0
+        $existingClaims = [Collections.Generic.List[object]]::new()
+        foreach ($candidateReceipt in $catalog) {
+            if ([string]::Equals($candidateReceipt.Configuration, $manifest.Name,
+                    [StringComparison]::OrdinalIgnoreCase)) { continue }
+            foreach ($candidateFile in $candidateReceipt.Files) {
+                if ([string]::Equals($candidateFile.Destination, $file.Destination, $comparison)) {
+                    Assert-ConfigurationReceiptState -Receipt $candidateReceipt -ProjectRoot $root
+                    if ($candidateFile.Type -cne $file.InstallMode) {
+                        $incomingProviders = @($resolved.Provenance.ProviderPackage | Sort-Object -Unique) -join ', '
+                        $existingProviders = @($candidateFile.Provenance.ProviderPackage |
+                            Where-Object { $_ } | Sort-Object -Unique) -join ', '
+                        if (-not $existingProviders) { $existingProviders = 'unknown provider' }
+                        throw "Dependency destination conflict at '$($file.Destination)': configuration '$($candidateReceipt.Configuration)' (provider '$existingProviders') owns a different deployment method than incoming provider '$incomingProviders'."
+                    }
+                    $candidateProvenance = $candidateFile.Provenance
+                    if ($candidateReceipt.SchemaVersion -lt 3) {
+                        if ($candidateReceipt.SchemaVersion -lt 2) {
+                            throw "Destination '$($file.Destination)' is claimed by a version 1 receipt without object identity."
+                        }
+                        $legacyClosure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
+                            -Configuration $candidateReceipt.Configuration
+                        $candidateProvenance = @($legacyClosure.Files | Where-Object {
+                            [string]::Equals($_.Destination, $file.Destination, $comparison)
+                        } | ForEach-Object {
+                            [pscustomobject]@{
+                                ProviderPackage = $_.ProviderPackage
+                                SourceRelativePath = $_.SourceRelativePath
+                                DependencyChains = @($_.DependencyChains)
+                            }
+                        })
+                        if ($candidateProvenance.Count -eq 0) {
+                            throw "Destination '$($file.Destination)' is claimed by configuration '$($candidateReceipt.Configuration)', but its current manifest no longer declares a provider for it; reinstall that configuration before sharing."
+                        }
+                    }
+                    $candidateProvenance = @($candidateProvenance | Where-Object {
+                        -not [string]::IsNullOrWhiteSpace($_.ProviderPackage) -and
+                        -not [string]::IsNullOrWhiteSpace($_.SourceRelativePath)
+                    })
+                    if ($candidateProvenance.Count -eq 0) {
+                        throw "Destination '$($file.Destination)' is owned by configuration '$($candidateReceipt.Configuration)' without verifiable provider provenance; reinstall it before sharing."
+                    }
+                    foreach ($provider in $candidateProvenance) {
+                        $providerPath = Get-PlanProvenanceSourcePath -ConfigurationRoot $ConfigurationRoot `
+                            -Provenance $provider -PackageCache $providerCache
+                        if ($file.InstallMode -eq 'Copy') {
+                            if (-not (Test-BytesEqual $sourceBytes ([IO.File]::ReadAllBytes($providerPath)))) {
+                                throw "Receipt ownership conflict at '$($file.Destination)': configuration '$($candidateReceipt.Configuration)' (provider '$($provider.ProviderPackage)') has different content from incoming provider '$($file.ProviderPackage)'."
+                            }
+                        }
+                        elseif (-not [string]::Equals($providerPath, $file.SourcePath, $comparison)) {
+                            throw "Receipt ownership conflict at '$($file.Destination)': configuration '$($candidateReceipt.Configuration)' (provider '$($provider.ProviderPackage)') links to a different source than incoming provider '$($file.ProviderPackage)'."
+                        }
+                    }
+                    $existingClaims.Add([pscustomobject]@{
+                        Receipt = $candidateReceipt
+                        File = $candidateFile
+                        Provenance = $candidateProvenance
+                    })
+                }
+            }
+        }
+        foreach ($claim in $existingClaims) { $sharedClaims.Add($claim) }
         $original = $null
         $adoptionIdentity = $null
         $action = if ($file.InstallMode -eq 'Copy') { 'CreateCopy' } else { 'CreateSymbolicLink' }
@@ -75,7 +224,7 @@ function New-ConfigurationPlan {
                     }
                     else { $action = 'Unchanged' }
                 }
-                elseif ($Force -or $owned) {
+                elseif ($Force -or $owned -or $existingClaims.Count -gt 0) {
                     $action = 'ReplaceCopy'
                 }
                 else {
@@ -110,6 +259,11 @@ function New-ConfigurationPlan {
         }
         $entries.Add([pscustomobject]@{
                 SourcePath = $file.SourcePath
+                SourceRelativePath = $file.SourceRelativePath
+                ProviderPackage = $file.ProviderPackage
+                DependencyChains = @($file.DependencyChains)
+                Provenance = $resolved.Provenance.ToArray()
+                SharedClaims = $existingClaims.ToArray()
                 DestinationPath = $destination
                 RelativePath = $file.Destination
                 InstallMode = $file.InstallMode
@@ -122,13 +276,32 @@ function New-ConfigurationPlan {
             })
     }
 
+    $sharedUpdates = [Collections.Generic.Dictionary[string, object]]::new($comparer)
+    foreach ($entry in $entries) {
+        foreach ($claim in $entry.SharedClaims) {
+            if ($entry.Action -ne 'ReplaceCopy' -and $claim.Receipt.SchemaVersion -ge 3) { continue }
+            $claimReceipt = $claim.Receipt
+            if (-not $sharedUpdates.ContainsKey($claimReceipt.Path)) {
+                $sharedUpdates.Add($claimReceipt.Path, [pscustomobject]@{
+                    Receipt = $claimReceipt
+                    Entries = [Collections.Generic.List[object]]::new()
+                    ProvenanceByDestination = [Collections.Generic.Dictionary[string, object]]::new($comparer)
+                })
+            }
+            $sharedUpdates[$claimReceipt.Path].Entries.Add($entry)
+            if ($claimReceipt.SchemaVersion -lt 3) {
+                $sharedUpdates[$claimReceipt.Path].ProvenanceByDestination[$entry.RelativePath] =
+                    $claim.Provenance
+            }
+        }
+    }
     $ownershipPaths = @($manifest.Files | ForEach-Object { $_.Destination })
     if ($null -ne $receipt) { $ownershipPaths += @($receipt.Files | ForEach-Object { $_.Destination }) }
     $plannedDirectories = @($directories | ForEach-Object {
             [IO.Path]::GetRelativePath($root, $_)
     })
     Assert-ReceiptOwnershipAvailable -Catalog $catalog -Destinations $ownershipPaths `
-            -Directories $plannedDirectories -Configuration $manifest.Name
+            -Directories $plannedDirectories -Configuration $manifest.Name -AllowSharedFiles
 
     foreach ($entry in $entries) {
         foreach ($source in $entries.SourcePath) {
@@ -136,6 +309,47 @@ function New-ConfigurationPlan {
                 $entry.Action -notin @('Unchanged', 'AdoptCopy')) {
                 throw "A planned destination is also a configuration source: $($entry.DestinationPath)"
             }
+        }
+    }
+
+    $dependencyReleases = [Collections.Generic.List[object]]::new()
+    if ($null -ne $receipt -and $receipt.SchemaVersion -eq 3) {
+        $plannedDestinations = [Collections.Generic.HashSet[string]]::new($comparer)
+        foreach ($entry in $entries) { $null = $plannedDestinations.Add($entry.RelativePath) }
+        foreach ($oldFile in $receipt.Files) {
+            if ($plannedDestinations.Contains($oldFile.Destination)) { continue }
+            $isDependencyClaim = $false
+            foreach ($provenance in $oldFile.Provenance) {
+                foreach ($chain in $provenance.DependencyChains) {
+                    if (@($chain).Count -gt 1) { $isDependencyClaim = $true }
+                }
+            }
+            if (-not $isDependencyClaim) { continue }
+
+            $otherClaims = [Collections.Generic.List[object]]::new()
+            foreach ($candidateReceipt in $catalog) {
+                if ([string]::Equals($candidateReceipt.Configuration, $receipt.Configuration,
+                        [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $matchingClaims = @($candidateReceipt.Files | Where-Object {
+                    [string]::Equals($_.Destination, $oldFile.Destination, $comparison)
+                })
+                if ($matchingClaims.Count -eq 0) { continue }
+                Assert-ConfigurationReceiptState -Receipt $candidateReceipt -ProjectRoot $root
+                foreach ($matchingClaim in $matchingClaims) {
+                    $otherClaims.Add([pscustomobject]@{
+                        Configuration = $candidateReceipt.Configuration
+                        File = $matchingClaim
+                    })
+                }
+            }
+            $releasePath = [IO.Path]::GetFullPath((Join-Path $root $oldFile.Destination))
+            Assert-SafeDestinationParent -RepositoryRoot $root -Path $releasePath
+            $dependencyReleases.Add([pscustomobject]@{
+                Entry = $oldFile
+                DestinationPath = $releasePath
+                RemoveDestination = $otherClaims.Count -eq 0
+                RemainingClaims = $otherClaims.ToArray()
+            })
         }
     }
 
@@ -201,6 +415,9 @@ function New-ConfigurationPlan {
         ReceiptDirectories = $receiptDirectories
         Receipt = $receipt
         ReceiptCatalog = $catalog
+        DependencyReleases = $dependencyReleases.ToArray()
+        SharedClaims = $sharedClaims.ToArray()
+        SharedReceiptUpdates = @($sharedUpdates.Values | Sort-Object { $_.Receipt.Configuration })
     }
 }
 

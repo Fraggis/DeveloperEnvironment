@@ -68,6 +68,18 @@ Describe 'Configuration planning' {
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
+    It 'allows destination names that share a prefix without being ancestors' {
+        Write-PlanManifest @(
+            @{ source = 'one.txt'; destination = 'docs/guide' }
+            @{ source = 'two.txt'; destination = 'docs/guide-old' }
+        )
+
+        $plan = New-ConfigurationPlan $repo $packageRoot Example
+        $plan.Entries.Count | Should -Be 2
+        @($plan.Entries.RelativePath) | Should -Contain (Join-Path 'docs' 'guide')
+        @($plan.Entries.RelativePath) | Should -Contain (Join-Path 'docs' 'guide-old')
+    }
+
     It 'classifies identical and different copies without granting implicit replacement' {
         Write-PlanManifest @(@{ source = 'one.txt'; destination = 'one.txt' })
         [IO.File]::WriteAllText((Join-Path $repo 'one.txt'), 'one')
