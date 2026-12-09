@@ -295,8 +295,10 @@ function Assert-SyncRegularFile {
         [Parameter(Mandatory)][string]$Identity, [string]$Description = 'File')
 
     $item = Get-ExistingItem $Path
-    if ($null -eq $item -or $item.PSIsContainer -or
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    if ($null -ne $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "$Description is a reparse point, not a regular file: $Path"
+    }
+    if ($null -eq $item -or $item.PSIsContainer) {
         throw "$Description is missing or is not a regular file: $Path"
     }
     if (-not (Test-BytesEqual ([IO.File]::ReadAllBytes($Path)) $Bytes)) {

@@ -342,7 +342,9 @@ Describe 'Bidirectional configuration synchronization' {
             Remove-Variable syncRaceProject, syncRaceSource -Scope Global -ErrorAction SilentlyContinue
         }
         $caught | Should -Match 'reparse point'
+        $caught | Should -Match 'Rollback failed'
         (Get-Item -LiteralPath $projectFile -Force).LinkType | Should -BeExactly 'SymbolicLink'
+        (Get-Item -LiteralPath $projectFile -Force).Target | Should -BeExactly $source
         [IO.File]::ReadAllText($source) | Should -BeExactly 'planned source version'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
         @(Get-ChildItem -LiteralPath (Split-Path -Parent $projectFile) `
