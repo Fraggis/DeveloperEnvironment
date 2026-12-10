@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
@@ -157,24 +157,7 @@ function New-ConfigurationPlan {
                         if (-not $existingProviders) { $existingProviders = 'unknown provider' }
                         throw "Dependency destination conflict at '$($file.Destination)': configuration '$($candidateReceipt.Configuration)' (provider '$existingProviders') owns a different deployment method than incoming provider '$incomingProviders'."
                     }
-                    $candidateProvenance = $candidateFile.Provenance
-                    if ($candidateReceipt.SchemaVersion -lt 3) {
-                        $legacyClosure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
-                            -Configuration $candidateReceipt.Configuration
-                        $candidateProvenance = @($legacyClosure.Files | Where-Object {
-                            [string]::Equals($_.Destination, $file.Destination, $comparison)
-                        } | ForEach-Object {
-                            [pscustomobject]@{
-                                ProviderPackage = $_.ProviderPackage
-                                SourceRelativePath = $_.SourceRelativePath
-                                DependencyChains = @($_.DependencyChains)
-                            }
-                        })
-                        if ($candidateProvenance.Count -eq 0) {
-                            throw "Destination '$($file.Destination)' is claimed by configuration '$($candidateReceipt.Configuration)', but its current manifest no longer declares a provider for it; reinstall that configuration before sharing."
-                        }
-                    }
-                    $candidateProvenance = @($candidateProvenance | Where-Object {
+                    $candidateProvenance = @($candidateFile.Provenance | Where-Object {
                         -not [string]::IsNullOrWhiteSpace($_.ProviderPackage) -and
                         -not [string]::IsNullOrWhiteSpace($_.SourceRelativePath)
                     })
@@ -273,20 +256,15 @@ function New-ConfigurationPlan {
     $sharedUpdates = [Collections.Generic.Dictionary[string, object]]::new($comparer)
     foreach ($entry in $entries) {
         foreach ($claim in $entry.SharedClaims) {
-            if ($entry.Action -ne 'ReplaceCopy' -and $claim.Receipt.SchemaVersion -ge 3) { continue }
+            if ($entry.Action -ne 'ReplaceCopy') { continue }
             $claimReceipt = $claim.Receipt
             if (-not $sharedUpdates.ContainsKey($claimReceipt.Path)) {
                 $sharedUpdates.Add($claimReceipt.Path, [pscustomobject]@{
                     Receipt = $claimReceipt
                     Entries = [Collections.Generic.List[object]]::new()
-                    ProvenanceByDestination = [Collections.Generic.Dictionary[string, object]]::new($comparer)
                 })
             }
             $sharedUpdates[$claimReceipt.Path].Entries.Add($entry)
-            if ($claimReceipt.SchemaVersion -lt 3) {
-                $sharedUpdates[$claimReceipt.Path].ProvenanceByDestination[$entry.RelativePath] =
-                    $claim.Provenance
-            }
         }
     }
     $ownershipPaths = @($manifest.Files | ForEach-Object { $_.Destination })
@@ -307,7 +285,7 @@ function New-ConfigurationPlan {
     }
 
     $dependencyReleases = [Collections.Generic.List[object]]::new()
-    if ($null -ne $receipt -and $receipt.SchemaVersion -ge 3) {
+    if ($null -ne $receipt) {
         $plannedDestinations = [Collections.Generic.HashSet[string]]::new($comparer)
         foreach ($entry in $entries) { $null = $plannedDestinations.Add($entry.RelativePath) }
         foreach ($oldFile in $receipt.Files) {
@@ -350,6 +328,9 @@ function New-ConfigurationPlan {
     $excludePath = Get-GitPath -RepositoryPath $root -GitArgument @('--git-path', 'info/exclude')
     if (-not [IO.Path]::IsPathRooted($excludePath)) { $excludePath = Join-Path $root $excludePath }
     $excludePath = [IO.Path]::GetFullPath($excludePath)
+    $excludeRoot = Get-GitPath -RepositoryPath $root -GitArgument '--git-common-dir'
+    if (-not [IO.Path]::IsPathRooted($excludeRoot)) { $excludeRoot = Join-Path $root $excludeRoot }
+    $excludeRoot = [IO.Path]::GetFullPath($excludeRoot)
     $excludeItem = Get-ExistingItem $excludePath
     if ($null -ne $excludeItem -and
         ($excludeItem.PSIsContainer -or ($excludeItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
@@ -358,15 +339,28 @@ function New-ConfigurationPlan {
     [byte[]]$excludeOriginal = @()
     if ($null -ne $excludeItem) { $excludeOriginal = [IO.File]::ReadAllBytes($excludePath) }
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
-    $excludeText = $utf8.GetString($excludeOriginal).TrimStart([char]0xFEFF)
+    $excludeText = $utf8.GetString($excludeOriginal)
     $existingPatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($line in ($excludeText -split "`n")) { $null = $existingPatterns.Add($line.TrimEnd("`r")) }
+    foreach ($line in (Get-GitExcludeLineRecords $excludeText)) {
+        $null = $existingPatterns.Add($line.Content.TrimStart([char]0xFEFF))
+    }
+    $managedPatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($catalogReceipt in $catalog) {
+        foreach ($pattern in $catalogReceipt.ExcludePatterns) { $null = $managedPatterns.Add($pattern) }
+    }
+    foreach ($pattern in (Get-ManagedGitExcludePatterns $excludeText)) {
+        $null = $managedPatterns.Add($pattern)
+    }
     $newPatterns = [Collections.Generic.List[string]]::new()
+    $desiredManagedPatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $exclusionOutcomes = [Collections.Generic.List[object]]::new()
     foreach ($entry in $entries) {
         if ($entry.ExcludeFromGit) {
             $pattern = ConvertTo-GitExcludePattern $entry.RelativePath
             $outcome = if ($existingPatterns.Contains($pattern)) {
+                if ($managedPatterns.Contains($pattern)) {
+                    $null = $desiredManagedPatterns.Add($pattern)
+                }
                 'Existing'
             }
             else {
@@ -377,6 +371,7 @@ function New-ConfigurationPlan {
                 }
                 elseif ($LASTEXITCODE -eq 1) {
                     $null = $existingPatterns.Add($pattern)
+                    $null = $desiredManagedPatterns.Add($pattern)
                     $newPatterns.Add($pattern)
                     'Add'
                 }
@@ -387,8 +382,38 @@ function New-ConfigurationPlan {
             $exclusionOutcomes.Add([pscustomobject]@{ Pattern = $pattern; Outcome = $outcome })
         }
     }
-    $excludeDirectories = @()
+    $removePatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($null -ne $receipt) {
+        foreach ($pattern in $receipt.ExcludePatterns) {
+            if ($desiredManagedPatterns.Contains($pattern)) { continue }
+            $remainingOwner = @($catalog | Where-Object {
+                -not [string]::Equals($_.Configuration, $receipt.Configuration, [StringComparison]::OrdinalIgnoreCase) -and
+                $_.ExcludePatterns -contains $pattern
+            }).Count -gt 0
+            if (-not $remainingOwner) { $null = $removePatterns.Add($pattern) }
+        }
+    }
+    $updatedExcludeText = Remove-ManagedGitExcludePatterns -Text $excludeText -Patterns @($removePatterns)
     if ($newPatterns.Count -gt 0) {
+        $lineEnding = if ($updatedExcludeText.Contains("`r`n")) { "`r`n" }
+            elseif ($updatedExcludeText.Contains("`n")) { "`n" }
+            elseif ($updatedExcludeText.Contains("`r")) { "`r" }
+            else { "`n" }
+        if ($updatedExcludeText.Length -gt 0 -and $updatedExcludeText -notmatch '(?:\r\n|\n|\r)$') {
+            $updatedExcludeText += $lineEnding
+        }
+        foreach ($pattern in $newPatterns) {
+            $updatedExcludeText += (Get-ManagedGitExcludeMarker $pattern) + $lineEnding + $pattern + $lineEnding
+        }
+    }
+    $excludeUpdatedBytes = $utf8.GetBytes($updatedExcludeText)
+    $excludeChanged = -not (Test-BytesEqual $excludeOriginal $excludeUpdatedBytes)
+    $excludeDirectories = @()
+    if ($excludeChanged) {
+        if (-not (Test-PathIsWithinDirectory -ParentPath $excludeRoot -ChildPath $excludePath)) {
+            throw "Git exclude path is outside the Git metadata directory: $excludePath"
+        }
+        Assert-SafeDestinationParent -RepositoryRoot $excludeRoot -Path $excludePath
         $excludeDirectories = @(Get-MissingDirectory (Split-Path -Parent $excludePath))
     }
     return [pscustomobject]@{
@@ -399,10 +424,15 @@ function New-ConfigurationPlan {
         Entries = $entries.ToArray()
         Directories = @($directories | Sort-Object { $_.Length }, { $_ })
         ExcludePath = $excludePath
+        ExcludeRoot = $excludeRoot
         ExcludeOriginalBytes = $excludeOriginal
+        ExcludeUpdatedBytes = $excludeUpdatedBytes
+        ExcludeChanged = $excludeChanged
         ExcludeExisted = $null -ne $excludeItem
         ExcludeDirectories = $excludeDirectories
         NewExcludePatterns = $newPatterns.ToArray()
+        ManagedExcludePatterns = @($desiredManagedPatterns | Sort-Object)
+        RemoveExcludePatterns = @($removePatterns | Sort-Object)
         ExclusionOutcomes = $exclusionOutcomes.ToArray()
         ReceiptPath = $receiptPath
         ReceiptRoot = $receiptRoot

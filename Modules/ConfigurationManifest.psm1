@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 Set-StrictMode -Version Latest
 
 function Get-ManifestExistingItem {
@@ -364,17 +364,10 @@ function Read-ConfigurationPackage {
     }
 }
 
-function Get-ConfigurationManifest {
+function Get-ConfigurationPackageCatalog {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$ConfigurationRoot,
-        [Parameter(Mandatory)][string]$Configuration,
-        [switch]$AllowMissingSources
-    )
+    param([Parameter(Mandatory)][string]$ConfigurationRoot, [switch]$AllowMissingSources)
 
-    if ([string]::IsNullOrWhiteSpace($Configuration)) {
-        throw 'Configuration must be a nonblank package name.'
-    }
     $root = Get-Item -LiteralPath $ConfigurationRoot -Force -ErrorAction Stop
     if ($root -isnot [IO.DirectoryInfo] -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "ConfigurationRoot must be a directory without a reparse point: $ConfigurationRoot"
@@ -394,8 +387,33 @@ function Get-ConfigurationManifest {
         }
         $packages.Add($package.Name, $package)
     }
+    return ,$packages
+}
+
+function Get-ConfigurationManifestNames {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$ConfigurationRoot)
+
+    $packages = Get-ConfigurationPackageCatalog -ConfigurationRoot $ConfigurationRoot
+    return @($packages.Values | ForEach-Object Name | Sort-Object)
+}
+
+function Get-ConfigurationManifest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ConfigurationRoot,
+        [Parameter(Mandatory)][string]$Configuration,
+        [switch]$AllowMissingSources
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Configuration)) {
+        throw 'Configuration must be a nonblank package name.'
+    }
+    $configurationRootFullPath = [IO.Path]::GetFullPath($ConfigurationRoot)
+    $packages = Get-ConfigurationPackageCatalog -ConfigurationRoot $ConfigurationRoot `
+        -AllowMissingSources:$AllowMissingSources
     if (-not $packages.ContainsKey($Configuration)) {
-        throw "Configuration '$Configuration' was not found in '$($root.FullName)'."
+        throw "Configuration '$Configuration' was not found in '$configurationRootFullPath'."
     }
     $selected = $packages[$Configuration]
     $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
@@ -428,7 +446,7 @@ function Get-ConfigurationManifest {
         $stack.Add($Package.Name)
         foreach ($dependency in $Package.Dependencies) {
             if (-not $packages.ContainsKey($dependency.Package)) {
-                throw "Package '$($Package.Name)'.dependencies: package '$($dependency.Package)' was not found in '$($root.FullName)'."
+                throw "Package '$($Package.Name)'.dependencies: package '$($dependency.Package)' was not found in '$configurationRootFullPath'."
             }
             $dependencyPackage = $packages[$dependency.Package]
             $dependencyChain = @($Chain) + $dependencyPackage.Name
@@ -503,4 +521,4 @@ function Get-ConfigurationManifest {
     }
 }
 
-Export-ModuleMember -Function Get-ConfigurationManifest
+Export-ModuleMember -Function Get-ConfigurationManifest, Get-ConfigurationPackageCatalog, Get-ConfigurationManifestNames

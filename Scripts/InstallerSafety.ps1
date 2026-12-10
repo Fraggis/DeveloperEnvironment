@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
 function Get-GitPath {
     param(
@@ -150,6 +150,81 @@ function ConvertTo-GitExcludePattern {
         $segment -replace '([\\*?\[\] ])', '\$1'
     }
     return '/' + ($escaped -join '/')
+}
+
+function Get-ManagedGitExcludeMarker {
+    param([Parameter(Mandatory)][string]$Pattern)
+
+    $hash = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Pattern))
+    ).ToLowerInvariant()
+    return "# DeveloperEnvironment managed exclusion: $hash"
+}
+
+function Get-GitExcludeLineRecords {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    $records = [Collections.Generic.List[object]]::new()
+    foreach ($match in [regex]::Matches($Text, '[^\r\n]*(?:\r\n|\n|\r|$)')) {
+        if ($match.Length -eq 0) { continue }
+        $ending = [regex]::Match($match.Value, '(\r\n|\n|\r)$')
+        $records.Add([pscustomobject]@{
+            Content = if ($ending.Success) { $match.Value.Substring(0, $match.Length - $ending.Length) } else { $match.Value }
+            Ending = if ($ending.Success) { $ending.Value } else { '' }
+        })
+    }
+    return $records.ToArray()
+}
+
+function Get-ManagedGitExcludePatterns {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    $lines = @(Get-GitExcludeLineRecords $Text)
+    $patterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    for ($index = 0; $index -lt $lines.Count - 1; $index++) {
+        if ($lines[$index].Content -notmatch '^# DeveloperEnvironment managed exclusion: ([0-9a-f]{64})$') {
+            continue
+        }
+        $pattern = $lines[$index + 1].Content
+        if ($Matches[1] -ceq (Get-ManagedGitExcludeMarker $pattern).Substring(
+                '# DeveloperEnvironment managed exclusion: '.Length) -and
+            -not [string]::IsNullOrWhiteSpace($pattern)) {
+            $null = $patterns.Add($pattern)
+        }
+    }
+    return ,$patterns
+}
+
+function Remove-ManagedGitExcludePatterns {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Patterns
+    )
+
+    $remove = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($pattern in $Patterns) { $null = $remove.Add($pattern) }
+    if ($remove.Count -eq 0) { return $Text }
+
+    $lines = @(Get-GitExcludeLineRecords $Text)
+    $removed = [bool[]]::new($lines.Count)
+    for ($index = 0; $index -lt $lines.Count - 1; $index++) {
+        if ($lines[$index].Content -notmatch '^# DeveloperEnvironment managed exclusion: ([0-9a-f]{64})$') {
+            continue
+        }
+        $pattern = $lines[$index + 1].Content
+        $expectedMarker = Get-ManagedGitExcludeMarker $pattern
+        if ($remove.Contains($pattern) -and $lines[$index].Content -ceq $expectedMarker) {
+            $removed[$index] = $true
+            $removed[$index + 1] = $true
+        }
+    }
+    $builder = [Text.StringBuilder]::new()
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        if (-not $removed[$index]) {
+            $null = $builder.Append($lines[$index].Content).Append($lines[$index].Ending)
+        }
+    }
+    return $builder.ToString()
 }
 
 function Test-BytesEqual {

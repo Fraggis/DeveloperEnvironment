@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
@@ -191,21 +191,19 @@ function Get-ConfigurationSyncPlan {
             $entries.Add($entry)
             continue
         }
-        if ($receipt.SchemaVersion -ge 3) {
-            $missingProvenance = @($entry.Provenance | Where-Object {
-                $current = $_
-                -not @($receiptEntry.Provenance | Where-Object {
-                    [string]::Equals($_.ProviderPackage, $current.ProviderPackage,
-                        [StringComparison]::OrdinalIgnoreCase) -and
-                    [string]::Equals($_.SourceRelativePath, $current.SourceRelativePath,
-                        [StringComparison]::OrdinalIgnoreCase)
-                }).Count
-            })
-            if ($missingProvenance.Count -gt 0) {
-                $entry.Reason = 'The receipt provenance does not match the current provider mapping; reinstall before synchronization.'
-                $entries.Add($entry)
-                continue
-            }
+        $missingProvenance = @($entry.Provenance | Where-Object {
+            $current = $_
+            -not @($receiptEntry.Provenance | Where-Object {
+                [string]::Equals($_.ProviderPackage, $current.ProviderPackage,
+                    [StringComparison]::OrdinalIgnoreCase) -and
+                [string]::Equals($_.SourceRelativePath, $current.SourceRelativePath,
+                    [StringComparison]::OrdinalIgnoreCase)
+            }).Count
+        })
+        if ($missingProvenance.Count -gt 0) {
+            $entry.Reason = 'The receipt provenance does not match the current provider mapping; reinstall before synchronization.'
+            $entries.Add($entry)
+            continue
         }
         $projectItem = Get-ExistingItem $projectFile
         if ($null -eq $projectItem) {
@@ -312,9 +310,9 @@ function Get-ConfigurationSyncPlan {
             foreach ($candidateFile in $candidateReceipt.Files) {
                 if (-not [string]::Equals($candidateFile.Destination, $relative,
                         [StringComparison]::OrdinalIgnoreCase)) { continue }
-                if ($candidateReceipt.SchemaVersion -lt 3 -or $candidateFile.Type -cne 'Copy') {
+                if ($candidateFile.Type -cne 'Copy') {
                     $entry.Action = 'Conflict'
-                    $entry.Reason = 'A shared destination has incompatible or legacy provenance.'
+                    $entry.Reason = 'A shared destination has an incompatible deployment method.'
                     continue
                 }
                 Assert-ConfigurationReceiptState -Receipt $candidateReceipt -ProjectRoot $projectRoot
@@ -713,29 +711,26 @@ function Get-UpdatedSyncReceiptContent {
             state = $state
             identity = $identity
         }
-        if ($Plan.Receipt.SchemaVersion -ge 3) {
-            $fileData.provenance = @($receiptEntry.Provenance | Where-Object {
-                $null -ne $_.ProviderPackage
-            } | ForEach-Object {
-                [ordered]@{
-                    provider = $_.ProviderPackage
-                    source = $_.SourceRelativePath
-                    dependencyChains = @($_.DependencyChains)
-                }
-            })
-        }
+        $fileData.provenance = @($receiptEntry.Provenance | ForEach-Object {
+            [ordered]@{
+                provider = $_.ProviderPackage
+                source = $_.SourceRelativePath
+                dependencyChains = @($_.DependencyChains)
+            }
+        })
         $fileData
     }
     $directories = foreach ($directory in $Plan.Receipt.Directories) {
         [ordered]@{ destination = $directory.Destination; identity = $directory.Identity }
     }
     $data = [ordered]@{
-        schemaVersion = $Plan.Receipt.SchemaVersion
+        schemaVersion = 4
         configuration = $Plan.Receipt.Configuration
         installationId = $Plan.Receipt.InstallationId
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         files = @($files | Sort-Object { $_.destination })
         directories = @($directories | Sort-Object { $_.destination })
+        excludePatterns = @($Plan.Receipt.ExcludePatterns)
     }
     Add-ConfigurationRootOrigin -Data $data -Receipt $Plan.Receipt
     return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
@@ -772,12 +767,13 @@ function Get-UpdatedSharedSyncReceiptContent {
         [ordered]@{ destination = $directory.Destination; identity = $directory.Identity }
     }
     $data = [ordered]@{
-        schemaVersion = $Update.Receipt.SchemaVersion
+        schemaVersion = 4
         configuration = $Update.Receipt.Configuration
         installationId = $Update.Receipt.InstallationId
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         files = @($files | Sort-Object { $_.destination })
         directories = @($directories | Sort-Object { $_.destination })
+        excludePatterns = @($Update.Receipt.ExcludePatterns)
     }
     Add-ConfigurationRootOrigin -Data $data -Receipt $Update.Receipt
     return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
@@ -847,7 +843,7 @@ function Invoke-ConfigurationSync {
             -OriginalBytes $plan.Receipt.OriginalBytes -OriginalIdentity $plan.ReceiptIdentity `
             -ReplacementBytes $receiptBytes -Journal $journal
         $writtenReceipt = Read-ConfigurationReceipt -Path $plan.ReceiptPath -Configuration $plan.Configuration
-        if ($null -eq $writtenReceipt -or $writtenReceipt.SchemaVersion -ne $plan.Receipt.SchemaVersion) {
+        if ($null -eq $writtenReceipt -or $writtenReceipt.SchemaVersion -ne 4) {
             throw 'Synchronized receipt verification failed; the schema version changed unexpectedly.'
         }
         foreach ($update in $plan.SharedReceiptUpdates) {
@@ -858,7 +854,7 @@ function Invoke-ConfigurationSync {
                 -ReplacementBytes $relatedBytes -Journal $journal | Out-Null
             $relatedReceipt = Read-ConfigurationReceipt -Path $update.Receipt.Path `
                 -Configuration $update.Receipt.Configuration
-            if ($null -eq $relatedReceipt -or $relatedReceipt.SchemaVersion -ne $update.Receipt.SchemaVersion) {
+            if ($null -eq $relatedReceipt -or $relatedReceipt.SchemaVersion -ne 4) {
                 throw "Shared synchronized receipt verification failed: $($update.Receipt.Path)"
             }
             Assert-ConfigurationReceiptState -Receipt $relatedReceipt -ProjectRoot $plan.ProjectRoot
@@ -1147,10 +1143,6 @@ function Find-GlobalSyncInstallation {
             }
             catch {
                 Add-GlobalSyncDiscoveryIssue $state 'InvalidReceipt' "${label}: $($_.Exception.Message)" @($projectRoot)
-                continue
-            }
-            if ($receipt.SchemaVersion -lt 4) {
-                Add-GlobalSyncDiscoveryIssue $state 'UnverifiedConfigurationRoot' "$label is version $($receipt.SchemaVersion) and does not record which configuration root created the installation, so it cannot be verified to belong to '$ConfigurationRoot'. Reinstall the configuration from the configuration root it belongs to, then retry." @($projectRoot)
                 continue
             }
             $origin = $receipt.ConfigurationRoot
@@ -1958,7 +1950,7 @@ function Invoke-ConfigurationGlobalSync {
                 -OriginalBytes $update.Receipt.OriginalBytes -OriginalIdentity $update.Receipt.ObjectIdentity `
                 -ReplacementBytes $receiptBytes -Journal $journal | Out-Null
             $written = Read-ConfigurationReceipt -Path $update.Receipt.Path -Configuration $update.Receipt.Configuration
-            if ($null -eq $written -or $written.SchemaVersion -ne $update.Receipt.SchemaVersion -or
+            if ($null -eq $written -or $written.SchemaVersion -ne 4 -or
                 $written.InstallationId -cne $update.Receipt.InstallationId -or
                 $written.ConfigurationRoot.Identity -cne $update.Receipt.ConfigurationRoot.Identity) {
                 throw "Synchronized receipt verification failed: $($update.Receipt.Path)"

@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
 Describe 'Configuration execution' {
     BeforeAll {
@@ -9,6 +9,7 @@ Describe 'Configuration execution' {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1')
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1')
+        Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
 
@@ -34,7 +35,7 @@ Describe 'Configuration execution' {
             param([string]$Configuration, [string[]]$Directories)
 
             $receipt = @{
-                schemaVersion = 2
+                schemaVersion = 4
                 configuration = $Configuration
                 installationId = [guid]::NewGuid().ToString('D')
                 updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
@@ -42,6 +43,8 @@ Describe 'Configuration execution' {
                 directories = @($Directories | ForEach-Object {
                     @{ destination = $_; identity = ('a' * 40) }
                 })
+                configurationRoot = @{ path = $script:caseDirectory; identity = ('b' * 40) }
+                excludePatterns = @()
             }
             $path = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration $Configuration
             New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
@@ -520,7 +523,7 @@ Describe 'Configuration execution' {
     It 'previews resolved glob actions without modifying the project' {
         Initialize-ExecutionGlobPackage
         $before = Get-Snapshot $repo
-        $output = & (Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1') `
+        $output = Install-Configuration `
             -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -WhatIf *>&1 | Out-String
         $output | Should -Match 'Install \[Copy\].*copy\.txt'
         $output | Should -Match 'Install \[SymbolicLink\].*link\.txt'
@@ -972,8 +975,7 @@ Describe 'Configuration execution' {
         New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
         [IO.File]::WriteAllText($path, $Contents)
         $before = Get-Snapshot $repo
-        $installer = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
-        { & $installer -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Force -Confirm:$false } |
+        { Install-Configuration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Force -Confirm:$false } |
             Should -Throw '*Invalid receipt*'
         Get-Snapshot $repo | Should -BeExactly $before
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'original'
@@ -991,17 +993,15 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
     }
 
-    It 'runs the configuration script and keeps WhatIf read-only' {
-        Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\Configurations') | Should -BeFalse
+    It 'runs the public module command and keeps WhatIf read-only' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'one.txt' })
-        $scriptPath = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
-        $preview = & $scriptPath -ProjectPath $repo -ConfigurationRoot $packageRoot `
+        $preview = Install-Configuration -ProjectPath $repo -ConfigurationRoot $packageRoot `
             -Configuration Example -WhatIf *>&1 | Out-String
         $preview | Should -Match 'Install \[Copy\]'
         $preview | Should -Match ([regex]::Escape((Join-Path $repo 'one.txt')))
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $repo 'one.txt') | Should -BeFalse
-        & $scriptPath -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Confirm:$false
+        Install-Configuration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Confirm:$false
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeTrue
         [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
     }

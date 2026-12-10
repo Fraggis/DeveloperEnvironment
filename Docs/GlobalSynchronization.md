@@ -1,15 +1,15 @@
 # Global synchronization
 
-`Sync-AllConfigurations` discovers installations associated with one configuration root and coordinates their source, destination, and receipt changes in one plan and transaction.
+The global parameter set of `Sync-Configuration` discovers installations associated with one configuration root and coordinates their source, destination, and receipt changes in one plan and transaction.
 
 ```powershell
-Sync-AllConfigurations `
-    -ConfigurationRoot '<configuration-repository-directory>' `
-    -ProjectSearchPath '<projects-directory>' `
+Sync-Configuration `
+    -ConfigurationRoot '<configuration-root>' `
+    -ProjectSearchPath '<projects-root>' `
     -Direction ToSource -WhatIf -PassThru
 ```
 
-The operation requires version 4 receipts. Configuration-root identity, not package name, determines participation. A blocking conflict prevents all mutations, regardless of `-WhatIf`. There is no `-Force`.
+The operation requires version 4 receipts. Configuration-root identity, not package name, determines participation. A blocking conflict prevents all mutations, regardless of `-WhatIf`. There is no `-Force`. Its global-only parameters cannot be combined with the project parameter set of `Sync-Configuration`.
 
 ## Discovery
 
@@ -25,7 +25,7 @@ Version 4 receipts record `configurationRoot.path` and `configurationRoot.identi
 
 - Same identity at a different path is accepted as a rename/move within the same volume and reported as a note.
 - Different identity is a `ForeignConfigurationRoot` conflict, even if the package name matches. Copying a root, moving it to another volume, or deleting and cloning it at the same path changes identity.
-- Version 2 or 3 receipts produce `UnverifiedConfigurationRoot`; their origin is never inferred.
+- Unsupported v2 and v3 receipts are rejected during receipt validation before discovery can modify state.
 
 See [receipt compatibility](ReceiptCompatibility.md) for supported versions and limitations.
 
@@ -49,4 +49,4 @@ A blocked plan throws `GlobalSynchronizationBlocked` and includes the full resul
 
 One shared journal covers package sources, project destinations, and receipts. Operations revalidate objects before writing and receipts are committed after file changes. Handled failures roll back in reverse order. Atomicity across processes and volumes is not guaranteed.
 
-The per-project alternative is documented in [per-project synchronization](PerProjectSynchronization.md). Ownership and receipt rules are in [installation and receipts](InstallationAndReceipts.md).
+The project parameter set is documented in [per-project synchronization](PerProjectSynchronization.md). Ownership and receipt rules are in [installation and receipts](InstallationAndReceipts.md).

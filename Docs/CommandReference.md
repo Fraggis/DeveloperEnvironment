@@ -1,65 +1,73 @@
 # Command reference
 
-The module exports exactly four commands: `Install-Configuration`, `Sync-Configuration`, `Sync-AllConfigurations`, and `Uninstall-Configuration`. Each command has one parameter set (`__AllParameterSets`); `-WhatIf` and `-Confirm` are the standard common parameters provided by `SupportsShouldProcess`.
+The module exports exactly three commands: `Install-Configuration`, `Sync-Configuration`, and `Uninstall-Configuration`. The imported module is the authoritative public interface; forwarding scripts are not provided.
 
-Run `Get-Help <command> -Full` for complete parameter descriptions, examples, output details, error conditions, and links.
+Run `Get-Help <command> -Full` for complete comment-based help. Each command supports standard `-WhatIf` and `-Confirm` behavior.
+
+## Parameter ordering
+
+Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot` when applicable, then `Configuration`, followed by command-specific options. Global synchronization uses `ConfigurationRoot`, then `ProjectSearchPath`; global-only options are named parameters. Prefer named parameters in scripts.
 
 ## Install-Configuration
 
-Installs a manifest-selected package and its resolved dependencies into a Git worktree. It creates receipt-backed ownership; it does not synchronize later edits.
-
 | Parameter | Type | Required/default | Requirements |
 |---|---|---|---|
-| `ProjectPath` | String | Required | Existing directory in the target Git worktree. |
-| `ConfigurationRoot` | String | Required | Existing directory containing package directories. |
-| `Configuration` | String | Required | Unique package `name` declared by a manifest; case-insensitive match. |
+| `ProjectPath` | String | Required, position 0 | Existing directory in the target Git worktree. |
+| `ConfigurationRoot` | String | Required, position 1 | Existing directory containing configuration packages. |
+| `Configuration` | String | Required, position 2 | Unique package name declared by a manifest; supports contextual completion. |
 | `Force` | Switch | False | Allows safe adoption/replacement of unowned regular files only; never overrides ownership or reparse-point checks. |
-| `WhatIf` | Switch | False | Previews the combined plan without mutation. |
-| `Confirm` | Switch | Prompt behavior | Controls confirmation before execution; use `-Confirm:$false` to suppress. |
+
+Install validates the dependency graph and complete destination plan before changes, then records v4 ownership receipts transactionally.
 
 ## Sync-Configuration
 
-Synchronizes eligible receipt-owned copies bidirectionally with their source files.
+This command has mutually exclusive `Project` and `Global` parameter sets.
 
-| Parameter | Type | Required/default | Requirements |
+### Project scope
+
+| Parameter | Type | Required/default | Position |
 |---|---|---|---|
-| `ProjectPath` | String | Required | Existing directory in the target Git worktree. |
-| `ConfigurationRoot` | String | Required | Existing root used by the installation. |
-| `Configuration` | String | Required | Configuration name recorded by the receipt; case-insensitive match. |
-| `WhatIf` | Switch | False | Reports the plan without mutation. |
-| `Confirm` | Switch | Prompt behavior | Controls confirmation before execution. |
+| `ProjectPath` | String | Required | 0 |
+| `ConfigurationRoot` | String | Required | 1 |
+| `Configuration` | String | Required | 2 |
 
-## Sync-AllConfigurations
+Project scope preserves the existing bidirectional, receipt-owned synchronization and conflict behavior. It has no direction or force option.
 
-Discovers installations from one configuration root and coordinates the selected synchronization direction.
+### Global scope
 
-| Parameter | Type | Required/default | Requirements |
+| Parameter | Type | Required/default | Position |
 |---|---|---|---|
-| `ConfigurationRoot` | String | Required | Existing configuration root. |
-| `ProjectSearchPath` | String[] | Required | One or more existing directories to search for Git worktrees. |
-| `ExcludePath` | String[] | Empty | Optional directories below a search root to omit from recursive discovery. |
-| `Direction` | String | `ToSource` | ValidateSet: `ToSource`, `ToDestinations`, or `All`. |
-| `PassThru` | Switch | False | Returns the structured global result object. |
-| `WhatIf` | Switch | False | Plans without mutation; conflicts still raise a blocking error. |
-| `Confirm` | Switch | Prompt behavior | Controls confirmation before a non-empty transaction. |
+| `ConfigurationRoot` | String | Required | 0 |
+| `ProjectSearchPath` | String[] | Required | 1 |
+| `ExcludePath` | String[] | Empty | Named |
+| `Direction` | String | `ToSource` | Named |
+| `PassThru` | Switch | False | Named |
 
-With `-PassThru`, the result includes status, discovery details, project/source/destination outcomes, conflicts, notes, failure details, and separate planned/executed counts. See [global synchronization](GlobalSynchronization.md).
+`Direction` accepts `ToSource`, `ToDestinations`, or `All`. Global scope discovers worktrees and coordinates source, destination, and receipt changes in one transaction. With `-PassThru`, it returns a structured result containing discovery, proposals, conflicts, notes, failures, and planned/executed counts.
+
+Project-only parameters cannot be combined with global-only parameters. Supplying `ProjectPath` selects project scope; supplying `ProjectSearchPath` selects global scope. Common `-WhatIf` and `-Confirm` options apply to either scope.
+
+```powershell
+Sync-Configuration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
+Sync-Configuration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
+```
 
 ## Uninstall-Configuration
 
-Removes one configuration's validated receipt claims and objects that no other receipt owns.
-
-| Parameter | Type | Required/default | Requirements |
+| Parameter | Type | Required/default | Position |
 |---|---|---|---|
-| `ProjectPath` | String | Required | Existing directory in the target Git worktree. |
-| `Configuration` | String | Required | Configuration name recorded by the receipt; case-insensitive match. |
-| `WhatIf` | Switch | False | Previews removals without mutation. |
-| `Confirm` | Switch | Prompt behavior | Controls confirmation before execution. |
+| `ProjectPath` | String | Required | 0 |
+| `Configuration` | String | Optional; omitted means all installed configurations | 1 |
 
-## General requirements and behavior
+Uninstall uses validated receipt ownership. Shared resources remain while another receipt claims them; an omitted configuration removes every installation in one transaction. Configuration name completion is based on valid project receipts.
 
-Configuration operations require Windows, PowerShell 7.1 or later, Git, and reliable filesystem object identities. Project paths may point to a worktree subdirectory; destinations remain rooted at the worktree root. Configuration roots and search paths must exist. `Direction` is validated against its three exact values. Receipt versions 2, 3, and 4 are supported; see [receipt compatibility](ReceiptCompatibility.md).
+```powershell
+Uninstall-Configuration -ProjectPath '<project>' -Configuration Example -WhatIf
+Uninstall-Configuration -ProjectPath '<project>' -WhatIf
+```
 
-All commands support `-WhatIf` and `-Confirm`. Installation, per-project synchronization, and uninstall report operations but do not return structured results. Global synchronization returns a structured result only with `-PassThru`. Important errors include receipt and manifest validation failures, ownership conflicts, unsupported receipt versions, root provenance conflicts, and the blocking global synchronization error `GlobalSynchronizationBlocked`.
+## Requirements and behavior
 
-Examples use the module commands, not the compatibility scripts. See [installation and receipts](InstallationAndReceipts.md), [per-project synchronization](PerProjectSynchronization.md), and [global synchronization](GlobalSynchronization.md) for safety and conflict details.
+Configuration operations require Windows, PowerShell 7.7.1 or later, Git, and reliable filesystem object identities. Project paths may point to worktree subdirectories; destinations remain rooted at the worktree root. Configuration roots and search paths must exist.
+
+Receipts use schema version 4 only. Configuration manifests may use `schemaVersion: 1`; this is independent of receipt schema versioning. Installation, project synchronization, and uninstall report operations without structured pipeline output. Global synchronization returns structured output only with `-PassThru`. See the detailed installation, synchronization, and receipt guides linked above.

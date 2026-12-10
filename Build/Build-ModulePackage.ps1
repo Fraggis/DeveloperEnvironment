@@ -4,7 +4,7 @@ Stages a curated DeveloperEnvironment module package.
 
 .DESCRIPTION
 Creates a clean DeveloperEnvironment module directory containing its manifest, root module,
-required implementation modules and runtime scripts, and user-facing documentation. Tests,
+required implementation modules and runtime resources, and user-facing documentation. Tests,
 repository metadata, and development-only documentation are excluded. The target module directory
 must not already exist so stale package contents cannot be included.
 
@@ -14,12 +14,12 @@ Existing or new parent directory in which a new DeveloperEnvironment module dire
 .EXAMPLE
 .\Build\Build-ModulePackage.ps1 -OutputDirectory '<output-directory>'
 
-Creates <output-directory>\DeveloperEnvironment for inspection or local staging.
+Creates an isolated DeveloperEnvironment module directory beneath the selected output directory.
 
 .LINK
 https://github.com/Fraggis/DeveloperEnvironment/blob/main/Docs/Development.md
 #>
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory

@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
 Describe 'Manifest-declared configuration dependencies' {
     BeforeAll {
@@ -120,26 +120,6 @@ Describe 'Manifest-declared configuration dependencies' {
         (Get-ConfigurationReceiptCatalog $repo).Count | Should -Be 2
     }
 
-    It 'upgrades a verifiable version 2 dependency receipt before sharing it' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
-        $receiptPath = Get-ConfigurationReceiptPath $repo OpenSource
-        $legacy = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable
-        $legacy.schemaVersion = 2
-        $legacy.Remove('configurationRoot')
-        $legacy.updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
-        foreach ($file in $legacy.files) { $file.Remove('provenance') }
-        [IO.File]::WriteAllText($receiptPath, ($legacy | ConvertTo-Json -Depth 10))
-
-        $plan = New-ConfigurationPlan $repo $packageRoot LLVM
-        $plan.SharedReceiptUpdates.Count | Should -Be 1
-        Invoke-ConfigurationPlan $plan -Confirm:$false
-
-        (Read-ConfigurationReceipt $receiptPath OpenSource).SchemaVersion | Should -Be 3
-        @(Get-ConfigurationReceiptCatalog $repo | ForEach-Object {
-            $_.Files | Where-Object Destination -eq '.github\instructions\policy.md'
-        }).Count | Should -Be 2
-    }
-
     It 'rejects different package content targeting a dependency-owned destination' {
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
         [IO.File]::WriteAllText((Join-Path $consumer 'llvm.md'), 'conflicting content')
@@ -230,29 +210,6 @@ Describe 'Manifest-declared configuration dependencies' {
         @($receipts | ForEach-Object {
             $_.Files | Where-Object Destination -eq '.github\instructions\policy.md'
         } | Select-Object -ExpandProperty State -Unique).Count | Should -Be 1
-    }
-
-    It 'keeps a legacy version 2 receipt at version 2 when synchronizing a dependency source' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
-        $receiptPath = Get-ConfigurationReceiptPath $repo LLVM
-        $legacy = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable
-        $legacy.schemaVersion = 2
-        $legacy.Remove('configurationRoot')
-        $legacy.updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
-        foreach ($file in $legacy.files) { $file.Remove('provenance') }
-        [IO.File]::WriteAllText($receiptPath, ($legacy | ConvertTo-Json -Depth 10))
-        [IO.File]::WriteAllText((Join-Path $openSource 'policy.md'), 'updated provider source')
-
-        $syncPlan = Get-ConfigurationSyncPlan $repo $packageRoot LLVM
-        @($syncPlan.Entries | Where-Object RelativePath -eq '.github\instructions\policy.md')[0].Action |
-            Should -BeExactly 'ToProject'
-        (Invoke-ConfigurationSync $repo $packageRoot LLVM -Confirm:$false) | Out-Null
-
-        (Read-ConfigurationReceipt $receiptPath LLVM).SchemaVersion | Should -Be 2
-        $savedReceipt = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable
-        $savedReceipt.files | ForEach-Object { $_.ContainsKey('provenance') | Should -BeFalse }
-        [IO.File]::ReadAllText((Join-Path $repo '.github\instructions\policy.md')) |
-            Should -BeExactly 'updated provider source'
     }
 
     It 'releases an unshared dependency claim and removes its file on consumer reinstall' {

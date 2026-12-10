@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
@@ -202,7 +202,26 @@ function Undo-TransactionRecord {
             Assert-UninstallObject -ProjectRoot $ProjectRoot -Path $Record.Path `
                 -Entry $Record.Entry -Directory:$Record.Directory
         }
+        'ReceiptMove' {
+            Assert-SafeDestinationParent -RepositoryRoot $Record.Root -Path $Record.Path
+            Assert-SafeDestinationParent -RepositoryRoot $Record.Root -Path $Record.BackupPath
+            if ($null -ne (Get-ExistingItem $Record.Path)) {
+                throw "Receipt path occupied; refusing to restore receipt: $($Record.Path)"
+            }
+            Assert-TransactionFile -Path $Record.BackupPath -Expected $Record.Original
+            if ((Get-ReceiptObjectIdentity $Record.BackupPath) -cne $Record.Identity) {
+                throw "Receipt backup identity changed: $($Record.BackupPath)"
+            }
+            [IO.File]::Move($Record.BackupPath, $Record.Path)
+            Assert-TransactionFile -Path $Record.Path -Expected $Record.Original
+            if ((Get-ReceiptObjectIdentity $Record.Path) -cne $Record.Identity) {
+                throw "Restored receipt identity changed: $($Record.Path)"
+            }
+        }
         'Exclude' {
+            if ($null -ne $Record.PSObject.Properties['Root']) {
+                Assert-SafeDestinationParent -RepositoryRoot $Record.Root -Path $Record.Path
+            }
             $stream = $Record.Stream
             if (-not $Record.Modified -and $Record.Existed) {
                 if ($null -ne $stream) { $stream.Dispose(); $Record.Stream = $null }
@@ -330,6 +349,7 @@ function Get-TransactionReceiptContent {
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         files = @($files.Values | Sort-Object { $_.destination })
         directories = @($directories.Values | Sort-Object { $_.destination })
+        excludePatterns = @($Plan.ManagedExcludePatterns)
     }
     return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
 }
@@ -362,26 +382,18 @@ function Get-SharedTransactionReceiptContent {
             [Security.Cryptography.SHA256]::HashData($entry.SourceBytes)
         ).ToLowerInvariant()
         $copy.identity = Get-ReceiptObjectIdentity -Path $entry.DestinationPath
-        if ($Update.ProvenanceByDestination.ContainsKey($entry.RelativePath)) {
-            $copy.provenance = @($Update.ProvenanceByDestination[$entry.RelativePath] | ForEach-Object {
-                [ordered]@{
-                    provider = $_.ProviderPackage
-                    source = $_.SourceRelativePath
-                    dependencyChains = @($_.DependencyChains)
-                }
-            })
-        }
     }
     $directories = @($receipt.Directories | ForEach-Object {
         [ordered]@{ destination = $_.Destination; identity = $_.Identity }
     })
     $data = [ordered]@{
-        schemaVersion = [Math]::Max(3, $receipt.SchemaVersion)
+        schemaVersion = 4
         configuration = $receipt.Configuration
         installationId = $receipt.InstallationId
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         files = @($files.Values | Sort-Object { $_.destination })
         directories = @($directories | Sort-Object { $_.destination })
+        excludePatterns = @($receipt.ExcludePatterns)
     }
     Add-ConfigurationRootOrigin -Data $data -Receipt $receipt
     return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
@@ -421,8 +433,7 @@ function Invoke-TransactionReceiptWrite {
     Assert-SafeDestinationParent -RepositoryRoot $Plan.ReceiptRoot -Path $Path
     if ($null -ne $Receipt) {
         Assert-TransactionFile -Path $Path -Expected $Receipt.OriginalBytes
-        if ($Receipt.SchemaVersion -ge 2 -and
-            (Get-ReceiptObjectIdentity -Path $Path) -cne $Receipt.ObjectIdentity) {
+        if ((Get-ReceiptObjectIdentity -Path $Path) -cne $Receipt.ObjectIdentity) {
             throw "Receipt identity changed: $Path"
         }
         $backup = Join-Path (Split-Path -Parent $Path) (
@@ -449,12 +460,8 @@ function Invoke-TransactionReceiptWrite {
     $writtenReceipt = Read-ConfigurationReceipt -Path $Path -Configuration $(if ($null -ne $Receipt) {
         $Receipt.Configuration
     } else { $Plan.Configuration })
-    $expectedVersion = if ($null -ne $Receipt -and -not [string]::Equals($Path, $Plan.ReceiptPath,
-            [StringComparison]::OrdinalIgnoreCase)) {
-        [Math]::Max(3, $Receipt.SchemaVersion)
-    } else { 4 }
-    if ($writtenReceipt.SchemaVersion -ne $expectedVersion) {
-        throw "Receipt verification failed: expected schema version $expectedVersion at '$Path'."
+    if ($writtenReceipt.SchemaVersion -ne 4) {
+        throw "Receipt verification failed: expected schema version 4 at '$Path'."
     }
     Assert-ConfigurationReceiptState -Receipt $writtenReceipt -ProjectRoot $Plan.ProjectRoot
     Invoke-TransactionCheckpoint -Phase 'AfterReceiptReplace' -Path $Path
@@ -592,13 +599,12 @@ function Invoke-ConfigurationPlan {
     $originChanged = $false
     if ($null -ne $Plan.Receipt) {
         $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $Plan.ConfigurationRoot
-        $originChanged = $Plan.Receipt.SchemaVersion -lt 4 -or
-            $Plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
+        $originChanged = $Plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
             $Plan.Receipt.ConfigurationRoot.Path -cne $origin.path
         if ($originChanged) { Write-Host "Record configuration root in receipt: $($origin.path)" }
     }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
-        $Plan.DependencyReleases.Count -gt 0 -or $Plan.NewExcludePatterns.Count -gt 0 -or
+        $Plan.DependencyReleases.Count -gt 0 -or $Plan.ExcludeChanged -or
         $null -eq $Plan.Receipt -or $originChanged
     if (-not $hasChanges) {
         Assert-TransactionIgnored $Plan
@@ -614,13 +620,13 @@ function Invoke-ConfigurationPlan {
     try {
         Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot
         $excludeRecord = $null
-        if ($Plan.NewExcludePatterns.Count -gt 0 -and $Plan.ExcludeExisted) {
+        if ($Plan.ExcludeChanged -and $Plan.ExcludeExisted) {
             Assert-TransactionFile -Path $Plan.ExcludePath -Expected $Plan.ExcludeOriginalBytes
             $lastWrite = [IO.File]::GetLastWriteTimeUtc($Plan.ExcludePath)
             $stream = [IO.File]::Open($Plan.ExcludePath, [IO.FileMode]::Open,
                 [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
             $excludeRecord = [pscustomobject]@{
-                Kind = 'Exclude'; Path = $Plan.ExcludePath; Stream = $stream
+                Kind = 'Exclude'; Path = $Plan.ExcludePath; Root = $Plan.ExcludeRoot; Stream = $stream
                 Original = $Plan.ExcludeOriginalBytes; Existed = $true
                 Expected = $null; LastWriteTimeUtc = $lastWrite; Modified = $false
             }
@@ -642,7 +648,7 @@ function Invoke-ConfigurationPlan {
         foreach ($release in $Plan.DependencyReleases | Where-Object RemoveDestination) {
             $null = $parents.Add((Split-Path -Parent $release.DestinationPath))
         }
-        if ($Plan.NewExcludePatterns.Count -gt 0) {
+        if ($Plan.ExcludeChanged) {
             $null = $parents.Add((Split-Path -Parent $Plan.ExcludePath))
         }
         foreach ($parent in @($parents | Sort-Object)) {
@@ -761,7 +767,7 @@ function Invoke-ConfigurationPlan {
             }
         }
 
-        if ($Plan.NewExcludePatterns.Count -gt 0) {
+        if ($Plan.ExcludeChanged) {
             foreach ($directory in $Plan.ExcludeDirectories) {
                 Invoke-TransactionCheckpoint -Phase 'BeforeDirectory' -Path $directory
                 if ($null -ne (Get-ExistingItem $directory)) { throw "Directory appeared after planning: $directory" }
@@ -781,7 +787,7 @@ function Invoke-ConfigurationPlan {
                 $stream = [IO.File]::Open($Plan.ExcludePath, [IO.FileMode]::CreateNew,
                     [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
                 $excludeRecord = [pscustomobject]@{
-                    Kind = 'Exclude'; Path = $Plan.ExcludePath; Stream = $stream
+                    Kind = 'Exclude'; Path = $Plan.ExcludePath; Root = $Plan.ExcludeRoot; Stream = $stream
                     Original = $Plan.ExcludeOriginalBytes; Existed = $false
                     Expected = $null; LastWriteTimeUtc = [datetime]::MinValue; Modified = $false
                 }
@@ -792,19 +798,16 @@ function Invoke-ConfigurationPlan {
             if (-not (Test-BytesEqual (Read-TransactionStream $stream) $Plan.ExcludeOriginalBytes)) {
                 throw "Git exclude changed after planning: $($Plan.ExcludePath)"
             }
-            $prefix = if ($Plan.ExcludeOriginalBytes.Length -gt 0 -and
-                $Plan.ExcludeOriginalBytes[-1] -ne [byte][char]"`n") { "`n" } else { '' }
-            $append = [Text.UTF8Encoding]::new($false, $true).GetBytes(
-                $prefix + ($Plan.NewExcludePatterns -join "`n") + "`n"
-            )
-            $stream.Position = $stream.Length
-            $firstLength = [int][Math]::Floor($append.Length / 2)
             $record.Modified = $true
-            $stream.Write($append, 0, $firstLength)
+            $stream.Position = 0
+            $stream.SetLength(0)
+            $firstLength = [int][Math]::Floor($Plan.ExcludeUpdatedBytes.Length / 2)
+            $stream.Write($Plan.ExcludeUpdatedBytes, 0, $firstLength)
             Invoke-TransactionCheckpoint -Phase 'DuringExclude' -Path $Plan.ExcludePath
-            $stream.Write($append, $firstLength, $append.Length - $firstLength)
+            $stream.Write($Plan.ExcludeUpdatedBytes, $firstLength,
+                $Plan.ExcludeUpdatedBytes.Length - $firstLength)
             $stream.Flush()
-            $record.Expected = [byte[]]($Plan.ExcludeOriginalBytes + $append)
+            $record.Expected = $Plan.ExcludeUpdatedBytes
             if (-not (Test-BytesEqual (Read-TransactionStream $stream) $record.Expected)) {
                 throw "Git exclude verification failed: $($Plan.ExcludePath)"
             }
@@ -970,16 +973,60 @@ function Assert-UninstallObject {
         }
     }
     $receipt = [pscustomobject]@{
-        SchemaVersion = 2
+        SchemaVersion = 4
         Files = $(if ($Directory) { @() } else { @($record) })
         Directories = $(if ($Directory) { @($record) } else { @() })
     }
     Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $ProjectRoot
 }
 
+function Get-OtherWorktreeExcludePatterns {
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [Parameter(Mandatory)][string]$CommonGitDirectory
+    )
+
+    $output = @(& git -C $ProjectRoot worktree list --porcelain 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Git could not enumerate linked worktrees for '$ProjectRoot': $($output -join ' ')"
+    }
+    $worktreePaths = @($output | Where-Object { $_ -is [string] -and $_.StartsWith('worktree ') } |
+        ForEach-Object { $_.Substring('worktree '.Length) })
+    $currentRoot = [IO.Path]::GetFullPath($ProjectRoot)
+    if (-not @($worktreePaths | Where-Object {
+        [string]::Equals([IO.Path]::GetFullPath($_), $currentRoot, [StringComparison]::OrdinalIgnoreCase)
+    }).Count) {
+        throw "Git worktree metadata did not include the current project '$ProjectRoot'."
+    }
+
+    $patterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($worktreePath in $worktreePaths) {
+        $worktreeRoot = [IO.Path]::GetFullPath($worktreePath)
+        if ([string]::Equals($worktreeRoot, $currentRoot, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $item = Get-ExistingItem $worktreeRoot
+        if ($null -eq $item -or -not $item.PSIsContainer -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Cannot validate shared Git exclude ownership because linked worktree '$worktreeRoot' is missing or unsafe."
+        }
+        $linkedCommonDirectory = Get-GitPath -RepositoryPath $worktreeRoot -GitArgument '--git-common-dir'
+        if (-not [IO.Path]::IsPathRooted($linkedCommonDirectory)) {
+            $linkedCommonDirectory = Join-Path $worktreeRoot $linkedCommonDirectory
+        }
+        $linkedCommonDirectory = [IO.Path]::GetFullPath($linkedCommonDirectory)
+        if (-not [string]::Equals(
+                $linkedCommonDirectory, $CommonGitDirectory, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Linked worktree '$worktreeRoot' resolved to an unexpected Git metadata directory."
+        }
+        foreach ($receipt in @(Get-ConfigurationReceiptCatalog -ProjectRoot $worktreeRoot)) {
+            foreach ($pattern in $receipt.ExcludePatterns) { $null = $patterns.Add($pattern) }
+        }
+    }
+    return ,$patterns
+}
+
 function Invoke-ConfigurationUninstall {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
-    param([Parameter(Mandatory)][string]$ProjectPath, [Parameter(Mandatory)][string]$Configuration)
+    param([Parameter(Mandatory)][string]$ProjectPath, [string]$Configuration)
 
     $ErrorActionPreference = 'Stop'
     if (-not $IsWindows) {
@@ -991,38 +1038,65 @@ function Invoke-ConfigurationUninstall {
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
     $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
-    $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $Configuration })
-    if ($receiptMatches.Count -ne 1) {
-        throw "Expected one receipt for configuration '$Configuration'; found $($receiptMatches.Count)."
+    if ($PSBoundParameters.ContainsKey('Configuration') -and [string]::IsNullOrWhiteSpace($Configuration)) {
+        throw 'Configuration name must not be blank when specified.'
     }
-    $receipt = $receiptMatches[0]
+    if ($PSBoundParameters.ContainsKey('Configuration')) {
+        $selectedReceipts = @($catalog | Where-Object { $_.Configuration -ieq $Configuration })
+    }
+    else {
+        $selectedReceipts = @($catalog)
+    }
+    if ($PSBoundParameters.ContainsKey('Configuration') -and $selectedReceipts.Count -ne 1) {
+        throw "Expected one receipt for configuration '$Configuration'; found $($selectedReceipts.Count)."
+    }
+    if ($selectedReceipts.Count -eq 0) {
+        $description = if ($PSBoundParameters.ContainsKey('Configuration')) {
+            "configuration '$Configuration'"
+        } else { 'any installed configurations' }
+        Write-Information -MessageData "No receipt found for $description; nothing to uninstall." -InformationAction Continue
+        return
+    }
+    $selectedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($receipt in $selectedReceipts) { $null = $selectedNames.Add($receipt.Configuration) }
+    $remainingReceipts = @($catalog | Where-Object { -not $selectedNames.Contains($_.Configuration) })
     $sharedDestinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($entry in $receipt.Files) {
-        foreach ($otherReceipt in $catalog) {
-            if ([string]::Equals($otherReceipt.Configuration, $receipt.Configuration,
-                    [StringComparison]::OrdinalIgnoreCase)) { continue }
-            if (@($otherReceipt.Files | Where-Object {
-                [string]::Equals($_.Destination, $entry.Destination, [StringComparison]::OrdinalIgnoreCase)
-            }).Count -gt 0) {
-                $null = $sharedDestinations.Add($entry.Destination)
+    $filesToRemove = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($receipt in $selectedReceipts) {
+        foreach ($entry in $receipt.Files) {
+            $remainingOwner = $false
+            foreach ($otherReceipt in $remainingReceipts) {
+                if (@($otherReceipt.Files | Where-Object {
+                    [string]::Equals($_.Destination, $entry.Destination, [StringComparison]::OrdinalIgnoreCase)
+                }).Count -gt 0) {
+                    $null = $sharedDestinations.Add($entry.Destination)
+                    $remainingOwner = $true
+                    break
+                }
             }
+            if (-not $remainingOwner) { $filesToRemove[$entry.Destination] = $entry }
         }
     }
-    $receiptIdentity = Get-ReceiptObjectIdentity $receipt.Path
-    Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
-    foreach ($entry in $receipt.Files) {
+    $receiptIdentities = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($receipt in $selectedReceipts) {
+        $receiptIdentities[$receipt.Path] = Get-ReceiptObjectIdentity $receipt.Path
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
+    }
+    foreach ($entry in $filesToRemove.Values) {
         $path = Join-Path $root $entry.Destination
-        if ($sharedDestinations.Contains($entry.Destination)) {
-            Write-Information -MessageData "Preserve shared [$($entry.Type)]: $path" -InformationAction Continue
-        }
-        elseif ($null -eq (Get-ExistingItem $path)) {
+        if ($null -eq (Get-ExistingItem $path)) {
             Write-Information -MessageData "Already missing [$($entry.Type)]: $path" -InformationAction Continue
         }
         else {
             Write-Information -MessageData "Remove [$($entry.Type)]: $path" -InformationAction Continue
         }
     }
-    foreach ($entry in $receipt.Directories) {
+    foreach ($destination in $sharedDestinations) {
+        Write-Information -MessageData "Preserve shared destination: $(Join-Path $root $destination)" -InformationAction Continue
+    }
+    $directoriesToConsider = @($selectedReceipts | ForEach-Object { $_.Directories } |
+        Sort-Object { $_.Destination.Length } -Descending)
+    foreach ($entry in $directoriesToConsider) {
         $path = Join-Path $root $entry.Destination
         if ($null -eq (Get-ExistingItem $path)) {
             Write-Information -MessageData "Already missing [Directory]: $path" -InformationAction Continue
@@ -1031,17 +1105,58 @@ function Invoke-ConfigurationUninstall {
             Write-Information -MessageData "Remove if empty [Directory]: $path" -InformationAction Continue
         }
     }
-    if (-not $PSCmdlet.ShouldProcess($root, "Uninstall configuration $($receipt.Configuration)")) { return }
+    $selectedPatterns = @($selectedReceipts | ForEach-Object { $_.ExcludePatterns } | Sort-Object -Unique)
+    $excludePath = Get-GitPath -RepositoryPath $root -GitArgument @('--git-path', 'info/exclude')
+    if (-not [IO.Path]::IsPathRooted($excludePath)) { $excludePath = Join-Path $root $excludePath }
+    $excludePath = [IO.Path]::GetFullPath($excludePath)
+    $commonGitDirectory = Get-GitPath -RepositoryPath $root -GitArgument '--git-common-dir'
+    if (-not [IO.Path]::IsPathRooted($commonGitDirectory)) {
+        $commonGitDirectory = Join-Path $root $commonGitDirectory
+    }
+    $commonGitDirectory = [IO.Path]::GetFullPath($commonGitDirectory)
+    if (-not (Test-PathIsWithinDirectory -ParentPath $commonGitDirectory -ChildPath $excludePath)) {
+        throw "Git exclude path is outside the Git metadata directory: $excludePath"
+    }
+    $otherWorktreePatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($selectedPatterns.Count -gt 0) {
+        $otherWorktreePatterns = Get-OtherWorktreeExcludePatterns `
+            -ProjectRoot $root -CommonGitDirectory $commonGitDirectory
+    }
+    $patternsToRemove = @($selectedPatterns | Where-Object {
+        $pattern = $_
+        -not @($remainingReceipts | Where-Object { $_.ExcludePatterns -contains $pattern }).Count -and
+        -not $otherWorktreePatterns.Contains($pattern)
+    })
+    Assert-SafeDestinationParent -RepositoryRoot $commonGitDirectory -Path $excludePath
+    $excludeItem = Get-ExistingItem $excludePath
+    if ($null -ne $excludeItem -and
+        ($excludeItem.PSIsContainer -or ($excludeItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw "Git exclude path is not a regular file: $excludePath"
+    }
+    [byte[]]$excludeOriginal = @()
+    if ($null -ne $excludeItem) { $excludeOriginal = [IO.File]::ReadAllBytes($excludePath) }
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $excludeText = $utf8.GetString($excludeOriginal)
+    $excludeUpdatedBytes = $utf8.GetBytes((Remove-ManagedGitExcludePatterns `
+        -Text $excludeText -Patterns $patternsToRemove))
+    $excludeChanged = -not (Test-BytesEqual $excludeOriginal $excludeUpdatedBytes)
+
+    $scopeDescription = if ($PSBoundParameters.ContainsKey('Configuration')) {
+        "Uninstall configuration $($selectedReceipts[0].Configuration)"
+    } else { "Uninstall all $($selectedReceipts.Count) configurations" }
+    if (-not $PSCmdlet.ShouldProcess($root, $scopeDescription)) { return }
 
     $journal = [Collections.Generic.List[object]]::new()
     $stage = Join-Path $root ('.developer-environment-uninstall-' + [guid]::NewGuid().ToString('N'))
     try {
-        Assert-SafeDestinationParent -RepositoryRoot $receiptRoot -Path $receipt.Path
-        Assert-TransactionFile -Path $receipt.Path -Expected $receipt.OriginalBytes
-        if ((Get-ReceiptObjectIdentity $receipt.Path) -cne $receiptIdentity) {
-            throw "Receipt identity changed: $($receipt.Path)"
+        foreach ($receipt in $selectedReceipts) {
+            Assert-SafeDestinationParent -RepositoryRoot $receiptRoot -Path $receipt.Path
+            Assert-TransactionFile -Path $receipt.Path -Expected $receipt.OriginalBytes
+            if ((Get-ReceiptObjectIdentity $receipt.Path) -cne $receiptIdentities[$receipt.Path]) {
+                throw "Receipt identity changed: $($receipt.Path)"
+            }
+            Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
         }
-        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
         Assert-SafeDestinationParent -RepositoryRoot $root -Path $stage
         if ($null -ne (Get-ExistingItem $stage)) { throw "Uninstall staging path already exists: $stage" }
         New-Item -ItemType Directory -Path $stage -Confirm:$false -WhatIf:$false | Out-Null
@@ -1051,8 +1166,7 @@ function Invoke-ConfigurationUninstall {
         $journal.Add($stageRecord)
         $stageRecord.Identity = Get-ReceiptObjectIdentity $stage
 
-        foreach ($entry in $receipt.Files) {
-            if ($sharedDestinations.Contains($entry.Destination)) { continue }
+        foreach ($entry in $filesToRemove.Values) {
             $path = Join-Path $root $entry.Destination
             Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
             if ($null -eq (Get-ExistingItem $path)) { continue }
@@ -1067,7 +1181,7 @@ function Invoke-ConfigurationUninstall {
             Assert-UninstallObject -ProjectRoot $root -Path $backup -Entry $entry
             Invoke-TransactionCheckpoint -Phase 'AfterUninstallMove' -Path $path
         }
-        foreach ($entry in @($receipt.Directories | Sort-Object { $_.Destination.Length } -Descending)) {
+        foreach ($entry in $directoriesToConsider) {
             $path = Join-Path $root $entry.Destination
             Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
             if ($null -eq (Get-ExistingItem $path)) { continue }
@@ -1096,13 +1210,54 @@ function Invoke-ConfigurationUninstall {
                 throw "Uninstalled destination reappeared: $($record.Path)"
             }
         }
-        Invoke-TransactionCheckpoint -Phase 'BeforeUninstallReceipt' -Path $receipt.Path
-        Assert-SafeDestinationParent -RepositoryRoot $receiptRoot -Path $receipt.Path
-        Assert-TransactionFile -Path $receipt.Path -Expected $receipt.OriginalBytes
-        if ((Get-ReceiptObjectIdentity $receipt.Path) -cne $receiptIdentity) {
-            throw "Receipt identity changed: $($receipt.Path)"
+        if ($excludeChanged) {
+            Invoke-TransactionCheckpoint -Phase 'BeforeUninstallExclude' -Path $excludePath
+            Assert-TransactionFile -Path $excludePath -Expected $excludeOriginal
+            $lastWrite = [IO.File]::GetLastWriteTimeUtc($excludePath)
+            $stream = [IO.File]::Open($excludePath, [IO.FileMode]::Open,
+                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $excludeRecord = [pscustomobject]@{
+                Kind = 'Exclude'; Path = $excludePath; Root = $commonGitDirectory; Stream = $stream
+                Original = $excludeOriginal; Existed = $true; Expected = $null
+                LastWriteTimeUtc = $lastWrite; Modified = $false
+            }
+            $journal.Add($excludeRecord)
+            if (-not (Test-BytesEqual (Read-TransactionStream $stream) $excludeOriginal)) {
+                throw "Git exclude changed after planning: $excludePath"
+            }
+            $excludeRecord.Modified = $true
+            $stream.Position = 0
+            $stream.SetLength(0)
+            $stream.Write($excludeUpdatedBytes, 0, $excludeUpdatedBytes.Length)
+            $stream.Flush()
+            $excludeRecord.Expected = $excludeUpdatedBytes
+            if (-not (Test-BytesEqual (Read-TransactionStream $stream) $excludeUpdatedBytes)) {
+                throw "Git exclude verification failed: $excludePath"
+            }
+            $stream.Dispose()
+            $excludeRecord.Stream = $null
+            Invoke-TransactionCheckpoint -Phase 'AfterUninstallExclude' -Path $excludePath
         }
-        [IO.File]::Delete($receipt.Path)
+        foreach ($receipt in $selectedReceipts) {
+            Invoke-TransactionCheckpoint -Phase 'BeforeUninstallReceipt' -Path $receipt.Path
+            Assert-SafeDestinationParent -RepositoryRoot $receiptRoot -Path $receipt.Path
+            Assert-TransactionFile -Path $receipt.Path -Expected $receipt.OriginalBytes
+            if ((Get-ReceiptObjectIdentity $receipt.Path) -cne $receiptIdentities[$receipt.Path]) {
+                throw "Receipt identity changed: $($receipt.Path)"
+            }
+            $backup = Join-Path (Split-Path -Parent $receipt.Path) (
+                '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.uninstall'
+            )
+            if ($null -ne (Get-ExistingItem $backup)) {
+                throw "Receipt staging path already exists: $backup"
+            }
+            [IO.File]::Move($receipt.Path, $backup)
+            $journal.Add([pscustomobject]@{
+                Kind = 'ReceiptMove'; Path = $receipt.Path; Root = $receiptRoot
+                BackupPath = $backup; Original = $receipt.OriginalBytes
+                Identity = $receiptIdentities[$receipt.Path]
+            })
+        }
     }
     catch {
         $failure = $_
@@ -1131,11 +1286,24 @@ function Invoke-ConfigurationUninstall {
             Write-Warning "Uninstall committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
         }
     }
+    foreach ($record in @($journal | Where-Object Kind -eq 'ReceiptMove')) {
+        try {
+            Assert-SafeDestinationParent -RepositoryRoot $record.Root -Path $record.BackupPath
+            Assert-TransactionFile -Path $record.BackupPath -Expected $record.Original
+            if ((Get-ReceiptObjectIdentity $record.BackupPath) -cne $record.Identity) {
+                throw "Receipt backup identity changed: $($record.BackupPath)"
+            }
+            [IO.File]::Delete($record.BackupPath)
+        }
+        catch {
+            Write-Warning "Uninstall committed, but receipt backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
+        }
+    }
     try { Undo-TransactionRecord -Record $stageRecord -ProjectRoot $root }
     catch {
         Write-Warning "Uninstall committed, but staging directory cleanup failed at '$stage': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
     }
-    Write-Information -MessageData 'Uninstall completed successfully.' -InformationAction Continue
+    Write-Information -MessageData "Uninstall completed successfully for $($selectedReceipts.Count) configuration(s)." -InformationAction Continue
 }
 
 Export-ModuleMember -Function Invoke-ConfigurationPlan, Invoke-ConfigurationUninstall

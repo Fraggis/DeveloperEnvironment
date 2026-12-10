@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
 Describe 'Configuration uninstall' {
     BeforeAll {
@@ -7,10 +7,11 @@ Describe 'Configuration uninstall' {
             Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1')
+        Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
-        $script:installScript = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
-        $script:uninstallScript = Join-Path $PSScriptRoot '..\Scripts\Uninstall-Configuration.ps1'
+        $script:installScript = 'DeveloperEnvironment\Install-Configuration'
+        $script:uninstallScript = 'DeveloperEnvironment\Uninstall-Configuration'
     }
 
     BeforeEach {
@@ -202,17 +203,105 @@ Describe 'Configuration uninstall' {
 
     It 'does not modify files or receipt for WhatIf' {
         $before = Get-Snapshot $repo
+        $excludePath = Get-TestExclude $repo
+        $excludeBytes = [IO.File]::ReadAllBytes($excludePath)
         & $script:uninstallScript -ProjectPath $repo -Configuration Example -WhatIf *>&1 | Out-Null
         Get-Snapshot $repo | Should -BeExactly $before
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) |
             Should -BeExactly ([Convert]::ToBase64String($receiptBytes))
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath)) |
+            Should -BeExactly ([Convert]::ToBase64String($excludeBytes))
+    }
+
+    It 'removes duplicate owned exclude blocks but preserves unrelated user entries' {
+        $excludePath = Get-TestExclude $repo
+        $original = [IO.File]::ReadAllText($excludePath)
+        $lineEnding = if ($original.Contains("`r`n")) { "`r`n" }
+            elseif ($original.Contains("`n")) { "`n" }
+            elseif ($original.Contains("`r")) { "`r" }
+            else { "`n" }
+        $ownedBlock = [regex]::Match(
+            $original, '# DeveloperEnvironment managed exclusion:[^\r\n]*(?:\r\n|\n|\r)[^\r\n]*(?:\r\n|\n|\r)'
+        )
+        $ownedBlock.Success | Should -BeTrue
+        $userContent = "# user exclude entry${lineEnding}/user-owned${lineEnding}"
+        if ($original.Length -gt 0 -and $original -notmatch '(?:\r\n|\n|\r)$') {
+            $original += $lineEnding
+        }
+        [IO.File]::WriteAllText(
+            $excludePath, $original + $userContent + $ownedBlock.Value, [Text.UTF8Encoding]::new($false)
+        )
+
+        & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false *>&1 | Out-Null
+
+        $updated = [IO.File]::ReadAllText($excludePath)
+        $updated | Should -Match ([regex]::Escape("# user exclude entry${lineEnding}/user-owned"))
+        $updated | Should -Not -Match 'DeveloperEnvironment managed exclusion'
+        Test-Path -LiteralPath $excludePath | Should -BeTrue
+    }
+
+    It 'preserves an exclude entry owned by another linked worktree until its final uninstall' {
+        $worktree = Join-Path $caseDirectory 'linked-worktree'
+        & git -C $repo worktree add --quiet --orphan -b uninstall-linked $worktree
+        if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
+        & $script:installScript -ProjectPath $worktree -ConfigurationRoot $packageRoot `
+            -Configuration Example -Confirm:$false *>&1 | Out-Null
+        $excludePath = Get-TestExclude $repo
+        $original = [IO.File]::ReadAllText($excludePath)
+        $original | Should -Match 'DeveloperEnvironment managed exclusion'
+
+        & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false *>&1 | Out-Null
+        [IO.File]::ReadAllText($excludePath) | Should -Match 'DeveloperEnvironment managed exclusion'
+        Test-Path -LiteralPath (Join-Path $worktree 'nested\one.txt') | Should -BeTrue
+
+        & $script:uninstallScript -ProjectPath $worktree -Configuration Example -Confirm:$false *>&1 | Out-Null
+        [IO.File]::ReadAllText($excludePath) | Should -Not -Match 'DeveloperEnvironment managed exclusion'
+    }
+
+    It 'restores the exclude file when uninstall fails after destination moves' {
+        $excludePath = Get-TestExclude $repo
+        $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath))
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'injected exclude cleanup failure'
+        } -ParameterFilter { $Phase -eq 'AfterUninstallExclude' }
+
+        { & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false } |
+            Should -Throw '*injected exclude cleanup failure*'
+
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath)) | Should -BeExactly $before
+        Test-Path -LiteralPath $one | Should -BeTrue
+        Test-Path -LiteralPath $receiptPath | Should -BeTrue
+    }
+
+    It 'uninstalls all project configurations and makes a subsequent empty uninstall a no-op' {
+        $otherFiles = Join-Path $packageRoot 'other\Files'
+        New-Item -ItemType Directory -Path $otherFiles -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $otherFiles 'other.txt'), 'other')
+        [IO.File]::WriteAllText((Join-Path $packageRoot 'other\manifest.json'),
+            '{"name":"Other","description":"Other"}')
+        & $script:installScript -ProjectPath $repo -ConfigurationRoot $packageRoot `
+            -Configuration Other -Confirm:$false *>&1 | Out-Null
+        $otherDestination = Join-Path $repo 'other.txt'
+        $excludePath = Get-TestExclude $repo
+
+        & $script:uninstallScript -ProjectPath $repo -Confirm:$false *>&1 | Out-Null
+
+        Test-Path -LiteralPath $one | Should -BeFalse
+        Test-Path -LiteralPath $otherDestination | Should -BeFalse
+        @(Get-ConfigurationReceiptCatalog -ProjectRoot $repo) | Should -BeNullOrEmpty
+        [IO.File]::ReadAllText($excludePath) | Should -Not -Match 'DeveloperEnvironment managed exclusion'
+        $afterFirstUninstall = [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath))
+        & $script:uninstallScript -ProjectPath $repo -Confirm:$false *>&1 | Out-Null
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath)) |
+            Should -BeExactly $afterFirstUninstall
     }
 
     It 'honors confirmation response <Response>' -ForEach @(
         @{ Response = 'N'; Accepted = $false }
         @{ Response = 'Y'; Accepted = $true }
     ) {
-        $scriptPath = $script:uninstallScript.Replace("'", "''")
+        $modulePath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'DeveloperEnvironment.psd1').Replace("'", "''")
         $projectArgument = $repo.Replace("'", "''")
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = (Get-Process -Id $PID).Path
@@ -221,7 +310,7 @@ Describe 'Configuration uninstall' {
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
         foreach ($argument in @('-NoProfile', '-Command',
-                "& '$scriptPath' -ProjectPath '$projectArgument' -Configuration Example -Confirm")) {
+                "Import-Module '$modulePath' -ErrorAction Stop; Uninstall-Configuration -ProjectPath '$projectArgument' -Configuration Example -Confirm")) {
             $start.ArgumentList.Add($argument)
         }
         $process = [Diagnostics.Process]::Start($start)

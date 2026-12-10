@@ -36,6 +36,6 @@ Different content, incompatible methods, stale ownership data, or mismatched pro
 
 During reinstall, dependency claims no longer selected by the consumer are released in the same transaction. Their destination is removed only if no other receipt claims it. Ordinary managed files removed from a package manifest retain their existing receipt claim until uninstall.
 
-Version 2 receipts can represent single-owner installations but lack provider provenance. Before a v2 claim can be shared, the installer must verify the mapping, source bytes, installed state, and filesystem identity. If it cannot prove the mapping, sharing is refused. See [receipt compatibility](ReceiptCompatibility.md).
+Only version 4 installation receipts are supported. Each file claim records provider and source provenance; unsupported receipt versions are rejected rather than reconstructed. See [receipt format](ReceiptCompatibility.md).
 
 For manifest field definitions and path selection rules, see the [configuration manifest reference](ConfigurationManifest.md). For install and uninstall safety, see [installation and receipts](InstallationAndReceipts.md).

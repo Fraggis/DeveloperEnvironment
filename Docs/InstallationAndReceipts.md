@@ -7,7 +7,7 @@ Preview before execution:
 ```powershell
 Install-Configuration `
     -ProjectPath '<project-directory>' `
-    -ConfigurationRoot '<configuration-repository-directory>' `
+    -ConfigurationRoot '<configuration-root>' `
     -Configuration LLVM -WhatIf
 ```
 
@@ -17,9 +17,9 @@ An unowned identical copy is left unmanaged unless `-Force` is used. Adoption tr
 
 ## Receipts and transactions
 
-Receipts versions 2, 3, and 4 are supported; other versions are rejected without modification. Receipts are stored under the target worktree's Git metadata directory, including linked worktrees. They do not live in the package root. Version 3 and later entries record each consumer claim, provider package, provider-relative source path, dependency chain, deployed state, and object identity. Version 4 also records the configuration root path and filesystem identity used for the installation.
+Only receipt schema version 4 is supported. Versions 2 and 3, and all other unsupported versions, are rejected before installation state is changed; receipts are never silently reinterpreted or upgraded. Receipts are stored under the target worktree's Git metadata directory, including linked worktrees. They do not live in the package root. Version 4 entries record each consumer claim, provider package, provider-relative source path, dependency chain, deployed state, object identity, and configuration-root path and filesystem identity.
 
-Installation changes, Git's local exclude entries, and all affected receipts are journaled together. Replacements use staging and backups, identity/content checks, and rollback for handled failures. Backups are removed after commit. This does not guarantee recovery from process interruption, concurrent filesystem changes, or failed rollback; inspect reported backup paths and conflicts before retrying. Git exclusion entries are retained on uninstall because receipts do not prove exclusive ownership of them.
+Installation changes, Git's local exclude entries, and all affected receipts are journaled together. Newly managed Git exclude entries carry a tool-owned comment marker and are recorded in the corresponding v4 receipt. Shared patterns remain until the final receipt owner is removed, including owners in linked worktrees that share the same Git exclude file. Uninstall fails safely if it cannot validate linked-worktree ownership. Untagged entries, including entries created by older installations that did not record exclude ownership, are preserved because their ownership cannot be proven. Replacements use staging and backups, identity/content checks, and rollback for handled failures. Backups are removed after commit. This does not guarantee recovery from process interruption, concurrent filesystem changes, or failed rollback; inspect reported backup paths and conflicts before retrying.
 
 ### Committed backup cleanup warning
 
@@ -44,8 +44,14 @@ Uninstall-Configuration `
     -Configuration LLVM -WhatIf
 ```
 
-Before removing anything, the command validates the receipt and every present managed object's type, recorded content or link target, and filesystem identity. Missing objects are reported and skipped. Modified/replaced objects, invalid receipts, or unsafe paths stop the operation. Shared destinations are preserved while any other receipt claims them. Installer-created directories are removed only if their identities match and they are empty; pre-existing and nonempty directories remain.
+Omit `-Configuration` to uninstall every configuration recorded in that project:
+
+```powershell
+Uninstall-Configuration -ProjectPath '<project-directory>' -WhatIf
+```
+
+Before removing anything, the command validates all selected receipts and every present managed object's type, recorded content or link target, and filesystem identity. Missing objects are reported and skipped. Modified/replaced objects, invalid receipts, or unsafe paths stop the operation. Shared destinations are preserved while any remaining receipt claims them. Installer-created directories are removed only if their identities match and they are empty; pre-existing and nonempty directories remain. Omitting the configuration selects all receipts in one transaction; a project with no receipts is a safe no-op.
 
 Uninstall stages removals on the same volume so handled failures can be rolled back. Process interruption, concurrent changes, failed rollback, or post-commit cleanup failure may require manual recovery.
 
-Receipt version support and compatibility limitations are covered in [receipt compatibility](ReceiptCompatibility.md). Shared claim behavior is covered in [dependencies and shared ownership](DependenciesAndSharedOwnership.md).
+The supported receipt format is described in [receipt format](ReceiptCompatibility.md). Shared claim behavior is covered in [dependencies and shared ownership](DependenciesAndSharedOwnership.md).

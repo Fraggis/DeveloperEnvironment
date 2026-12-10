@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
 Describe 'Global configuration synchronization' {
     BeforeAll {
@@ -8,11 +8,12 @@ Describe 'Global configuration synchronization' {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
-        $script:globalScript = Join-Path $PSScriptRoot '..\Scripts\Sync-AllConfigurations.ps1'
-        $script:syncScript = Join-Path $PSScriptRoot '..\Scripts\Sync-Configuration.ps1'
-        $script:installScript = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
+        $script:globalScript = 'DeveloperEnvironment\Sync-Configuration'
+        $script:syncScript = 'DeveloperEnvironment\Sync-Configuration'
+        $script:installScript = 'DeveloperEnvironment\Install-Configuration'
         $script:policyDestination = '.github\instructions\policy.md'
         $script:settingsDestination = 'config\settings.json'
 
@@ -648,34 +649,25 @@ Describe 'Global configuration synchronization' {
             @($blocked.Conflicts.Kind) | Should -Contain 'MissingDestination'
         }
 
-        It 'blocks a legacy version <Version> receipt as unverified until a reinstall records its root' -ForEach @(
+        It 'blocks unsupported version <Version> receipts before global synchronization changes state' -ForEach @(
             @{ Version = 2 }
             @{ Version = 3 }
         ) {
             $receiptPath = Get-ConfigurationReceiptPath $one LLVM
             $legacy = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable
             $legacy.schemaVersion = $Version
-            $legacy.Remove('configurationRoot')
             $legacy.updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
-            if ($Version -lt 3) { foreach ($file in $legacy.files) { $file.Remove('provenance') } }
             [IO.File]::WriteAllText($receiptPath, ($legacy | ConvertTo-Json -Depth 10))
             $before = Get-GlobalState
 
             foreach ($direction in 'ToSource', 'ToDestinations', 'All') {
                 $blocked = Get-BlockedGlobalSync -Direction $direction
-                $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'UnverifiedConfigurationRoot')
+                $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'InvalidReceipt')
                 $conflict.Count | Should -Be 1
-                $conflict[0].Message | Should -Match "version $Version.*Reinstall"
+                $conflict[0].Message | Should -Match "Unsupported receipt schemaVersion '$Version'.*version 4 is required"
                 @($conflict[0].Projects) | Should -Be @($one)
                 Get-GlobalState | Should -BeExactly $before
             }
-            (Read-ConfigurationReceipt $receiptPath LLVM).SchemaVersion | Should -Be $Version
-
-            Install-GlobalConfiguration $one LLVM
-            $migrated = Read-ConfigurationReceipt $receiptPath LLVM
-            $migrated.SchemaVersion | Should -Be 4
-            $migrated.ConfigurationRoot.Path | Should -BeExactly ([IO.Path]::GetFullPath($packageRoot))
-            (Invoke-GlobalSync -Direction All).Status | Should -BeExactly 'Completed'
         }
 
         It 'leaves the per-project command working after a global synchronization' {

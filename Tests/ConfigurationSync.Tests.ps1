@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
 Describe 'Bidirectional configuration synchronization' {
     BeforeAll {
@@ -7,10 +7,11 @@ Describe 'Bidirectional configuration synchronization' {
             ConfigurationManifest, ConfigurationReceipt | Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
-        $script:syncScript = Join-Path $PSScriptRoot '..\Scripts\Sync-Configuration.ps1'
-        $script:installScript = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
+        $script:syncScript = 'DeveloperEnvironment\Sync-Configuration'
+        $script:installScript = 'DeveloperEnvironment\Install-Configuration'
 
         function Initialize-SyncFixture {
             param(

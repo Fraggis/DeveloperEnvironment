@@ -1,10 +1,10 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 
 function Get-ReceiptPropertyMap {
-    param($Element, [string[]]$Names, [string]$Location)
+    param($Element, [string[]]$Names, [string]$Location, [string[]]$OptionalNames = @())
 
     if ($Element.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
         throw "${Location}: expected an object."
@@ -13,7 +13,9 @@ function Get-ReceiptPropertyMap {
         [StringComparer]::Ordinal
     )
     foreach ($property in $Element.EnumerateObject()) {
-        if ($property.Name -cnotin $Names) { throw "${Location}: unknown property '$($property.Name)'." }
+        if ($property.Name -cnotin ($Names + $OptionalNames)) {
+            throw "${Location}: unknown property '$($property.Name)'."
+        }
         if ($result.ContainsKey($property.Name)) { throw "${Location}: duplicate property '$($property.Name)'." }
         $result.Add($property.Name, $property.Value)
     }
@@ -81,32 +83,49 @@ function Read-ConfigurationReceipt {
         $bytes = [IO.File]::ReadAllBytes($Path)
         $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes))
         try {
-            $rootNames = @('schemaVersion', 'configuration', 'installationId', 'updatedUtc', 'files', 'directories')
             $versionElement = [System.Text.Json.JsonElement]::new()
-            if ($document.RootElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Object -and
-                $document.RootElement.TryGetProperty('schemaVersion', [ref]$versionElement) -and
-                $versionElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Number -and
-                $versionElement.GetRawText() -ceq '4') {
-                $rootNames += 'configurationRoot'
+            if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object -or
+                -not $document.RootElement.TryGetProperty('schemaVersion', [ref]$versionElement)) {
+                throw "Receipt '$Path': missing property 'schemaVersion'."
             }
-            $root = Get-ReceiptPropertyMap $document.RootElement $rootNames "Receipt '$Path'"
-            if ($root['schemaVersion'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
-                $root['schemaVersion'].GetRawText() -cnotin @('2', '3', '4')) {
-                throw "Unsupported receipt schemaVersion '$($root['schemaVersion'].GetRawText())'; supported receipt versions are 2, 3, and 4."
+            $versionText = $versionElement.GetRawText()
+            if ($versionElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
+                $versionText -cne '4') {
+                throw "Unsupported receipt schemaVersion '$versionText'; receipt version 4 is required."
             }
-            $version = [int]$root['schemaVersion'].GetRawText()
-            $configurationRoot = $null
-            if ($version -ge 4) {
-                $originFields = Get-ReceiptPropertyMap $root['configurationRoot'] @('path', 'identity') 'configurationRoot'
-                $originPath = Get-ReceiptString $originFields 'path' 'configurationRoot'
-                if (-not [IO.Path]::IsPathFullyQualified($originPath) -or $originPath -match '[\x00-\x1f]') {
-                    throw 'configurationRoot.path: expected an absolute path.'
+            $version = 4
+            $root = Get-ReceiptPropertyMap $document.RootElement @(
+                'schemaVersion', 'configuration', 'installationId', 'updatedUtc', 'files', 'directories',
+                'configurationRoot'
+            ) "Receipt '$Path'" @('excludePatterns')
+            $originFields = Get-ReceiptPropertyMap $root['configurationRoot'] @('path', 'identity') 'configurationRoot'
+            $originPath = Get-ReceiptString $originFields 'path' 'configurationRoot'
+            if (-not [IO.Path]::IsPathFullyQualified($originPath) -or $originPath -match '[\x00-\x1f]') {
+                throw 'configurationRoot.path: expected an absolute path.'
+            }
+            $originIdentity = Get-ReceiptString $originFields 'identity' 'configurationRoot'
+            if ($originIdentity -cnotmatch '^[0-9a-f]{40}$') {
+                throw 'configurationRoot.identity: invalid object identity.'
+            }
+            $configurationRoot = [pscustomobject]@{ Path = $originPath; Identity = $originIdentity }
+            $excludePatterns = [Collections.Generic.List[string]]::new()
+            if ($root.ContainsKey('excludePatterns')) {
+                if ($root['excludePatterns'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+                    throw 'excludePatterns: expected an array.'
                 }
-                $originIdentity = Get-ReceiptString $originFields 'identity' 'configurationRoot'
-                if ($originIdentity -cnotmatch '^[0-9a-f]{40}$') {
-                    throw 'configurationRoot.identity: invalid object identity.'
+                foreach ($patternElement in $root['excludePatterns'].EnumerateArray()) {
+                    if ($patternElement.ValueKind -ne [System.Text.Json.JsonValueKind]::String) {
+                        throw 'excludePatterns: entries must be strings.'
+                    }
+                    $pattern = $patternElement.GetString()
+                    if ([string]::IsNullOrWhiteSpace($pattern) -or $pattern -match '[\r\n\x00]') {
+                        throw 'excludePatterns: entries must be nonblank single-line patterns.'
+                    }
+                    if ($excludePatterns.Contains($pattern)) {
+                        throw "excludePatterns: duplicate pattern '$pattern'."
+                    }
+                    $excludePatterns.Add($pattern)
                 }
-                $configurationRoot = [pscustomobject]@{ Path = $originPath; Identity = $originIdentity }
             }
             $name = Get-ReceiptString $root 'configuration' 'receipt'
             if (-not [string]::IsNullOrEmpty($Configuration) -and
@@ -135,11 +154,7 @@ function Read-ConfigurationReceipt {
             $index = 0
             foreach ($entry in $root['files'].EnumerateArray()) {
                 $location = "files[$index]"
-                $names = if ($version -eq 2) {
-                    @('destination', 'type', 'state', 'identity')
-                } else {
-                    @('destination', 'type', 'state', 'identity', 'provenance')
-                }
+                $names = @('destination', 'type', 'state', 'identity', 'provenance')
                 $fields = Get-ReceiptPropertyMap $entry $names $location
                 $destination = ConvertTo-ReceiptRelativePath (Get-ReceiptString $fields 'destination' $location) "$location.destination"
                 if (-not $seen.Add($destination)) { throw "$location.destination: duplicate path '$destination'." }
@@ -156,13 +171,11 @@ function Read-ConfigurationReceipt {
                 else { throw "$location.type: unsupported object type '$type'." }
                 $identity = Get-ReceiptString $fields 'identity' $location
                 if ($identity -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
-                $provenance = @()
-                if ($version -ge 3) {
-                    if ($fields['provenance'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
-                        throw "$location.provenance: expected an array."
-                    }
-                    $parsedProvenance = [Collections.Generic.List[object]]::new()
-                    foreach ($sourceEntry in $fields['provenance'].EnumerateArray()) {
+                if ($fields['provenance'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+                    throw "$location.provenance: expected an array."
+                }
+                $parsedProvenance = [Collections.Generic.List[object]]::new()
+                foreach ($sourceEntry in $fields['provenance'].EnumerateArray()) {
                         $sourceFields = Get-ReceiptPropertyMap $sourceEntry @(
                             'provider', 'source', 'dependencyChains'
                         ) "$location.provenance"
@@ -197,14 +210,11 @@ function Read-ConfigurationReceipt {
                             SourceRelativePath = $source
                             DependencyChains = $parsedChains.ToArray()
                         })
-                    }
-                    if ($parsedProvenance.Count -eq 0) {
-                        $parsedProvenance.Add([pscustomobject]@{
-                            ProviderPackage = $null; SourceRelativePath = $null; DependencyChains = @()
-                        })
-                    }
-                    $provenance = $parsedProvenance.ToArray()
                 }
+                if ($parsedProvenance.Count -eq 0) {
+                    throw "$location.provenance: expected at least one provider."
+                }
+                $provenance = $parsedProvenance.ToArray()
                 $files.Add([pscustomobject]@{
                     Destination = $destination; Type = $type; State = $state; Identity = $identity
                     Provenance = $provenance
@@ -236,6 +246,7 @@ function Read-ConfigurationReceipt {
                 Path = $Path; OriginalBytes = $bytes; SchemaVersion = $version
                 Configuration = $name; InstallationId = $id; ConfigurationRoot = $configurationRoot
                 UpdatedUtc = $timestamp; Files = $files.ToArray(); Directories = $directories.ToArray()
+                ExcludePatterns = $excludePatterns.ToArray()
             }
         }
         finally { $document.Dispose() }
@@ -278,14 +289,12 @@ function Assert-ConfigurationReceiptState {
             }
         }
         else { throw "Receipt conflict: invalid object type at $path" }
-        if ($Receipt.SchemaVersion -ge 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $entry.Identity) {
+        if ((Get-ReceiptObjectIdentity -Path $path) -cne $entry.Identity) {
             throw "Receipt conflict: installed object identity has changed: $path"
         }
     }
     foreach ($directory in $Receipt.Directories) {
-        $relative = ConvertTo-ReceiptRelativePath $(if ($Receipt.SchemaVersion -ge 2) {
-            $directory.Destination
-        } else { $directory }) 'receipt directory'
+        $relative = ConvertTo-ReceiptRelativePath $directory.Destination 'receipt directory'
         $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
         if (-not (Test-PathIsWithinDirectory -ParentPath $root -ChildPath $path)) {
             throw "Receipt directory escapes the project: $relative"
@@ -347,8 +356,7 @@ function Get-ConfigurationReceiptCatalog {
         if ($claims.Count -lt 2) { continue }
         $first = $claims[0]
         foreach ($claim in $claims | Select-Object -Skip 1) {
-            if ($first.Receipt.SchemaVersion -lt 3 -or $claim.Receipt.SchemaVersion -lt 3 -or
-                $first.File.Type -cne $claim.File.Type -or $first.File.State -cne $claim.File.State -or
+            if ($first.File.Type -cne $claim.File.Type -or $first.File.State -cne $claim.File.State -or
                 $first.File.Identity -cne $claim.File.Identity -or
                 @($first.File.Provenance | Where-Object ProviderPackage).Count -eq 0 -or
                 @($claim.File.Provenance | Where-Object ProviderPackage).Count -eq 0) {
@@ -457,7 +465,6 @@ function Add-ConfigurationRootOrigin {
     [CmdletBinding()]
     param([Parameter(Mandatory)][Collections.Specialized.OrderedDictionary]$Data, [Parameter(Mandatory)]$Receipt)
 
-    if ($Receipt.SchemaVersion -lt 4) { return }
     $Data.Insert(3, 'configurationRoot', [ordered]@{
         path = $Receipt.ConfigurationRoot.Path
         identity = $Receipt.ConfigurationRoot.Identity

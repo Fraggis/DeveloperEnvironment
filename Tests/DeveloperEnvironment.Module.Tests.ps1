@@ -1,23 +1,22 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
-Describe 'DeveloperEnvironment module packaging' {
+Describe 'DeveloperEnvironment module packaging and public interface' {
     BeforeAll {
         Get-Module DeveloperEnvironment, ConfigurationExecution, ConfigurationPlan,
             ConfigurationManifest, ConfigurationReceipt, ConfigurationSync |
-            Remove-Module -Force
+            Remove-Module -Force -ErrorAction SilentlyContinue
         $script:sourceRoot = Split-Path -Parent $PSScriptRoot
         $script:stageParent = Join-Path $TestDrive 'curated-package-output'
-        $script:stagedModuleRoot = Join-Path $script:stageParent 'DeveloperEnvironment'
-        $script:packageBuilder = Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1'
-        $script:stagedModuleRoot = & $script:packageBuilder -OutputDirectory $script:stageParent
+        $script:stagedModuleRoot = & (Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1') `
+            -OutputDirectory $script:stageParent
         $script:manifestPath = Join-Path $script:stagedModuleRoot 'DeveloperEnvironment.psd1'
-        $script:wrapperDirectory = Join-Path $script:stagedModuleRoot 'Scripts'
         $script:expectedCommands = @(
             'Install-Configuration'
             'Sync-Configuration'
-            'Sync-AllConfigurations'
             'Uninstall-Configuration'
         )
+        $script:previousPSModulePath = $env:PSModulePath
+        $env:PSModulePath = $script:stageParent + [IO.Path]::PathSeparator + $env:PSModulePath
     }
 
     AfterAll {
@@ -25,15 +24,14 @@ Describe 'DeveloperEnvironment module packaging' {
         Get-Module ConfigurationExecution, ConfigurationPlan, ConfigurationManifest,
             ConfigurationReceipt, ConfigurationSync |
             Remove-Module -Force -ErrorAction SilentlyContinue
+        $env:PSModulePath = $script:previousPSModulePath
     }
 
-    It 'passes Test-ModuleManifest and imports from a different caller directory' {
+    It 'validates the manifest and imports by module name from an unrelated directory' {
         $manifest = Test-ModuleManifest -Path $script:manifestPath -ErrorAction Stop
         $manifest.Name | Should -BeExactly 'DeveloperEnvironment'
         $manifest.Version | Should -Be ([version]'1.0.0')
-        $manifest.Guid | Should -Be ([guid]'a4d66c80-9f4b-4c8d-92a1-0f170e9fcfa7')
-        $manifest.PowerShellVersion | Should -Be ([version]'7.1')
-        $manifest.Description | Should -Match 'configuration packages'
+        $manifest.PowerShellVersion | Should -Be ([version]'7.7.1')
         $manifest.ExportedFunctions.Keys | Sort-Object |
             Should -Be ($script:expectedCommands | Sort-Object)
 
@@ -41,16 +39,15 @@ Describe 'DeveloperEnvironment module packaging' {
         New-Item -ItemType Directory -Path $callerDirectory -Force | Out-Null
         Push-Location $callerDirectory
         try {
-            $script:module = Import-Module $script:manifestPath -Force -PassThru -ErrorAction Stop
+            $script:module = Import-Module DeveloperEnvironment -Force -PassThru -ErrorAction Stop
         }
         finally {
             Pop-Location
         }
-
         $script:module.Path | Should -BeExactly (Join-Path $script:stagedModuleRoot 'DeveloperEnvironment.psm1')
     }
 
-    It 'contains only curated runtime and user-documentation files' {
+    It 'contains only curated module runtime files and user documentation' {
         $expected = @(
             'DeveloperEnvironment.psd1'
             'DeveloperEnvironment.psm1'
@@ -60,11 +57,7 @@ Describe 'DeveloperEnvironment module packaging' {
             'Modules\ConfigurationPlan.psm1'
             'Modules\ConfigurationReceipt.psm1'
             'Modules\ConfigurationSync.psm1'
-            'Scripts\Install-Configuration.ps1'
             'Scripts\InstallerSafety.ps1'
-            'Scripts\Sync-AllConfigurations.ps1'
-            'Scripts\Sync-Configuration.ps1'
-            'Scripts\Uninstall-Configuration.ps1'
             'Docs\CommandReference.md'
             'Docs\ConfigurationManifest.md'
             'Docs\DependenciesAndSharedOwnership.md'
@@ -80,98 +73,177 @@ Describe 'DeveloperEnvironment module packaging' {
         )
         $actual | Should -Be ($expected | Sort-Object)
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Tests') | Should -BeFalse
-        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot '.git') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Build') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Install-Configuration.ps1') |
+            Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Sync-AllConfigurations.ps1') |
+            Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Docs\Development.md') | Should -BeFalse
-        { & $script:packageBuilder -OutputDirectory $script:stageParent } |
+        { & (Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1') -OutputDirectory $script:stageParent } |
             Should -Throw '*Package destination already exists*'
-        { & $script:packageBuilder -OutputDirectory (Join-Path $script:sourceRoot 'package-output') } |
+        { & (Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1') `
+                -OutputDirectory (Join-Path $script:sourceRoot 'package-output') } |
             Should -Throw '*outside the repository*'
         Test-Path -LiteralPath (Join-Path $script:sourceRoot 'package-output') | Should -BeFalse
+        $packageText = Get-ChildItem -LiteralPath $script:stagedModuleRoot -File -Recurse |
+            ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw } | Out-String
+        $privacyPatterns = @(
+            '(?i)[A-Z]:\\(?:Users|Development|Projects|Source|Repos|Work|Temp|Desktop|Documents)\\[^\s"''<>]+'
+            '\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9.$_-]+'
+            '(?i)/(?:home|Users)/[A-Za-z0-9._-]+/'
+            '(?i)gh[pousr]_[A-Za-z0-9]{20,}'
+            '(?i)AKIA[0-9A-Z]{16}'
+            '(?i)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'
+            '(?i)Authorization:\s*Bearer\s+\S+'
+        )
+        foreach ($pattern in $privacyPatterns) {
+            $packageText | Should -Not -Match $pattern
+        }
     }
 
-    It 'exports only the four public commands and no implementation helpers' {
+    It 'exports exactly the intended commands and isolates the sync parameter sets' {
         @($script:module.ExportedFunctions.Keys | Sort-Object) |
             Should -Be ($script:expectedCommands | Sort-Object)
         @(Get-Command -Module DeveloperEnvironment).Name | Sort-Object |
             Should -Be ($script:expectedCommands | Sort-Object)
         $script:module.ExportedAliases.Count | Should -Be 0
         $script:module.ExportedCmdlets.Count | Should -Be 0
-        Get-Command -Name New-ConfigurationPlan -Module DeveloperEnvironment -ErrorAction SilentlyContinue |
+        Get-Command Sync-AllConfigurations -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Get-Command New-ConfigurationPlan -Module DeveloperEnvironment -ErrorAction SilentlyContinue |
             Should -BeNullOrEmpty
-        Get-Command -Name Invoke-ConfigurationPlan -Module DeveloperEnvironment -ErrorAction SilentlyContinue |
+        Get-Command Invoke-ConfigurationGlobalSync -Module DeveloperEnvironment -ErrorAction SilentlyContinue |
             Should -BeNullOrEmpty
-        Get-Command -Name Invoke-ConfigurationGlobalSync -Module DeveloperEnvironment -ErrorAction SilentlyContinue |
-            Should -BeNullOrEmpty
-        foreach ($implementationCommand in @(
-            'New-ConfigurationPlan'
-            'Invoke-ConfigurationPlan'
-            'Invoke-ConfigurationSync'
-            'Invoke-ConfigurationGlobalSync'
-            'Invoke-ConfigurationUninstall'
-        )) {
-            Get-Command -Name $implementationCommand -ErrorAction SilentlyContinue |
-                Should -BeNullOrEmpty
-        }
+        (Get-Command Sync-Configuration).ParameterSets.Name | Should -Be @('Project', 'Global')
+        $projectSet = (Get-Command Sync-Configuration).ParameterSets |
+            Where-Object Name -eq 'Project'
+        $globalSet = (Get-Command Sync-Configuration).ParameterSets |
+            Where-Object Name -eq 'Global'
+        ($projectSet.Parameters | Where-Object Name -eq 'ProjectPath').Position | Should -Be 0
+        ($projectSet.Parameters | Where-Object Name -eq 'ConfigurationRoot').Position | Should -Be 1
+        ($projectSet.Parameters | Where-Object Name -eq 'Configuration').Position | Should -Be 2
+        ($globalSet.Parameters | Where-Object Name -eq 'ConfigurationRoot').Position | Should -Be 0
+        ($globalSet.Parameters | Where-Object Name -eq 'ProjectSearchPath').Position | Should -Be 1
+        $projectSet.Parameters.Name | Should -Not -Contain 'Direction'
+        $globalSet.Parameters.Name | Should -Not -Contain 'ProjectPath'
+        { Sync-Configuration -ProjectPath '<project>' -ConfigurationRoot '<root>' `
+                -Configuration Example -ProjectSearchPath '<search>' } |
+            Should -Throw '*parameter set*'
     }
 
-    It 'provides detailed comment-based help, parameter documentation, and examples for every command' {
+    It 'provides help and examples for every exported command' {
         $requiredParameters = @{
-            'Install-Configuration' = @('ProjectPath', 'ConfigurationRoot', 'Configuration', 'Force', 'WhatIf', 'Confirm')
-            'Sync-Configuration' = @('ProjectPath', 'ConfigurationRoot', 'Configuration', 'WhatIf', 'Confirm')
-            'Sync-AllConfigurations' = @(
-                'ConfigurationRoot', 'ProjectSearchPath', 'ExcludePath', 'Direction', 'PassThru', 'WhatIf', 'Confirm'
-            )
-            'Uninstall-Configuration' = @('ProjectPath', 'Configuration', 'WhatIf', 'Confirm')
-        }
-
-        foreach ($commandName in $script:expectedCommands) {
-            $help = Get-Help -Name $commandName -Full
-            $detailedHelp = Get-Help -Name $commandName -Detailed
-            $exampleHelp = Get-Help -Name $commandName -Examples
-            $renderedHelp = $help | Out-String
-            $help.Synopsis | Should -Not -BeNullOrEmpty
-            $help.Description.Text | Should -Not -BeNullOrEmpty
-            $help.Description.Text | Should -Match '__AllParameterSets'
-            $detailedHelp.Synopsis | Should -Not -BeNullOrEmpty
-            $help.Examples.Example.Count | Should -BeGreaterThan 0
-            $exampleHelp.Examples.Example.Count | Should -BeGreaterThan 0
-            $renderedHelp | Should -Match 'https://github\.com/Fraggis/DeveloperEnvironment/blob/main/Docs/'
-            $renderedHelp | Should -Not -Match '\.\./Docs/'
-            $documentedParameters = @($help.Parameters.Parameter.Name)
-            foreach ($parameterName in $requiredParameters[$commandName]) {
-                $documentedParameters | Should -Contain $parameterName
-                $parameterHelp = @($help.Parameters.Parameter | Where-Object Name -eq $parameterName)
-                $parameterHelp.Count | Should -Be 1
-                $parameterHelp[0].Description.Text | Should -Not -BeNullOrEmpty
+            'Install-Configuration' = @{
+                ProjectPath = 'worktree root'
+                ConfigurationRoot = 'configuration packages'
+                Configuration = 'Tab completion'
+                Force = 'regular file'
+            }
+            'Sync-Configuration' = @{
+                ProjectPath = 'selects project scope'
+                ConfigurationRoot = 'filesystem identity'
+                Configuration = 'bidirectional'
+                ProjectSearchPath = 'linked worktrees'
+                ExcludePath = 'omitted'
+                Direction = 'ToSource'
+                PassThru = 'structured'
+            }
+            'Uninstall-Configuration' = @{
+                ProjectPath = 'worktree root'
+                Configuration = 'Omit this parameter'
             }
         }
-
-        $syncOutputType = (Get-Command Sync-AllConfigurations -Module DeveloperEnvironment).OutputType.Name
-        $syncOutputType | Should -Contain 'System.Management.Automation.PSObject'
-        $wrapperHelp = Get-Help -Name (Join-Path $script:wrapperDirectory 'Install-Configuration.ps1') -Full
-        $wrapperHelp.Synopsis | Should -Not -BeNullOrEmpty
-        $wrapperHelp.Examples.Example.Count | Should -BeGreaterThan 0
-        ($wrapperHelp | Out-String) | Should -Match 'https://github\.com/Fraggis/DeveloperEnvironment/blob/main/Docs/'
-        foreach ($scriptName in @(
-            'Install-Configuration.ps1'
-            'Sync-Configuration.ps1'
-            'Sync-AllConfigurations.ps1'
-            'Uninstall-Configuration.ps1'
-        )) {
-            $scriptHelp = Get-Help -Name (Join-Path $script:wrapperDirectory $scriptName) -Full
-            $scriptHelp.Synopsis | Should -Not -BeNullOrEmpty
-            $scriptHelp.Examples.Example.Count | Should -BeGreaterThan 0
-            ($scriptHelp | Out-String) | Should -Match 'https://github\.com/Fraggis/DeveloperEnvironment/blob/main/Docs/'
+        $expectedHelpDetails = @{
+            'Install-Configuration' = @(
+                'dependency graph', 'destination', 'transaction', 'symbolic links', 'schema version 4'
+            )
+            'Sync-Configuration' = @(
+                'Project parameter set', 'Global parameter set', 'bidirectionally',
+                'conflict', 'structured plan/result'
+            )
+            'Uninstall-Configuration' = @(
+                'all configurations', 'shared claims', 'transaction', 'package repository is not required'
+            )
         }
+        foreach ($commandName in $script:expectedCommands) {
+            $help = Get-Help -Name $commandName -Full
+            $renderedHelp = $help | Out-String
+            $normalizedHelp = $renderedHelp -replace '\s+', ' '
+            $help.Synopsis | Should -Not -BeNullOrEmpty
+            $help.Description.Text | Should -Not -BeNullOrEmpty
+            $help.Examples.Example.Count | Should -BeGreaterThan 0
+            $normalizedHelp | Should -Match 'https://github\.com/Fraggis/DeveloperEnvironment/blob/main/Docs/'
+            foreach ($detail in $expectedHelpDetails[$commandName]) {
+                $normalizedHelp | Should -Match ([regex]::Escape($detail))
+            }
+            foreach ($parameterName in $requiredParameters[$commandName].Keys) {
+                @($help.Parameters.Parameter.Name) | Should -Contain $parameterName
+                $parameterHelp = @($help.Parameters.Parameter |
+                    Where-Object Name -eq $parameterName)[0]
+                (($parameterHelp.Description.Text -join ' ') -replace '\s+', ' ') |
+                    Should -Match ([regex]::Escape($requiredParameters[$commandName][$parameterName]))
+            }
+        }
+        (Get-Help Sync-Configuration -Full | Out-String) | Should -Not -Match 'Sync-AllConfigurations'
+        ((Get-Help Uninstall-Configuration -Full | Out-String) -replace '\s+', ' ') |
+            Should -Match 'Omit this parameter to uninstall all configurations'
     }
 
-    It 'runs all public operations after import and keeps WhatIf non-mutating' {
+    It 'completes install names from the bound root and uninstall names from project receipts' {
+        if (-not $IsWindows) {
+            Set-ItResult -Skipped -Because 'Receipt-backed completion requires Windows filesystem identities.'
+            return
+        }
+        $caseRoot = Join-Path $TestDrive 'completion-context'
+        $project = Join-Path $caseRoot 'project'
+        $firstRoot = Join-Path $caseRoot 'first-configurations'
+        $secondRoot = Join-Path $caseRoot 'second-configurations'
+        $firstPackage = Join-Path $firstRoot 'example'
+        $secondPackage = Join-Path $secondRoot 'other'
+        New-Item -ItemType Directory -Path (Join-Path $firstPackage 'Files') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $secondPackage 'Files') -Force | Out-Null
+        New-Item -ItemType Directory -Path $project -Force | Out-Null
+        & git init --quiet -- $project
+        if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+        [IO.File]::WriteAllText((Join-Path $firstPackage 'Files\settings.json'), '{}')
+        [IO.File]::WriteAllText((Join-Path $firstPackage 'manifest.json'), '{"name":"Example","description":"Example"}')
+        [IO.File]::WriteAllText((Join-Path $secondPackage 'Files\other.json'), '{}')
+        [IO.File]::WriteAllText((Join-Path $secondPackage 'manifest.json'), '{"name":"Other","description":"Other"}')
+
+        $before = Get-ChildItem -LiteralPath $project -Force -Recurse | Measure-Object | Select-Object -ExpandProperty Count
+        $line = "Install-Configuration -ProjectPath '$project' -ConfigurationRoot '$firstRoot' -Configuration Ex"
+        $installMatches = [Management.Automation.CommandCompletion]::CompleteInput(
+            $line, $line.Length, [hashtable]@{}
+        ).CompletionMatches
+        @($installMatches.CompletionText) | Should -Contain 'Example'
+        @($installMatches.CompletionText) | Should -Not -Contain 'Other'
+        $missingRoot = Join-Path $caseRoot 'missing'
+        $line = "Install-Configuration -ConfigurationRoot '$missingRoot' -Configuration E"
+        $missingMatches = [Management.Automation.CommandCompletion]::CompleteInput(
+            $line, $line.Length, [hashtable]@{}
+        ).CompletionMatches
+        @($missingMatches) | Should -BeNullOrEmpty
+        $after = Get-ChildItem -LiteralPath $project -Force -Recurse | Measure-Object | Select-Object -ExpandProperty Count
+        $after | Should -Be $before
+
+        Install-Configuration -ProjectPath $project -ConfigurationRoot $firstRoot `
+            -Configuration Example -Confirm:$false 6>$null
+        $line = "Uninstall-Configuration -ProjectPath '$project' -Configuration Ex"
+        $uninstallMatches = [Management.Automation.CommandCompletion]::CompleteInput(
+            $line, $line.Length, [hashtable]@{}
+        ).CompletionMatches
+        @($uninstallMatches.CompletionText) | Should -Be @('Example')
+        $line = "Uninstall-Configuration -ProjectPath '$caseRoot' -Configuration E"
+        $invalidMatches = [Management.Automation.CommandCompletion]::CompleteInput(
+            $line, $line.Length, [hashtable]@{}
+        ).CompletionMatches
+        @($invalidMatches) | Should -BeNullOrEmpty
+    }
+
+    It 'runs installed public commands from the staged package' {
         if (-not $IsWindows) {
             Set-ItResult -Skipped -Because 'Configuration operations require Windows filesystem identities.'
             return
         }
-
         $caseRoot = Join-Path $TestDrive 'module invocation with spaces'
         $project = Join-Path $caseRoot 'project'
         $configurationRoot = Join-Path $caseRoot 'packages'
@@ -188,33 +260,23 @@ Describe 'DeveloperEnvironment module packaging' {
         )
         $destination = Join-Path $project 'settings.json'
 
-        Install-Configuration -ProjectPath $project -ConfigurationRoot $configurationRoot `
-            -Configuration Example -WhatIf -Confirm:$false 6>$null
+        Install-Configuration $project $configurationRoot Example -WhatIf -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeFalse
-
-        $installWrapper = Join-Path $script:wrapperDirectory 'Install-Configuration.ps1'
-        & $installWrapper -ProjectPath $project -ConfigurationRoot $configurationRoot `
-            -Configuration Example -Confirm:$false 6>$null
+        Install-Configuration $project $configurationRoot Example -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeTrue
-
-        $syncWrapper = Join-Path $script:wrapperDirectory 'Sync-Configuration.ps1'
-        & $syncWrapper -ProjectPath $project -ConfigurationRoot $configurationRoot `
-            -Configuration Example -WhatIf -Confirm:$false 6>$null
-        $globalWrapper = Join-Path $script:wrapperDirectory 'Sync-AllConfigurations.ps1'
-        $globalResult = & $globalWrapper -ConfigurationRoot $configurationRoot `
+        Sync-Configuration $project $configurationRoot Example -WhatIf -Confirm:$false 6>$null
+        $globalResult = Sync-Configuration -ConfigurationRoot $configurationRoot `
             -ProjectSearchPath @($project) -WhatIf -PassThru -Confirm:$false 6>$null
         $globalResult.Status | Should -Be 'NoChanges'
-
-        $uninstallWrapper = Join-Path $script:wrapperDirectory 'Uninstall-Configuration.ps1'
-        & $uninstallWrapper -ProjectPath $project -Configuration Example -WhatIf -Confirm:$false 6>$null
+        Uninstall-Configuration -ProjectPath $project -WhatIf -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeTrue
-        & $uninstallWrapper -ProjectPath $project -Configuration Example -Confirm:$false 6>$null
+        Uninstall-Configuration -ProjectPath $project -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeFalse
     }
 
     It 'removes cleanly without retaining public commands or implementation modules' {
         Remove-Module DeveloperEnvironment -Force
-        Get-Command -Module DeveloperEnvironment -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Get-Module DeveloperEnvironment | Should -BeNullOrEmpty
         Get-Module ConfigurationExecution, ConfigurationPlan, ConfigurationManifest,
             ConfigurationReceipt, ConfigurationSync |
             Should -BeNullOrEmpty

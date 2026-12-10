@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+#Requires -Version 7.7.1
 
 Describe 'Configuration receipt validation' {
     BeforeAll {
@@ -10,7 +10,7 @@ Describe 'Configuration receipt validation' {
             param([string]$Configuration, [string[]]$Directories)
 
             $receipt = @{
-                schemaVersion = 2
+                schemaVersion = 4
                 configuration = $Configuration
                 installationId = [guid]::NewGuid().ToString('D')
                 updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
@@ -18,6 +18,8 @@ Describe 'Configuration receipt validation' {
                 directories = @($Directories | ForEach-Object {
                     @{ destination = $_; identity = ('a' * 40) }
                 })
+                configurationRoot = @{ path = $script:caseDirectory; identity = ('b' * 40) }
+                excludePatterns = @()
             }
             $path = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration $Configuration
             [IO.File]::WriteAllText($path, ($receipt | ConvertTo-Json -Depth 6))
@@ -31,14 +33,17 @@ Describe 'Configuration receipt validation' {
         $script:receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration 'Example'
         New-Item -ItemType Directory -Path (Split-Path -Parent $receiptPath) -Force | Out-Null
         $script:receipt = @{
-            schemaVersion = 2
+            schemaVersion = 4
             configuration = 'Example'
             installationId = [guid]::NewGuid().ToString('D')
             updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
             files = @(@{
                 destination = 'nested/file.txt'; type = 'Copy'; state = ('a' * 64); identity = ('b' * 40)
+                provenance = @(@{ provider = 'Example'; source = 'nested/file.txt'; dependencyChains = @(,@('Example')) })
             })
             directories = @(@{ destination = 'nested'; identity = ('c' * 40) })
+            configurationRoot = [ordered]@{ path = $script:caseDirectory; identity = ('d' * 40) }
+            excludePatterns = @()
         }
     }
 
@@ -95,11 +100,13 @@ Describe 'Configuration receipt validation' {
     }
 
     It 'rejects duplicate JSON properties' {
-        [IO.File]::WriteAllText($receiptPath, '{"schemaVersion":2,"schemaVersion":2}')
+        [IO.File]::WriteAllText($receiptPath, '{"schemaVersion":4,"schemaVersion":4}')
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*duplicate property*'
     }
 
     It 'clearly rejects unsupported receipt versions without modifying them' -ForEach @(
+        @{ Version = 2 }
+        @{ Version = 3 }
         @{ Version = 5 }
         @{ Version = 99 }
     ) {
@@ -107,7 +114,7 @@ Describe 'Configuration receipt validation' {
         $json = $receipt | ConvertTo-Json -Depth 6
         [IO.File]::WriteAllText($receiptPath, $json)
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } |
-            Should -Throw "*Unsupported receipt schemaVersion '$Version'*"
+            Should -Throw "*Unsupported receipt schemaVersion '$Version'*version 4 is required*"
         [IO.File]::ReadAllText($receiptPath) | Should -BeExactly $json
     }
 
@@ -129,13 +136,11 @@ Describe 'Configuration receipt validation' {
 
         It 'rejects <Case>' -ForEach @(
             @{ Case = 'a version 4 receipt without a configuration root'; Change = 'missing' }
-            @{ Case = 'a configuration root in a version 3 receipt'; Change = 'v3' }
             @{ Case = 'an invalid configuration root identity'; Change = 'identity' }
             @{ Case = 'a relative configuration root path'; Change = 'relative' }
         ) {
             switch ($Change) {
                 'missing' { $receipt.Remove('configurationRoot') }
-                'v3' { $receipt.schemaVersion = 3 }
                 'identity' { $receipt.configurationRoot.identity = 'not-an-identity' }
                 'relative' { $receipt.configurationRoot.path = 'relative\root' }
             }
@@ -195,9 +200,9 @@ Describe 'Configuration receipt validation' {
     }
 
     It 'rejects duplicate paths using Windows case and separator semantics' {
-        $receipt.files += @{
-            destination = 'NESTED\FILE.TXT'; type = 'Copy'; state = ('b' * 64); identity = ('d' * 40)
-        }
+        $duplicate = $receipt.files[0].Clone()
+        $duplicate.destination = 'NESTED\FILE.TXT'
+        $receipt.files += $duplicate
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*duplicate path*'
     }
@@ -220,17 +225,18 @@ Describe 'Configuration receipt validation' {
         Get-ReceiptObjectIdentity -Path $repo | Should -Not -BeExactly $directoryIdentity
     }
 
-    It 'rejects a replacement object with identical contents in a version 2 receipt' {
+    It 'rejects a replacement object with identical contents in a version 4 receipt' {
         if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Object identity is Windows-specific.'; return }
         $file = Join-Path $repo 'file.txt'
         $replacement = Join-Path $repo 'replacement.txt'
         [IO.File]::WriteAllText($file, 'identical')
         [IO.File]::WriteAllText($replacement, 'identical')
-        $receipt.schemaVersion = 2
+        $receipt.schemaVersion = 4
         $receipt.files = @(@{
             destination = 'file.txt'; type = 'Copy'
             state = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
             identity = Get-ReceiptObjectIdentity -Path $file
+            provenance = @(@{ provider = 'Example'; source = 'file.txt'; dependencyChains = @(,@('Example')) })
         })
         $receipt.directories = @()
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
@@ -280,7 +286,17 @@ Describe 'Configuration receipt validation' {
         $link = Join-Path $repo 'link.txt'
         $target = Join-Path $caseDirectory 'missing-target'
         Initialize-TestSymbolicLinkFixture -Path $link -Target $target
-        $receipt.files = @(@{ destination = 'link.txt'; type = 'SymbolicLink'; state = $target })
+        $receipt.files = @(@{
+            destination = 'link.txt'
+            type = 'SymbolicLink'
+            state = $target
+            identity = Get-ReceiptObjectIdentity -Path $link
+            provenance = @(@{
+                provider = 'Example'
+                source = 'link-source.txt'
+                dependencyChains = @(,@('Example'))
+            })
+        })
         $receipt.directories = @()
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         $parsed = Read-ConfigurationReceipt -Path $receiptPath -Configuration Example

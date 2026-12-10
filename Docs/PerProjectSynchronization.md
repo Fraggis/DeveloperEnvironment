@@ -5,7 +5,7 @@
 ```powershell
 Sync-Configuration `
     -ProjectPath '<project-directory>' `
-    -ConfigurationRoot '<configuration-repository-directory>' `
+    -ConfigurationRoot '<configuration-root>' `
     -Configuration LLVM -WhatIf
 ```
 
@@ -25,7 +25,7 @@ The receipt's per-file SHA-256 state is the common baseline. For baseline `B`, s
 
 No timestamps or automatic merge are used. Dependency files resolve to their recorded provider package and source-relative path. A shared source is processed once; all affected receipt baselines are updated transactionally.
 
-The command supports version 2, 3, and 4 receipts. Version 3 and later provenance identifies dependency providers; v2 single-owner receipts can synchronize but have no such provenance. Synchronization preserves the receipt schema version. Other receipt versions are rejected.
+The command supports version 4 receipts only. Version 2, version 3, and other unsupported receipt versions are rejected before files or receipts are changed. Synchronization preserves v4 provider provenance, configuration-root identity, and receipt ownership metadata.
 
 ## Safety and errors
 
@@ -33,4 +33,4 @@ The command supports version 2, 3, and 4 receipts. Version 3 and later provenanc
 
 Symbolic-link-managed files and unsafe reparse-point paths are unsupported. The command validates filesystem identities and refuses externally modified or replaced objects. Concurrent changes, process interruption, and failed rollback can require manual recovery; backups are retained/reported rather than silently discarded.
 
-See [receipt compatibility](ReceiptCompatibility.md) for version requirements, [installation and receipts](InstallationAndReceipts.md) for ownership, and [global synchronization](GlobalSynchronization.md) for coordinating all installations.
+See [receipt format](ReceiptCompatibility.md) for version requirements, [installation and receipts](InstallationAndReceipts.md) for ownership, and [global synchronization](GlobalSynchronization.md) for coordinating all installations.
