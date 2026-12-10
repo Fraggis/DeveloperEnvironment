@@ -1,10 +1,9 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationPlan.psm1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
-$script:committedBackupCleanup = @{}
 
 function Invoke-TransactionCheckpoint {
     param([string]$Phase, [string]$Path)
@@ -89,39 +88,6 @@ function Assert-CommittedBackupIdentity {
             throw 'Backup or installed object identity changed; refusing cleanup.'
         }
     }
-}
-
-function Remove-CommittedInstallationBackup {
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
-    param([Parameter(Mandatory)][guid]$Token)
-
-    $ErrorActionPreference = 'Stop'
-    $key = $Token.ToString('N')
-    if (-not $script:committedBackupCleanup.ContainsKey($key)) {
-        throw 'Unknown cleanup token. Backups without a confirmed commit must be inspected manually.'
-    }
-    $cleanup = $script:committedBackupCleanup[$key]
-    Assert-SafeDestinationParent -RepositoryRoot $cleanup.ProjectRoot -Path $cleanup.DestinationPath
-    Assert-TransactionFile -Path $cleanup.BackupPath -Expected $cleanup.Original
-    Assert-CommittedBackupIdentity $cleanup
-    if ($cleanup.InstallMode -eq 'Copy') {
-        Assert-TransactionFile -Path $cleanup.DestinationPath -Expected $cleanup.InstalledBytes
-    }
-    else {
-        Assert-TransactionLink -Path $cleanup.DestinationPath -Target $cleanup.SourcePath
-    }
-    if (-not $PSCmdlet.ShouldProcess($cleanup.BackupPath, 'Remove committed installation backup')) { return }
-    Assert-SafeDestinationParent -RepositoryRoot $cleanup.ProjectRoot -Path $cleanup.DestinationPath
-    Assert-TransactionFile -Path $cleanup.BackupPath -Expected $cleanup.Original
-    Assert-CommittedBackupIdentity $cleanup
-    if ($cleanup.InstallMode -eq 'Copy') {
-        Assert-TransactionFile -Path $cleanup.DestinationPath -Expected $cleanup.InstalledBytes
-    }
-    else {
-        Assert-TransactionLink -Path $cleanup.DestinationPath -Target $cleanup.SourcePath
-    }
-    [IO.File]::Delete($cleanup.BackupPath)
-    $script:committedBackupCleanup.Remove($key)
 }
 
 function Undo-TransactionRecord {
@@ -956,26 +922,19 @@ function Invoke-ConfigurationPlan {
         }
         catch {
             if ($null -ne $record.PSObject.Properties['Receipt']) {
-                $token = [guid]::NewGuid()
-                $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
-                    ProjectRoot = $record.Root; BackupPath = $record.BackupPath
-                    DestinationPath = $record.Path; Original = $record.Original
-                    InstallMode = 'Copy'; InstalledBytes = $record.InstalledBytes; SourcePath = $null
-                    BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
-                }
-                Write-Warning "Installation committed, but receipt backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
+                $quotedBackup = "'" + $record.BackupPath.Replace("'", "''") + "'"
+                Write-Warning "Installation committed, but receipt backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) The active receipt is '$($record.Path)'. Verify it is valid JSON and describes the committed configuration; do not restore this backup over it. If it is only a stale backup, preview manual cleanup with Remove-Item -LiteralPath $quotedBackup -WhatIf, then remove only that backup after review. If uncertain, preserve it for inspection." -WarningAction Continue
                 continue
             }
             $entry = @($Plan.Entries | Where-Object DestinationPath -eq $record.Path)[0]
-            $token = [guid]::NewGuid()
-            $script:committedBackupCleanup[$token.ToString('N')] = [pscustomobject]@{
-                ProjectRoot = $Plan.ProjectRoot; BackupPath = $record.BackupPath
-                DestinationPath = $record.Path; Original = $record.Original
-                InstallMode = $entry.InstallMode; InstalledBytes = $entry.SourceBytes
-                SourcePath = $entry.SourcePath
-                BackupIdentity = $record.Identity; InstalledIdentity = $installedIdentity
+            $quotedBackup = "'" + $record.BackupPath.Replace("'", "''") + "'"
+            $verification = if ($entry.InstallMode -eq 'Copy') {
+                "compare Get-FileHash for source '$($entry.SourcePath)' and destination '$($record.Path)'"
             }
-            Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) In this PowerShell session, import '$PSCommandPath' and retry with Remove-CommittedInstallationBackup -Token $token; after restarting, inspect the backup manually." -WarningAction Continue
+            else {
+                "verify that '$($record.Path)' is a symbolic link to '$($entry.SourcePath)'"
+            }
+            Write-Warning "Installation committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Verify the active destination and receipt are correct ($verification); do not restore this backup over the destination. If it is only a stale backup, preview manual cleanup with Remove-Item -LiteralPath $quotedBackup -WhatIf, then remove only that backup after review. If uncertain, preserve it for inspection." -WarningAction Continue
         }
     }
     foreach ($record in @($journal | Where-Object {
@@ -1037,9 +996,6 @@ function Invoke-ConfigurationUninstall {
         throw "Expected one receipt for configuration '$Configuration'; found $($receiptMatches.Count)."
     }
     $receipt = $receiptMatches[0]
-    if ($receipt.SchemaVersion -lt 2) {
-        throw "Receipt '$($receipt.Path)' lacks object identity and cannot authorize uninstall. Inspect it manually."
-    }
     $sharedDestinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $receipt.Files) {
         foreach ($otherReceipt in $catalog) {
@@ -1182,4 +1138,4 @@ function Invoke-ConfigurationUninstall {
     Write-Information -MessageData 'Uninstall completed successfully.' -InformationAction Continue
 }
 
-Export-ModuleMember -Function Invoke-ConfigurationPlan, Remove-CommittedInstallationBackup, Invoke-ConfigurationUninstall
+Export-ModuleMember -Function Invoke-ConfigurationPlan, Invoke-ConfigurationUninstall

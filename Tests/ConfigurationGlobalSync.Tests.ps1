@@ -1,7 +1,8 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 
 Describe 'Global configuration synchronization' {
     BeforeAll {
+        Get-Module DeveloperEnvironment | Remove-Module -Force
         Get-Module ConfigurationSync, ConfigurationExecution, ConfigurationPlan,
             ConfigurationManifest, ConfigurationReceipt | Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force

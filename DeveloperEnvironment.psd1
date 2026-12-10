@@ -1,0 +1,24 @@
+@{
+    RootModule = 'DeveloperEnvironment.psm1'
+    ModuleVersion = '1.0.0'
+    GUID = 'a4d66c80-9f4b-4c8d-92a1-0f170e9fcfa7'
+    PowerShellVersion = '7.1'
+    Description = 'Installs manifest-driven configuration packages into Windows Git worktrees, safely synchronizes receipt-owned files with their sources, and uninstalls validated installations.'
+    CompatiblePSEditions = @('Core')
+    FunctionsToExport = @(
+        'Install-Configuration'
+        'Sync-Configuration'
+        'Sync-AllConfigurations'
+        'Uninstall-Configuration'
+    )
+    CmdletsToExport = @()
+    VariablesToExport = @()
+    AliasesToExport = @()
+    PrivateData = @{
+        PSData = @{
+            Tags = @('PowerShell', 'Configuration', 'Development', 'Installer', 'Synchronization')
+            ProjectUri = 'https://github.com/Fraggis/DeveloperEnvironment'
+            ReleaseNotes = 'Initial public module packaging. Install, per-project synchronization, global synchronization, and receipt-based uninstall are provided.'
+        }
+    }
+}

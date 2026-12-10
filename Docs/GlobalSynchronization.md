@@ -1,0 +1,52 @@
+# Global synchronization
+
+`Sync-AllConfigurations` discovers installations associated with one configuration root and coordinates their source, destination, and receipt changes in one plan and transaction.
+
+```powershell
+Sync-AllConfigurations `
+    -ConfigurationRoot '<configuration-repository-directory>' `
+    -ProjectSearchPath '<projects-directory>' `
+    -Direction ToSource -WhatIf -PassThru
+```
+
+The operation requires version 4 receipts. Configuration-root identity, not package name, determines participation. A blocking conflict prevents all mutations, regardless of `-WhatIf`. There is no `-Force`.
+
+## Discovery
+
+Receipts are stored in Git metadata, so discovery recursively searches `ProjectSearchPath` for Git worktrees. It also checks repositories containing a search path and includes linked worktrees registered with discovered repositories. Git metadata directories are not projects. Symbolic links and junctions below a search path are not traversed. A search path that is itself a reparse point is rejected.
+
+`ExcludePath` omits directories below search roots from traversal. Exclusions and skipped paths are reported, and `Discovery.Complete` is false when discovery was limited. Registered linked worktrees may still be included through Git even when beneath an excluded path. Discovery failures, unreadable metadata, and relevant missing linked worktrees block the operation; installations are not silently skipped.
+
+The `Discovery` result describes searched and excluded paths, links not traversed, inspected repositories, and repositories without installations.
+
+## Configuration-root provenance
+
+Version 4 receipts record `configurationRoot.path` and `configurationRoot.identity`. Identity matching governs participation:
+
+- Same identity at a different path is accepted as a rename/move within the same volume and reported as a note.
+- Different identity is a `ForeignConfigurationRoot` conflict, even if the package name matches. Copying a root, moving it to another volume, or deleting and cloning it at the same path changes identity.
+- Version 2 or 3 receipts produce `UnverifiedConfigurationRoot`; their origin is never inferred.
+
+See [receipt compatibility](ReceiptCompatibility.md) for supported versions and limitations.
+
+## Directions
+
+| Direction | Behavior |
+|---|---|
+| `ToSource` (default) | Collects destination edits into package sources. One changed destination, or multiple destinations changed to identical content, may contribute. Divergent destination changes or an independent source change can conflict. Project files are not changed. |
+| `ToDestinations` | Distributes changed package sources only to destinations still matching their receipt baseline. It never writes sources. A locally changed destination with an unchanged source is preserved and reported as `LocallyModified`; when the source also changed, it conflicts. |
+| `All` | Evaluates collection first, then distribution from the collected result in one plan. A collection conflict prevents distribution from being evaluated. |
+
+For all directions, shared physical destinations are written once and claims are updated together. Logical source paths include the provider package and source-relative path. Files are compared by hash, not timestamp. Sources from providers that would diverge cause a conflict.
+
+## Conflicts and result
+
+Examples of blocking conflicts include invalid or unsupported receipts, unverified or foreign roots, unresolved packages, ambiguous worktree paths, discovery errors, stale/remapped claims, missing or unsafe sources, modified/replaced destinations, divergent changes, and duplicate filesystem identities. Symbolic-link-managed files and selected-but-not-installed destinations are reported as not synchronized.
+
+With `-PassThru`, the command returns an object with `Status`, `Discovery`, `Projects`, `Collection`, `Distribution`, `BaselineUpdates`, `Conflicts`, `NotSynchronized`, `Notes`, `Failure`, and `Summary`. Planned outcomes and executed outcomes are distinct: a change is `Updated` only after commit. The summary keeps planned and executed counts separate.
+
+A blocked plan throws `GlobalSynchronizationBlocked` and includes the full result in the error's `TargetObject`. Handled execution failure throws `GlobalSynchronizationFailed`; failed rollback throws `GlobalSynchronizationRollbackFailed`. The result records original/rollback errors, affected paths, staging and backup information, and recovery guidance.
+
+One shared journal covers package sources, project destinations, and receipts. Operations revalidate objects before writing and receipts are committed after file changes. Handled failures roll back in reverse order. Atomicity across processes and volumes is not guaranteed.
+
+The per-project alternative is documented in [per-project synchronization](PerProjectSynchronization.md). Ownership and receipt rules are in [installation and receipts](InstallationAndReceipts.md).

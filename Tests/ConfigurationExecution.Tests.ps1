@@ -1,7 +1,8 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 
 Describe 'Configuration execution' {
     BeforeAll {
+        Get-Module DeveloperEnvironment | Remove-Module -Force
         # Unload the whole chain so a stale ConfigurationManifest from an earlier session cannot be reused.
         Get-Module ConfigurationExecution, ConfigurationPlan, ConfigurationManifest, ConfigurationReceipt |
             Remove-Module -Force
@@ -350,7 +351,7 @@ Describe 'Configuration execution' {
         [IO.Directory]::GetLastWriteTimeUtc($repo) | Should -Be $timestamp
     }
 
-    It 'warns and preserves the backup when cleanup fails after commit' {
+    It 'documents and validates manual cleanup after a committed installation backup warning' {
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
             throw 'injected cleanup failure'
@@ -361,30 +362,27 @@ Describe 'Configuration execution' {
         ($warnings -join ' ') | Should -Match 'committed.*backup cleanup failed'
         $backups = @(Get-ChildItem -LiteralPath $repo -Filter '.developer-environment-*.backup')
         $backups.Count | Should -Be 1
-        [IO.File]::ReadAllText($backups[0].FullName) | Should -BeExactly 'original'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
-        $tokenMatch = [regex]::Match(($warnings -join ' '), '-Token ([0-9a-f-]{36})')
-        $tokenMatch.Success | Should -BeTrue
-        $token = [guid]$tokenMatch.Groups[1].Value
-        Remove-CommittedInstallationBackup -Token $token -WhatIf
+        ($warnings -join ' ') | Should -Match 'do not restore this backup'
+        ($warnings -join ' ') | Should -Match 'Remove-Item -LiteralPath .* -WhatIf'
+        $source = Join-Path $package 'one.txt'
+        $destination = Join-Path $repo 'existing.txt'
+        (Get-FileHash -LiteralPath $source).Hash | Should -BeExactly (Get-FileHash -LiteralPath $destination).Hash
+        [IO.File]::ReadAllText($backups[0].FullName) | Should -BeExactly 'original'
+        Remove-Item -LiteralPath $backups[0].FullName -WhatIf
         Test-Path -LiteralPath $backups[0].FullName | Should -BeTrue
         [IO.File]::WriteAllText((Join-Path $repo 'existing.txt'), 'unexpected change')
-        { Remove-CommittedInstallationBackup -Token $token -Confirm:$false } | Should -Throw '*changed unexpectedly*'
-        [IO.File]::ReadAllText($backups[0].FullName) | Should -BeExactly 'original'
+        (Get-FileHash -LiteralPath $source).Hash | Should -Not -BeExactly (Get-FileHash -LiteralPath $destination).Hash
+        Test-Path -LiteralPath $backups[0].FullName | Should -BeTrue
         [IO.File]::WriteAllText((Join-Path $repo 'existing.txt'), 'new one')
-        [IO.File]::WriteAllText($backups[0].FullName, 'unexpected backup')
-        { Remove-CommittedInstallationBackup -Token $token -Confirm:$false } | Should -Throw '*changed unexpectedly*'
-        [IO.File]::WriteAllText($backups[0].FullName, 'original')
-        Remove-CommittedInstallationBackup -Token $token -Confirm:$false
+        (Get-FileHash -LiteralPath $source).Hash | Should -BeExactly (Get-FileHash -LiteralPath $destination).Hash
+        Remove-Item -LiteralPath $backups[0].FullName -Force
         Test-Path -LiteralPath $backups[0].FullName | Should -BeFalse
-        { Remove-CommittedInstallationBackup -Token $token -Confirm:$false } | Should -Throw '*Unknown cleanup token*'
-    }
-
-    It 'rejects an unknown committed-backup token without modifying user files' {
-        $before = Get-Snapshot $repo
-        { Remove-CommittedInstallationBackup -Token ([guid]::NewGuid()) -Confirm:$false } |
-            Should -Throw '*Unknown cleanup token*'
-        Get-Snapshot $repo | Should -BeExactly $before
+        if (Test-Path -LiteralPath $backups[0].FullName) {
+            Remove-Item -LiteralPath $backups[0].FullName -Force
+        }
+        Test-Path -LiteralPath $destination | Should -BeTrue
+        [IO.File]::ReadAllText($destination) | Should -BeExactly 'new one'
     }
 
     It 'reports the original and rollback failures without overwriting the remaining file' {
@@ -1008,7 +1006,7 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
     }
 
-    It 'preserves a committed receipt backup and allows a verified cleanup retry' {
+    It 'preserves a committed receipt backup and documents safe manual cleanup' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
@@ -1024,11 +1022,20 @@ Describe 'Configuration execution' {
         $backup = @(Get-ChildItem -LiteralPath $script:receiptDirectory -Filter '*.backup')
         $backup.Count | Should -Be 1
         ($warnings -join ' ') | Should -Match 'committed.*receipt backup cleanup failed'
-        $tokenMatch = [regex]::Match(($warnings -join ' '), '-Token ([0-9a-f-]{36})')
-        $tokenMatch.Success | Should -BeTrue
-        Remove-CommittedInstallationBackup -Token ([guid]$tokenMatch.Groups[1].Value) -Confirm:$false
+        ($warnings -join ' ') | Should -Match 'do not restore this backup'
+        ($warnings -join ' ') | Should -Match 'Remove-Item -LiteralPath .* -WhatIf'
+        $receipt = Read-ConfigurationReceipt -Path $receiptPath -Configuration Example
+        $receipt.SchemaVersion | Should -Be 4
+        { Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $repo } | Should -Not -Throw
+        Remove-Item -LiteralPath $backup[0].FullName -WhatIf
+        Test-Path -LiteralPath $backup[0].FullName | Should -BeTrue
+        Remove-Item -LiteralPath $backup[0].FullName -Force
         Test-Path -LiteralPath $backup[0].FullName | Should -BeFalse
-        { Assert-ConfigurationReceiptState (Read-ConfigurationReceipt $receiptPath Example) $repo } | Should -Not -Throw
+        if (Test-Path -LiteralPath $backup[0].FullName) {
+            Remove-Item -LiteralPath $backup[0].FullName -Force
+        }
+        { Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt $receiptPath Example) `
+                -ProjectRoot $repo } | Should -Not -Throw
     }
 
     It 'does not delete an unexpected same-content object during rollback' {

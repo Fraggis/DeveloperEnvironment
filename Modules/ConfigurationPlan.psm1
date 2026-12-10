@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
@@ -65,9 +65,6 @@ function New-ConfigurationPlan {
     if ($receipt.Count -gt 1) { throw "Ambiguous receipts for configuration '$($manifest.Name)'." }
     $receipt = if ($receipt.Count -eq 1) { $receipt[0] } else { $null }
     if ($null -ne $receipt) {
-        if ($receipt.SchemaVersion -lt 2) {
-            throw "Receipt '$($receipt.Path)' lacks object identity and cannot authorize an update. Inspect it manually."
-        }
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
     }
     $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration $manifest.Name
@@ -162,9 +159,6 @@ function New-ConfigurationPlan {
                     }
                     $candidateProvenance = $candidateFile.Provenance
                     if ($candidateReceipt.SchemaVersion -lt 3) {
-                        if ($candidateReceipt.SchemaVersion -lt 2) {
-                            throw "Destination '$($file.Destination)' is claimed by a version 1 receipt without object identity."
-                        }
                         $legacyClosure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
                             -Configuration $candidateReceipt.Configuration
                         $candidateProvenance = @($legacyClosure.Files | Where-Object {

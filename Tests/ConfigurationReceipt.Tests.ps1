@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 
 Describe 'Configuration receipt validation' {
     BeforeAll {
@@ -31,12 +31,14 @@ Describe 'Configuration receipt validation' {
         $script:receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration 'Example'
         New-Item -ItemType Directory -Path (Split-Path -Parent $receiptPath) -Force | Out-Null
         $script:receipt = @{
-            schemaVersion = 1
+            schemaVersion = 2
             configuration = 'Example'
             installationId = [guid]::NewGuid().ToString('D')
             updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
-            files = @(@{ destination = 'nested/file.txt'; type = 'Copy'; state = ('a' * 64) })
-            directories = @('nested')
+            files = @(@{
+                destination = 'nested/file.txt'; type = 'Copy'; state = ('a' * 64); identity = ('b' * 40)
+            })
+            directories = @(@{ destination = 'nested'; identity = ('c' * 40) })
         }
     }
 
@@ -56,7 +58,7 @@ Describe 'Configuration receipt validation' {
         $result.InstallationId | Should -BeExactly $receipt.installationId
         $result.Files[0].Destination | Should -BeExactly (Join-Path 'nested' 'file.txt')
         $result.Files[0].State | Should -BeExactly ('a' * 64)
-        $result.Directories | Should -Contain 'nested'
+        $result.Directories[0].Destination | Should -BeExactly 'nested'
         [Convert]::ToBase64String($result.OriginalBytes) |
             Should -BeExactly ([Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)))
     }
@@ -80,7 +82,7 @@ Describe 'Configuration receipt validation' {
             'hash' { $receipt.files[0].state = 'not-a-hash' }
             'path' { $receipt.files[0].destination = '../outside' }
             'duplicate' { $receipt.files += $receipt.files[0] }
-            'ancestor' { $receipt.directories += 'nested/file.txt/child' }
+            'ancestor' { $receipt.directories += @{ destination = 'nested/file.txt/child'; identity = ('d' * 40) } }
             'name' { $receipt.configuration = 'Other' }
             'time' { $receipt.updatedUtc = 'yesterday' }
         }
@@ -93,8 +95,20 @@ Describe 'Configuration receipt validation' {
     }
 
     It 'rejects duplicate JSON properties' {
-        [IO.File]::WriteAllText($receiptPath, '{"schemaVersion":1,"schemaVersion":1}')
+        [IO.File]::WriteAllText($receiptPath, '{"schemaVersion":2,"schemaVersion":2}')
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*duplicate property*'
+    }
+
+    It 'clearly rejects unsupported receipt versions without modifying them' -ForEach @(
+        @{ Version = 5 }
+        @{ Version = 99 }
+    ) {
+        $receipt.schemaVersion = $Version
+        $json = $receipt | ConvertTo-Json -Depth 6
+        [IO.File]::WriteAllText($receiptPath, $json)
+        { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } |
+            Should -Throw "*Unsupported receipt schemaVersion '$Version'*"
+        [IO.File]::ReadAllText($receiptPath) | Should -BeExactly $json
     }
 
     Context 'Version 4 configuration root' {
@@ -181,7 +195,9 @@ Describe 'Configuration receipt validation' {
     }
 
     It 'rejects duplicate paths using Windows case and separator semantics' {
-        $receipt.files += @{ destination = 'NESTED\FILE.TXT'; type = 'Copy'; state = ('b' * 64) }
+        $receipt.files += @{
+            destination = 'NESTED\FILE.TXT'; type = 'Copy'; state = ('b' * 64); identity = ('d' * 40)
+        }
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*duplicate path*'
     }
@@ -231,6 +247,8 @@ Describe 'Configuration receipt validation' {
         $file = Join-Path $directory 'file.txt'
         [IO.File]::WriteAllText($file, 'installed')
         $receipt.files[0].state = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        $receipt.files[0].identity = Get-ReceiptObjectIdentity -Path $file
+        $receipt.directories[0].identity = Get-ReceiptObjectIdentity -Path $directory
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         $parsed = Read-ConfigurationReceipt -Path $receiptPath -Configuration Example
         { Assert-ConfigurationReceiptState -Receipt $parsed -ProjectRoot $repo } | Should -Not -Throw

@@ -1,7 +1,8 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 
 Describe 'Manifest-declared configuration dependencies' {
     BeforeAll {
+        Get-Module DeveloperEnvironment | Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationPlan.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force

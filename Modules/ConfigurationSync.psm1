@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
@@ -231,12 +231,6 @@ function Get-ConfigurationSyncPlan {
             $entries.Add($entry)
             continue
         }
-        if ($receipt.SchemaVersion -lt 2) {
-            $entry.Action = 'Unsupported'
-            $entry.Reason = 'The receipt has no recorded filesystem identity; reinstall to create a version 2 receipt.'
-            $entries.Add($entry)
-            continue
-        }
         if ($receiptEntry.Type -ceq 'SymbolicLink' -or $file.InstallMode -ceq 'SymbolicLink') {
             if ((Get-ReceiptObjectIdentity -Path $projectFile) -cne $receiptEntry.Identity) {
                 throw "Receipt conflict: installed object identity has changed: $projectFile"
@@ -383,22 +377,16 @@ function Get-ConfigurationSyncPlan {
             if ($null -eq $projectItem) {
                 $entry.Reason = 'The project file is missing (deletion conflict); no file was recreated.'
             }
-            elseif ($receipt.SchemaVersion -ge 2 -and
-                (Get-ReceiptObjectIdentity -Path $projectFile) -cne $receiptEntry.Identity) {
+            elseif ((Get-ReceiptObjectIdentity -Path $projectFile) -cne $receiptEntry.Identity) {
                 throw "Receipt conflict: installed object identity has changed: $projectFile"
             }
             elseif ($receiptEntry.Type -ceq 'SymbolicLink') {
                 $entry.Action = 'Unsupported'
                 $entry.Reason = 'Symbolic-link-managed files are not supported for bidirectional synchronization.'
             }
-            elseif ($receipt.SchemaVersion -ge 2 -and
-                ($projectItem.PSIsContainer -or
-                    ($projectItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            elseif ($projectItem.PSIsContainer -or
+                ($projectItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 $entry.Reason = 'The managed project path is not a regular file; it was preserved.'
-            }
-            elseif ($receipt.SchemaVersion -lt 2) {
-                $entry.Action = 'Unsupported'
-                $entry.Reason = 'The receipt has no recorded filesystem identity.'
             }
             $entries.Add($entry)
         }
@@ -1161,12 +1149,8 @@ function Find-GlobalSyncInstallation {
                 Add-GlobalSyncDiscoveryIssue $state 'InvalidReceipt' "${label}: $($_.Exception.Message)" @($projectRoot)
                 continue
             }
-            if ($receipt.SchemaVersion -lt 2) {
-                Add-GlobalSyncDiscoveryIssue $state 'UnsupportedReceipt' "$label is version 1 and has no recorded filesystem identities; reinstall it before global synchronization." @($projectRoot)
-                continue
-            }
             if ($receipt.SchemaVersion -lt 4) {
-                Add-GlobalSyncDiscoveryIssue $state 'UnverifiedConfigurationRoot' "$label is version $($receipt.SchemaVersion) and does not record which configuration root created the installation, so it cannot be verified to belong to '$ConfigurationRoot'. Reinstall the configuration with Install-Configuration.ps1 from the configuration root it belongs to, then retry." @($projectRoot)
+                Add-GlobalSyncDiscoveryIssue $state 'UnverifiedConfigurationRoot' "$label is version $($receipt.SchemaVersion) and does not record which configuration root created the installation, so it cannot be verified to belong to '$ConfigurationRoot'. Reinstall the configuration from the configuration root it belongs to, then retry." @($projectRoot)
                 continue
             }
             $origin = $receipt.ConfigurationRoot

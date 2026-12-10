@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 Set-StrictMode -Version Latest
 
 function Get-ManifestExistingItem {

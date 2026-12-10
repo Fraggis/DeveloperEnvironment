@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
@@ -91,8 +91,8 @@ function Read-ConfigurationReceipt {
             }
             $root = Get-ReceiptPropertyMap $document.RootElement $rootNames "Receipt '$Path'"
             if ($root['schemaVersion'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
-                $root['schemaVersion'].GetRawText() -cnotin @('1', '2', '3', '4')) {
-                throw 'schemaVersion must be the supported integer 1, 2, 3, or 4.'
+                $root['schemaVersion'].GetRawText() -cnotin @('2', '3', '4')) {
+                throw "Unsupported receipt schemaVersion '$($root['schemaVersion'].GetRawText())'; supported receipt versions are 2, 3, and 4."
             }
             $version = [int]$root['schemaVersion'].GetRawText()
             $configurationRoot = $null
@@ -135,7 +135,7 @@ function Read-ConfigurationReceipt {
             $index = 0
             foreach ($entry in $root['files'].EnumerateArray()) {
                 $location = "files[$index]"
-                $names = if ($version -eq 1) { @('destination', 'type', 'state') } elseif ($version -eq 2) {
+                $names = if ($version -eq 2) {
                     @('destination', 'type', 'state', 'identity')
                 } else {
                     @('destination', 'type', 'state', 'identity', 'provenance')
@@ -154,11 +154,8 @@ function Read-ConfigurationReceipt {
                     }
                 }
                 else { throw "$location.type: unsupported object type '$type'." }
-                $identity = if ($version -ge 2) {
-                    $value = Get-ReceiptString $fields 'identity' $location
-                    if ($value -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
-                    $value
-                } else { $null }
+                $identity = Get-ReceiptString $fields 'identity' $location
+                if ($identity -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
                 $provenance = @()
                 if ($version -ge 3) {
                     if ($fields['provenance'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
@@ -218,20 +215,11 @@ function Read-ConfigurationReceipt {
             $index = 0
             foreach ($entry in $root['directories'].EnumerateArray()) {
                 $location = "directories[$index]"
-                if ($version -eq 1) {
-                    if ($entry.ValueKind -ne [System.Text.Json.JsonValueKind]::String) {
-                        throw "${location}: expected a string."
-                    }
-                    $directory = ConvertTo-ReceiptRelativePath $entry.GetString() $location
-                    $value = $directory
-                }
-                else {
-                    $fields = Get-ReceiptPropertyMap $entry @('destination', 'identity') $location
-                    $directory = ConvertTo-ReceiptRelativePath (Get-ReceiptString $fields 'destination' $location) "$location.destination"
-                    $identity = Get-ReceiptString $fields 'identity' $location
-                    if ($identity -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
-                    $value = [pscustomobject]@{ Destination = $directory; Identity = $identity }
-                }
+                $fields = Get-ReceiptPropertyMap $entry @('destination', 'identity') $location
+                $directory = ConvertTo-ReceiptRelativePath (Get-ReceiptString $fields 'destination' $location) "$location.destination"
+                $identity = Get-ReceiptString $fields 'identity' $location
+                if ($identity -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
+                $value = [pscustomobject]@{ Destination = $directory; Identity = $identity }
                 if (-not $seen.Add($directory)) { throw "directories[$index]: duplicate path '$directory'." }
                 $directories.Add($value)
                 $index++
@@ -309,7 +297,7 @@ function Assert-ConfigurationReceiptState {
             ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Receipt conflict: installed directory is missing or unsafe: $path"
         }
-        if ($Receipt.SchemaVersion -ge 2 -and (Get-ReceiptObjectIdentity -Path $path) -cne $directory.Identity) {
+        if ((Get-ReceiptObjectIdentity -Path $path) -cne $directory.Identity) {
             throw "Receipt conflict: installed directory identity has changed: $path"
         }
     }
@@ -369,9 +357,7 @@ function Get-ConfigurationReceiptCatalog {
         }
     }
     foreach ($receipt in $receipts) {
-        $directories = @($receipt.Directories | ForEach-Object {
-            if ($receipt.SchemaVersion -eq 1) { $_ } else { $_.Destination }
-        })
+        $directories = @($receipt.Directories | ForEach-Object { $_.Destination })
         Assert-ReceiptOwnershipAvailable -Catalog $receipts.ToArray() `
             -Destinations @($receipt.Files | ForEach-Object { $_.Destination }) `
             -Directories $directories -Configuration $receipt.Configuration -AllowSharedFiles
@@ -504,7 +490,7 @@ function Assert-ReceiptOwnershipAvailable {
                 }
             }
             foreach ($directory in $receipt.Directories) {
-                $path = if ($receipt.SchemaVersion -eq 1) { $directory } else { $directory.Destination }
+                $path = $directory.Destination
                 if ([string]::Equals($destination, $path, $comparison) -or
                     $path.StartsWith("$destination$separator", $comparison)) {
                     throw "Receipt ownership conflict: '$destination' overlaps a directory owned by configuration '$($receipt.Configuration)' at '$path'."
@@ -519,7 +505,7 @@ function Assert-ReceiptOwnershipAvailable {
                 }
             }
             foreach ($ownedDirectory in $receipt.Directories) {
-                $path = if ($receipt.SchemaVersion -eq 1) { $ownedDirectory } else { $ownedDirectory.Destination }
+                $path = $ownedDirectory.Destination
                 if ([string]::Equals($directory, $path, $comparison)) {
                     throw "Receipt ownership conflict: directory '$directory' is already owned by configuration '$($receipt.Configuration)'."
                 }

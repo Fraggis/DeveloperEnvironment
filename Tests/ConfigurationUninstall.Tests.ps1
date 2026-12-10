@@ -1,7 +1,8 @@
-#Requires -Version 7.0
+#Requires -Version 7.1
 
 Describe 'Configuration uninstall' {
     BeforeAll {
+        Get-Module DeveloperEnvironment | Remove-Module -Force
         Get-Module ConfigurationExecution, ConfigurationPlan, ConfigurationManifest, ConfigurationReceipt |
             Remove-Module -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
