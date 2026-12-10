@@ -117,7 +117,9 @@ function Sync-Configuration {
 
     .PARAMETER Configuration
     Configuration name recorded by the project receipt. Required in project scope; project
-    synchronization remains bidirectional and has no Direction option.
+    synchronization remains bidirectional and has no Direction option. Tab completion selects
+    synchronizable installations using the bound ProjectPath and ConfigurationRoot. Global scope
+    discovers installations automatically and has no Configuration selector.
 
     .PARAMETER ProjectSearchPath
     One or more existing directories recursively searched for Git worktrees. This parameter selects
@@ -326,6 +328,59 @@ Register-ArgumentCompleter -CommandName Uninstall-Configuration -ParameterName C
                 [Management.Automation.CompletionResultType]::ParameterValue, $receipt.Configuration
             )
         }
+    }
+}
+
+Register-ArgumentCompleter -CommandName Sync-Configuration -ParameterName Configuration -ScriptBlock {
+    param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
+
+    foreach ($globalParameter in @('ProjectSearchPath', 'ExcludePath', 'Direction', 'PassThru')) {
+        if ($fakeBoundParameters.ContainsKey($globalParameter)) { return }
+    }
+    foreach ($contextParameter in @('ProjectPath', 'ConfigurationRoot')) {
+        if (-not $fakeBoundParameters.ContainsKey($contextParameter)) { return }
+        $contextPath = [string]$fakeBoundParameters[$contextParameter]
+        if ([string]::IsNullOrWhiteSpace($contextPath) -or
+            -not (Test-Path -LiteralPath $contextPath -PathType Container)) { return }
+    }
+    $projectPath = Convert-Path -LiteralPath ([string]$fakeBoundParameters['ProjectPath'])
+    $configurationRoot = Convert-Path -LiteralPath ([string]$fakeBoundParameters['ConfigurationRoot'])
+    try {
+        $gitRoot = @(& git -C $projectPath rev-parse --show-toplevel 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $gitRoot.Count -ne 1 -or [string]::IsNullOrWhiteSpace($gitRoot[0])) {
+            return
+        }
+        $projectRoot = [IO.Path]::GetFullPath($gitRoot[0])
+        $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $configurationRoot
+        $receipts = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot)
+    }
+    catch {
+        if ($_.Exception.Message -match '^(Configuration root|Invalid receipt|Receipt |Unexpected item in receipt directory|Receipt ownership conflict)') {
+            return
+        }
+        throw
+    }
+    foreach ($receipt in $receipts | Sort-Object Configuration) {
+        if (-not $receipt.Configuration.StartsWith([string]$wordToComplete, [StringComparison]::OrdinalIgnoreCase) -or
+            $receipt.ConfigurationRoot.Identity -cne $origin.identity) { continue }
+        try {
+            $plan = Get-ConfigurationSyncPlan -ProjectPath $projectRoot `
+                -ConfigurationRoot $configurationRoot -Configuration $receipt.Configuration
+        }
+        catch {
+            if ($_.Exception.Message -match '^(Configuration |ConfigurationRoot|Package |Invalid configuration manifest|Receipt |Provider |Dependency destination conflict|Destination |A shared receipt)') {
+                continue
+            }
+            throw
+        }
+        if (@($plan.Entries | Where-Object Action -eq 'Conflict').Count -gt 0 -or
+            @($plan.Entries | Where-Object Action -in @('Unchanged', 'ToProject', 'ToSource')).Count -eq 0) {
+            continue
+        }
+        [Management.Automation.CompletionResult]::new(
+            $receipt.Configuration, $receipt.Configuration,
+            [Management.Automation.CompletionResultType]::ParameterValue, $receipt.Configuration
+        )
     }
 }
 

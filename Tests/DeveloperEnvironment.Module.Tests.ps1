@@ -239,6 +239,103 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         @($invalidMatches) | Should -BeNullOrEmpty
     }
 
+    It 'completes only synchronizable project installations using bound sync context without modifying state' {
+        if (-not $IsWindows) {
+            Set-ItResult -Skipped -Because 'Receipt-backed completion requires Windows filesystem identities.'
+            return
+        }
+        $caseRoot = Join-Path $TestDrive 'sync completion with spaces'
+        $project = Join-Path $caseRoot 'project'
+        $configurationRoot = Join-Path $caseRoot 'configurations'
+        $foreignRoot = Join-Path $caseRoot 'foreign-configurations'
+        $otherProject = Join-Path $caseRoot 'other-project'
+        foreach ($repository in @($project, $otherProject)) {
+            New-Item -ItemType Directory -Path $repository -Force | Out-Null
+            & git init --quiet -- $repository
+            if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+        }
+        foreach ($name in @('Example', 'Extra', 'Available', 'Foreign')) {
+            $root = if ($name -eq 'Foreign') { $foreignRoot } else { $configurationRoot }
+            $package = Join-Path $root $name
+            New-Item -ItemType Directory -Path (Join-Path $package 'Files') -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $package "Files\$name.txt"), 'baseline')
+            [IO.File]::WriteAllText((Join-Path $package 'manifest.json'),
+                (@{ name = $name; description = $name } | ConvertTo-Json))
+            if ($name -ne 'Available') {
+                Install-Configuration $project $root $name -Confirm:$false 6>$null
+            }
+        }
+        function Get-CompletionState {
+            @(Get-ChildItem -LiteralPath $caseRoot -Force -Recurse | Sort-Object FullName | ForEach-Object {
+                $relative = [IO.Path]::GetRelativePath($caseRoot, $_.FullName)
+                if ($_.PSIsContainer) { "$relative|Directory" }
+                else { "$relative|$((Get-FileHash -LiteralPath $_.FullName).Hash)|$($_.LastWriteTimeUtc.Ticks)" }
+            })
+        }
+        function Assert-SyncCompletion {
+            param([string]$Line, [string[]]$Expected = @())
+
+            $before = Get-CompletionState
+            $matches = [Management.Automation.CommandCompletion]::CompleteInput(
+                $Line, $Line.Length, [hashtable]@{}
+            ).CompletionMatches 2>&1
+            $completionErrors = @($matches | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+            $completionErrors | Should -BeNullOrEmpty
+            @($matches | ForEach-Object CompletionText) |
+                Should -Be $Expected
+            Get-CompletionState | Should -Be $before
+        }
+
+        $context = "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '$configurationRoot'"
+        Assert-SyncCompletion "$context -Configuration Ex" @('Example', 'Extra')
+        Assert-SyncCompletion "$context -Configuration exa" @('Example')
+        Assert-SyncCompletion "$context -Configuration Av"
+        Assert-SyncCompletion "$context -Configuration Fo"
+        Assert-SyncCompletion "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '$foreignRoot' -Configuration Fo" @('Foreign')
+        Assert-SyncCompletion "Sync-Configuration -ProjectPath '$otherProject' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+        Push-Location $caseRoot
+        try {
+            Assert-SyncCompletion "Sync-Configuration -ProjectPath '.\project' -ConfigurationRoot '.\configurations' -Configuration Ex" @('Example', 'Extra')
+            Assert-SyncCompletion "Sync-Configuration '.\project' '.\configurations' -Configuration Ex" @('Example', 'Extra')
+        }
+        finally { Pop-Location }
+
+        foreach ($line in @(
+            'Sync-Configuration -Configuration Ex'
+            "Sync-Configuration -ProjectPath '$project' -Configuration Ex"
+            "Sync-Configuration -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-Configuration -ProjectPath '$caseRoot' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '$caseRoot\missing' -Configuration Ex"
+            "Sync-Configuration -ProjectPath '$caseRoot\missing' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-Configuration -ProjectPath '' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '' -Configuration Ex"
+            "Sync-Configuration -ConfigurationRoot '$configurationRoot' -ProjectSearchPath '$project' -Configuration Ex"
+            "$context -Direction All -Configuration Ex"
+            "$context -PassThru -Configuration Ex"
+            "$context -ExcludePath '$otherProject' -Configuration Ex"
+        )) {
+            Assert-SyncCompletion $line
+        }
+        (Get-Command Sync-Configuration).ParameterSets |
+            Where-Object Name -eq Global | ForEach-Object { $_.Parameters.Name } |
+            Should -Not -Contain 'Configuration'
+
+        [IO.File]::WriteAllText((Join-Path $project 'Extra.txt'), 'project edit')
+        Assert-SyncCompletion "$context -Configuration Ex" @('Example', 'Extra')
+        [IO.File]::WriteAllText((Join-Path $configurationRoot 'Extra\Files\Extra.txt'), 'different source edit')
+        Assert-SyncCompletion "$context -Configuration Ex" @('Example')
+        [IO.File]::Delete((Join-Path $configurationRoot 'Example\Files\Example.txt'))
+        Assert-SyncCompletion "$context -Configuration Ex"
+        [IO.File]::WriteAllText((Join-Path $configurationRoot 'Example\Files\Example.txt'), 'baseline')
+        [IO.File]::WriteAllText((Join-Path $configurationRoot 'Example\manifest.json'),
+            '{"name":"Example","description":"Example","include":[],"links":["**/*"]}')
+        Assert-SyncCompletion "$context -Configuration Ex"
+        [IO.File]::WriteAllText((Join-Path $configurationRoot 'Example\manifest.json'), '{')
+        Assert-SyncCompletion "$context -Configuration Ex"
+        [IO.File]::WriteAllText((Join-Path $project '.git\developer-environment\receipts\invalid.json'), '{')
+        Assert-SyncCompletion "$context -Configuration Ex"
+    }
+
     It 'runs installed public commands from the staged package' {
         if (-not $IsWindows) {
             Set-ItResult -Skipped -Because 'Configuration operations require Windows filesystem identities.'
