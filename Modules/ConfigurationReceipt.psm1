@@ -81,14 +81,33 @@ function Read-ConfigurationReceipt {
         $bytes = [IO.File]::ReadAllBytes($Path)
         $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes))
         try {
-            $root = Get-ReceiptPropertyMap $document.RootElement @(
-                'schemaVersion', 'configuration', 'installationId', 'updatedUtc', 'files', 'directories'
-            ) "Receipt '$Path'"
+            $rootNames = @('schemaVersion', 'configuration', 'installationId', 'updatedUtc', 'files', 'directories')
+            $versionElement = [System.Text.Json.JsonElement]::new()
+            if ($document.RootElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Object -and
+                $document.RootElement.TryGetProperty('schemaVersion', [ref]$versionElement) -and
+                $versionElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Number -and
+                $versionElement.GetRawText() -ceq '4') {
+                $rootNames += 'configurationRoot'
+            }
+            $root = Get-ReceiptPropertyMap $document.RootElement $rootNames "Receipt '$Path'"
             if ($root['schemaVersion'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
-                $root['schemaVersion'].GetRawText() -cnotin @('1', '2', '3')) {
-                throw 'schemaVersion must be the supported integer 1, 2, or 3.'
+                $root['schemaVersion'].GetRawText() -cnotin @('1', '2', '3', '4')) {
+                throw 'schemaVersion must be the supported integer 1, 2, 3, or 4.'
             }
             $version = [int]$root['schemaVersion'].GetRawText()
+            $configurationRoot = $null
+            if ($version -ge 4) {
+                $originFields = Get-ReceiptPropertyMap $root['configurationRoot'] @('path', 'identity') 'configurationRoot'
+                $originPath = Get-ReceiptString $originFields 'path' 'configurationRoot'
+                if (-not [IO.Path]::IsPathFullyQualified($originPath) -or $originPath -match '[\x00-\x1f]') {
+                    throw 'configurationRoot.path: expected an absolute path.'
+                }
+                $originIdentity = Get-ReceiptString $originFields 'identity' 'configurationRoot'
+                if ($originIdentity -cnotmatch '^[0-9a-f]{40}$') {
+                    throw 'configurationRoot.identity: invalid object identity.'
+                }
+                $configurationRoot = [pscustomobject]@{ Path = $originPath; Identity = $originIdentity }
+            }
             $name = Get-ReceiptString $root 'configuration' 'receipt'
             if (-not [string]::IsNullOrEmpty($Configuration) -and
                 -not [string]::Equals($name, $Configuration, [StringComparison]::OrdinalIgnoreCase)) {
@@ -141,7 +160,7 @@ function Read-ConfigurationReceipt {
                     $value
                 } else { $null }
                 $provenance = @()
-                if ($version -eq 3) {
+                if ($version -ge 3) {
                     if ($fields['provenance'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
                         throw "$location.provenance: expected an array."
                     }
@@ -227,7 +246,7 @@ function Read-ConfigurationReceipt {
             }
             return [pscustomobject]@{
                 Path = $Path; OriginalBytes = $bytes; SchemaVersion = $version
-                Configuration = $name; InstallationId = $id
+                Configuration = $name; InstallationId = $id; ConfigurationRoot = $configurationRoot
                 UpdatedUtc = $timestamp; Files = $files.ToArray(); Directories = $directories.ToArray()
             }
         }
@@ -340,7 +359,7 @@ function Get-ConfigurationReceiptCatalog {
         if ($claims.Count -lt 2) { continue }
         $first = $claims[0]
         foreach ($claim in $claims | Select-Object -Skip 1) {
-            if ($first.Receipt.SchemaVersion -ne 3 -or $claim.Receipt.SchemaVersion -ne 3 -or
+            if ($first.Receipt.SchemaVersion -lt 3 -or $claim.Receipt.SchemaVersion -lt 3 -or
                 $first.File.Type -cne $claim.File.Type -or $first.File.State -cne $claim.File.State -or
                 $first.File.Identity -cne $claim.File.Identity -or
                 @($first.File.Provenance | Where-Object ProviderPackage).Count -eq 0 -or
@@ -433,6 +452,32 @@ namespace DeveloperEnvironment {
     catch { throw "Cannot establish receipt object identity at '$Path': $($_.Exception.Message)" }
 }
 
+function Get-ConfigurationRootOrigin {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$ConfigurationRoot)
+
+    $path = [IO.Path]::GetFullPath($ConfigurationRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar)
+    if ($path.EndsWith(':')) { $path += [IO.Path]::DirectorySeparatorChar }
+    $item = Get-ExistingItem $path
+    if ($null -eq $item -or -not $item.PSIsContainer -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Configuration root must be an existing regular directory to record installation origin: $path"
+    }
+    return [ordered]@{ path = $path; identity = Get-ReceiptObjectIdentity -Path $path }
+}
+
+function Add-ConfigurationRootOrigin {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][Collections.Specialized.OrderedDictionary]$Data, [Parameter(Mandatory)]$Receipt)
+
+    if ($Receipt.SchemaVersion -lt 4) { return }
+    $Data.Insert(3, 'configurationRoot', [ordered]@{
+        path = $Receipt.ConfigurationRoot.Path
+        identity = $Receipt.ConfigurationRoot.Identity
+    })
+}
+
 function Assert-ReceiptOwnershipAvailable {
     [CmdletBinding()]
     param(
@@ -483,4 +528,4 @@ function Assert-ReceiptOwnershipAvailable {
     }
 }
 
-Export-ModuleMember -Function Get-ConfigurationReceiptPath, Read-ConfigurationReceipt, Assert-ConfigurationReceiptState, Get-ConfigurationReceiptCatalog, Get-ReceiptObjectIdentity, Assert-ReceiptOwnershipAvailable
+Export-ModuleMember -Function Get-ConfigurationReceiptPath, Read-ConfigurationReceipt, Assert-ConfigurationReceiptState, Get-ConfigurationReceiptCatalog, Get-ReceiptObjectIdentity, Assert-ReceiptOwnershipAvailable, Get-ConfigurationRootOrigin, Add-ConfigurationRootOrigin

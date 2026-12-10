@@ -313,7 +313,7 @@ function New-ConfigurationPlan {
     }
 
     $dependencyReleases = [Collections.Generic.List[object]]::new()
-    if ($null -ne $receipt -and $receipt.SchemaVersion -eq 3) {
+    if ($null -ne $receipt -and $receipt.SchemaVersion -ge 3) {
         $plannedDestinations = [Collections.Generic.HashSet[string]]::new($comparer)
         foreach ($entry in $entries) { $null = $plannedDestinations.Add($entry.RelativePath) }
         foreach ($oldFile in $receipt.Files) {

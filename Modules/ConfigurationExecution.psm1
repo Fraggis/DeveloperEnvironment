@@ -357,9 +357,10 @@ function Get-TransactionReceiptContent {
     }
     $id = if ($null -ne $Plan.Receipt) { $Plan.Receipt.InstallationId } else { [guid]::NewGuid().ToString('D') }
     $data = [ordered]@{
-        schemaVersion = 3
+        schemaVersion = 4
         configuration = $Plan.Configuration
         installationId = $id
+        configurationRoot = Get-ConfigurationRootOrigin -ConfigurationRoot $Plan.ConfigurationRoot
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         files = @($files.Values | Sort-Object { $_.destination })
         directories = @($directories.Values | Sort-Object { $_.destination })
@@ -409,13 +410,14 @@ function Get-SharedTransactionReceiptContent {
         [ordered]@{ destination = $_.Destination; identity = $_.Identity }
     })
     $data = [ordered]@{
-        schemaVersion = 3
+        schemaVersion = [Math]::Max(3, $receipt.SchemaVersion)
         configuration = $receipt.Configuration
         installationId = $receipt.InstallationId
         updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         files = @($files.Values | Sort-Object { $_.destination })
         directories = @($directories | Sort-Object { $_.destination })
     }
+    Add-ConfigurationRootOrigin -Data $data -Receipt $receipt
     return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
 }
 
@@ -481,8 +483,12 @@ function Invoke-TransactionReceiptWrite {
     $writtenReceipt = Read-ConfigurationReceipt -Path $Path -Configuration $(if ($null -ne $Receipt) {
         $Receipt.Configuration
     } else { $Plan.Configuration })
-    if ($writtenReceipt.SchemaVersion -ne 3) {
-        throw "Receipt verification failed: expected schema version 3 at '$Path'."
+    $expectedVersion = if ($null -ne $Receipt -and -not [string]::Equals($Path, $Plan.ReceiptPath,
+            [StringComparison]::OrdinalIgnoreCase)) {
+        [Math]::Max(3, $Receipt.SchemaVersion)
+    } else { 4 }
+    if ($writtenReceipt.SchemaVersion -ne $expectedVersion) {
+        throw "Receipt verification failed: expected schema version $expectedVersion at '$Path'."
     }
     Assert-ConfigurationReceiptState -Receipt $writtenReceipt -ProjectRoot $Plan.ProjectRoot
     Invoke-TransactionCheckpoint -Phase 'AfterReceiptReplace' -Path $Path
@@ -617,9 +623,17 @@ function Invoke-ConfigurationPlan {
         }
         Write-Host $message
     }
+    $originChanged = $false
+    if ($null -ne $Plan.Receipt) {
+        $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $Plan.ConfigurationRoot
+        $originChanged = $Plan.Receipt.SchemaVersion -lt 4 -or
+            $Plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
+            $Plan.Receipt.ConfigurationRoot.Path -cne $origin.path
+        if ($originChanged) { Write-Host "Record configuration root in receipt: $($origin.path)" }
+    }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
         $Plan.DependencyReleases.Count -gt 0 -or $Plan.NewExcludePatterns.Count -gt 0 -or
-        $null -eq $Plan.Receipt
+        $null -eq $Plan.Receipt -or $originChanged
     if (-not $hasChanges) {
         Assert-TransactionIgnored $Plan
         Write-ConfigurationSummary -Plan $Plan -Planned ([bool]$WhatIfPreference)

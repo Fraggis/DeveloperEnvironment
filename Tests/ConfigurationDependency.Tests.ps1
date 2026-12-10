@@ -67,7 +67,7 @@ Describe 'Manifest-declared configuration dependencies' {
         [IO.File]::ReadAllText((Join-Path $repo '.github\instructions\policy.md')) |
             Should -BeExactly 'shared policy'
         $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo LLVM) LLVM
-        $receipt.SchemaVersion | Should -Be 3
+        $receipt.SchemaVersion | Should -Be 4
         $dependencyEntry = @($receipt.Files | Where-Object Destination -eq '.github\instructions\policy.md')[0]
         $dependencyEntry.Provenance[0].ProviderPackage | Should -BeExactly 'OpenSource'
         $dependencyEntry.Provenance[0].SourceRelativePath | Should -BeExactly 'policy.md'
@@ -124,6 +124,7 @@ Describe 'Manifest-declared configuration dependencies' {
         $receiptPath = Get-ConfigurationReceiptPath $repo OpenSource
         $legacy = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable
         $legacy.schemaVersion = 2
+        $legacy.Remove('configurationRoot')
         $legacy.updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         foreach ($file in $legacy.files) { $file.Remove('provenance') }
         [IO.File]::WriteAllText($receiptPath, ($legacy | ConvertTo-Json -Depth 10))
@@ -235,6 +236,7 @@ Describe 'Manifest-declared configuration dependencies' {
         $receiptPath = Get-ConfigurationReceiptPath $repo LLVM
         $legacy = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable
         $legacy.schemaVersion = 2
+        $legacy.Remove('configurationRoot')
         $legacy.updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
         foreach ($file in $legacy.files) { $file.Remove('provenance') }
         [IO.File]::WriteAllText($receiptPath, ($legacy | ConvertTo-Json -Depth 10))

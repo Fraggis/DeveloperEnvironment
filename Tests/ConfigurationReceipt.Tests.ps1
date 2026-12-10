@@ -97,6 +97,46 @@ Describe 'Configuration receipt validation' {
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*duplicate property*'
     }
 
+    Context 'Version 4 configuration root' {
+        BeforeEach {
+            $receipt.schemaVersion = 4
+            $receipt.files = @()
+            $receipt.directories = @()
+            $receipt.configurationRoot = [ordered]@{ path = $caseDirectory; identity = ('b' * 40) }
+        }
+
+        It 'reads the recorded configuration root' {
+            [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
+            $result = Read-ConfigurationReceipt -Path $receiptPath -Configuration Example
+            $result.SchemaVersion | Should -Be 4
+            $result.ConfigurationRoot.Path | Should -BeExactly $caseDirectory
+            $result.ConfigurationRoot.Identity | Should -BeExactly ('b' * 40)
+        }
+
+        It 'rejects <Case>' -ForEach @(
+            @{ Case = 'a version 4 receipt without a configuration root'; Change = 'missing' }
+            @{ Case = 'a configuration root in a version 3 receipt'; Change = 'v3' }
+            @{ Case = 'an invalid configuration root identity'; Change = 'identity' }
+            @{ Case = 'a relative configuration root path'; Change = 'relative' }
+        ) {
+            switch ($Change) {
+                'missing' { $receipt.Remove('configurationRoot') }
+                'v3' { $receipt.schemaVersion = 3 }
+                'identity' { $receipt.configurationRoot.identity = 'not-an-identity' }
+                'relative' { $receipt.configurationRoot.path = 'relative\root' }
+            }
+            [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
+            { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } | Should -Throw '*Invalid receipt*'
+        }
+
+        It 'records a configuration root by path and filesystem identity' {
+            if (-not $IsWindows) { Set-ItResult -Skipped -Because 'Object identity is Windows-specific.'; return }
+            $origin = Get-ConfigurationRootOrigin -ConfigurationRoot (Join-Path $caseDirectory '.')
+            $origin.path | Should -BeExactly ([IO.Path]::GetFullPath($caseDirectory).TrimEnd('\'))
+            $origin.identity | Should -BeExactly (Get-ReceiptObjectIdentity -Path $caseDirectory)
+        }
+    }
+
     It 'discovers valid receipts by configuration identity' {
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $repo)

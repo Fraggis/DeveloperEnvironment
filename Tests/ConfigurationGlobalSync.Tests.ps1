@@ -1,0 +1,1008 @@
+#Requires -Version 7.0
+
+Describe 'Global configuration synchronization' {
+    BeforeAll {
+        Get-Module ConfigurationSync, ConfigurationExecution, ConfigurationPlan,
+            ConfigurationManifest, ConfigurationReceipt | Remove-Module -Force
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
+        . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
+        $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
+        $script:globalScript = Join-Path $PSScriptRoot '..\Scripts\Sync-AllConfigurations.ps1'
+        $script:syncScript = Join-Path $PSScriptRoot '..\Scripts\Sync-Configuration.ps1'
+        $script:installScript = Join-Path $PSScriptRoot '..\Scripts\Install-Configuration.ps1'
+        $script:policyDestination = '.github\instructions\policy.md'
+        $script:settingsDestination = 'config\settings.json'
+
+        function Write-GlobalPackage {
+            param([string]$Name, [object[]]$Files, [object[]]$Dependencies = @())
+
+            $directory = Join-Path $script:packageRoot $Name
+            New-Item -ItemType Directory -Path $directory -Force | Out-Null
+            $manifest = @{ schemaVersion = 1; name = $Name; description = $Name; files = $Files }
+            if ($Dependencies.Count -gt 0) { $manifest.dependencies = $Dependencies }
+            [IO.File]::WriteAllText((Join-Path $directory 'configuration.json'), ($manifest | ConvertTo-Json -Depth 8))
+            return $directory
+        }
+
+        function Initialize-GlobalProject {
+            param([string]$Name)
+
+            $path = Join-Path $script:projectsRoot $Name
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+            & git init --quiet -- $path
+            if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+            return $path
+        }
+
+        function Install-GlobalConfiguration {
+            param([string]$Project, [string]$Configuration)
+
+            & $script:installScript -ProjectPath $Project -ConfigurationRoot $script:packageRoot `
+                -Configuration $Configuration -Confirm:$false *>&1 | Out-Null
+            Test-Path -LiteralPath (Get-ConfigurationReceiptPath $Project $Configuration) | Should -BeTrue
+        }
+
+        function Invoke-GlobalSync {
+            param([string]$Direction = 'ToSource', [string[]]$SearchPath = @($script:projectsRoot), [switch]$Preview)
+
+            return & $script:globalScript -ConfigurationRoot $script:packageRoot -ProjectSearchPath $SearchPath `
+                -Direction $Direction -PassThru -WhatIf:$Preview -Confirm:$false 6>$null
+        }
+
+        function Get-BlockedGlobalSync {
+            param([string]$Direction = 'ToSource', [string[]]$SearchPath = @($script:projectsRoot), [switch]$Preview)
+
+            try {
+                Invoke-GlobalSync -Direction $Direction -SearchPath $SearchPath -Preview:$Preview | Out-Null
+            }
+            catch {
+                $_.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
+                return $_.TargetObject
+            }
+            throw 'Expected global synchronization to be blocked.'
+        }
+
+        function Read-Text { param([string]$Path) return [IO.File]::ReadAllText($Path) }
+        function Write-Text { param([string]$Path, [string]$Text) [IO.File]::WriteAllText($Path, $Text) }
+        function Get-TextHash {
+            param([string]$Text)
+            return [Convert]::ToHexString(
+                [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))
+            ).ToLowerInvariant()
+        }
+
+        function Get-ReceiptState {
+            param([string]$Project, [string]$Configuration, [string]$Destination)
+            $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $Project $Configuration) $Configuration
+            return @($receipt.Files | Where-Object Destination -eq $Destination)[0].State
+        }
+
+        function Get-GlobalState {
+            $lines = [Collections.Generic.List[string]]::new()
+            foreach ($project in @(Get-ChildItem -LiteralPath $script:projectsRoot -Directory | Sort-Object FullName)) {
+                $lines.Add("PROJECT|$($project.Name)|$(Get-Snapshot $project.FullName)")
+                $receiptDirectory = Split-Path -Parent (Get-ConfigurationReceiptPath $project.FullName Example)
+                if (Test-Path -LiteralPath $receiptDirectory) {
+                    foreach ($file in @(Get-ChildItem -LiteralPath $receiptDirectory -Force | Sort-Object Name)) {
+                        $lines.Add("RECEIPT|$($project.Name)|$($file.Name)|$((Get-FileHash -LiteralPath $file.FullName).Hash)")
+                    }
+                }
+            }
+            foreach ($file in @(Get-ChildItem -LiteralPath $script:packageRoot -Recurse -Force -File | Sort-Object FullName)) {
+                $lines.Add("SOURCE|$($file.FullName)|$((Get-FileHash -LiteralPath $file.FullName).Hash)")
+            }
+            return $lines -join "`n"
+        }
+    }
+
+    BeforeEach {
+        $fixture = Initialize-TestRepositoryFixture -TestDrive $TestDrive
+        $script:caseDirectory = $fixture.CaseDirectory
+        $script:packageRoot = Join-Path $caseDirectory 'configuration packages'
+        $script:projectsRoot = Join-Path $caseDirectory 'projects'
+        New-Item -ItemType Directory -Path $packageRoot, $projectsRoot -Force | Out-Null
+        $script:openSource = Write-GlobalPackage OpenSource @(
+            @{ source = 'policy.md'; destination = '.github/instructions/policy.md' }
+        )
+        $script:llvm = Write-GlobalPackage LLVM @(
+            @{ source = 'llvm.md'; destination = 'llvm.md' }
+        ) @(
+            @{ package = 'OpenSource'; files = @('policy.md') }
+        )
+        $script:example = Write-GlobalPackage Example @(
+            @{ source = 'settings.json'; destination = 'config/settings.json' }
+        )
+        $script:policySource = Join-Path $openSource 'policy.md'
+        $script:llvmSource = Join-Path $llvm 'llvm.md'
+        $script:settingsSource = Join-Path $example 'settings.json'
+        Write-Text $policySource 'shared policy'
+        Write-Text $llvmSource 'llvm settings'
+        Write-Text $settingsSource 'baseline settings'
+    }
+
+    AfterEach { Complete-TestRepositoryFixture -CaseDirectory $caseDirectory }
+    AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
+
+    Context 'Discovery' {
+        It 'discovers every project and configuration, including projects in nested directories' {
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'group\project two'
+            $three = Initialize-GlobalProject 'group\project three'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $one LLVM
+            Install-GlobalConfiguration $two Example
+            Install-GlobalConfiguration $three LLVM
+
+            $result = Invoke-GlobalSync
+            $result.Status | Should -BeExactly 'NoChanges'
+            $result.Summary.Projects | Should -Be 3
+            $result.Summary.Installations | Should -Be 4
+            @(($result.Projects | Where-Object ProjectRoot -eq $one).Configurations.Configuration | Sort-Object) |
+                Should -Be @('Example', 'LLVM')
+            $result.Conflicts.Count | Should -Be 0
+        }
+
+        It 'treats repeated search paths and a containing repository as one project' {
+            $one = Initialize-GlobalProject 'project one'
+            Install-GlobalConfiguration $one Example
+
+            $result = Invoke-GlobalSync -SearchPath @($projectsRoot, $one, (Join-Path $one '.'))
+            $result.Summary.Projects | Should -Be 1
+            $result.Conflicts.Count | Should -Be 0
+        }
+
+        It 'discovers linked worktrees and blocks when a linked worktree with receipts is missing' {
+            $one = Initialize-GlobalProject 'project one'
+            & git -C $one -c user.name=Test -c user.email=test@example.invalid commit --quiet --allow-empty -m init
+            $linked = Join-Path $caseDirectory 'outside\linked worktree'
+            & git -C $one worktree add --quiet --detach -- $linked
+            $LASTEXITCODE | Should -Be 0
+            Install-GlobalConfiguration $linked Example
+
+            $result = Invoke-GlobalSync
+            @($result.Projects.ProjectRoot) | Should -Contain ([IO.Path]::GetFullPath($linked))
+
+            Remove-Item -LiteralPath $linked -Recurse -Force
+            $blocked = Get-BlockedGlobalSync
+            @($blocked.Conflicts | Where-Object Kind -eq 'Discovery').Message -join "`n" |
+                Should -Match 'directory is missing'
+        }
+
+        It 'blocks invalid receipts without mutating any participant' {
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'project two'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $two Example
+            Write-Text (Join-Path $one $settingsDestination) 'changed'
+            Write-Text (Get-ConfigurationReceiptPath $two Example) '{ not json'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync
+            $blocked.Status | Should -BeExactly 'Blocked'
+            @($blocked.Conflicts.Kind) | Should -Contain 'InvalidReceipt'
+            $blocked.Discovery.Blocked | Should -BeTrue
+            $blocked.CollectionEvaluated | Should -BeFalse
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'blocks installations that cannot be resolved against the configuration root' {
+            $one = Initialize-GlobalProject 'project one'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $one LLVM
+            Remove-Item -LiteralPath $llvm -Recurse -Force
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync
+            $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'UnresolvedConfiguration')
+            $conflict.Count | Should -Be 1
+            $conflict[0].Message | Should -Match "configuration 'LLVM'.*cannot be resolved"
+            @($blocked.Conflicts.Kind) | Should -Not -Contain 'ForeignConfigurationRoot'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'counts a project reached through a junction alias once and does not traverse nested reparse points' {
+            $realProjects = Join-Path $caseDirectory 'real'
+            $script:projectsRoot = Join-Path $realProjects 'projects'
+            $one = Initialize-GlobalProject 'project one'
+            Install-GlobalConfiguration $one Example
+            Write-Text (Join-Path $one $settingsDestination) 'changed once'
+            $alias = Join-Path $caseDirectory 'alias'
+            Initialize-TestJunctionFixture -Path $alias -Target $realProjects
+            $nestedAlias = Join-Path $projectsRoot 'nested alias'
+            Initialize-TestJunctionFixture -Path $nestedAlias -Target $one
+
+            $result = Invoke-GlobalSync -SearchPath @($projectsRoot, (Join-Path $alias 'projects'))
+            $result.Summary.Projects | Should -Be 1
+            $result.Discovery.Complete | Should -BeFalse
+            $skipped = @($result.Discovery.SkippedPaths | Where-Object Path -eq $nestedAlias)
+            $skipped.Count | Should -Be 1
+            $skipped[0].Reason | Should -BeExactly 'ReparsePoint'
+            @(@($result.Collection)[0].Destinations).Count | Should -Be 1
+            Read-Text $settingsSource | Should -BeExactly 'changed once'
+            Remove-Item -LiteralPath $nestedAlias, $alias -Force
+        }
+
+        It 'rejects a search path that is itself a reparse point' {
+            $one = Initialize-GlobalProject 'project one'
+            Install-GlobalConfiguration $one Example
+            $alias = Join-Path $caseDirectory 'alias'
+            Initialize-TestJunctionFixture -Path $alias -Target $projectsRoot
+
+            $blocked = Get-BlockedGlobalSync -SearchPath @($alias)
+            ($blocked.Conflicts | Where-Object Kind -eq 'Discovery').Message | Should -Match 'reparse point'
+            Remove-Item -LiteralPath $alias -Force
+        }
+
+        It 'blocks stale claims that the current manifest no longer selects' {
+            $one = Initialize-GlobalProject 'project one'
+            Install-GlobalConfiguration $one Example
+            Write-GlobalPackage Example @(
+                @{ source = 'settings.json'; destination = 'config/renamed.json' }
+            ) | Out-Null
+
+            $blocked = Get-BlockedGlobalSync
+            @($blocked.Conflicts.Kind) | Should -Contain 'StaleClaim'
+        }
+    }
+
+    Context 'ToSource' {
+        BeforeEach {
+            $script:one = Initialize-GlobalProject 'project one'
+            $script:two = Initialize-GlobalProject 'project two'
+            $script:three = Initialize-GlobalProject 'project three'
+            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration $project Example }
+            $script:baselineHash = Get-TextHash 'baseline settings'
+        }
+
+        It 'is the default direction and collects one modified destination with provenance' {
+            Write-Text (Join-Path $one $settingsDestination) 'changed in one'
+
+            $result = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+                -PassThru -Confirm:$false 6>$null
+            $result.Direction | Should -BeExactly 'ToSource'
+            $result.Status | Should -BeExactly 'Completed'
+            $result.DistributionEvaluated | Should -BeFalse
+            Read-Text $settingsSource | Should -BeExactly 'changed in one'
+            Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'baseline settings'
+            Read-Text (Join-Path $three $settingsDestination) | Should -BeExactly 'baseline settings'
+
+            $entry = @($result.Collection)[0]
+            $entry.ProviderPackage | Should -BeExactly 'Example'
+            $entry.SourceRelativePath | Should -BeExactly 'settings.json'
+            $entry.Outcome | Should -BeExactly 'Updated'
+            $entry.SourceUpdated | Should -BeTrue
+            $entry.IdenticalContributions | Should -BeFalse
+            @($entry.ContributingProjects) | Should -Be @($one)
+            @($entry.Destinations).Count | Should -Be 3
+            @($entry.Destinations | Where-Object Modified).ProjectRoot | Should -Be $one
+            @($entry.Destinations | Where-Object { -not $_.Modified }).Count | Should -Be 2
+
+            Get-ReceiptState $one Example $settingsDestination | Should -BeExactly (Get-TextHash 'changed in one')
+            Get-ReceiptState $two Example $settingsDestination | Should -BeExactly $baselineHash
+            Get-ReceiptState $three Example $settingsDestination | Should -BeExactly $baselineHash
+        }
+
+        It 'treats identical changes from several destinations as one change with all contributors' {
+            Write-Text (Join-Path $one $settingsDestination) 'same change'
+            Write-Text (Join-Path $three $settingsDestination) 'same change'
+
+            $result = Invoke-GlobalSync
+            Read-Text $settingsSource | Should -BeExactly 'same change'
+            $entry = @($result.Collection)[0]
+            $entry.IdenticalContributions | Should -BeTrue
+            @($entry.ContributingProjects | Sort-Object) | Should -Be @(@($one, $three) | Sort-Object)
+            @($entry.Destinations | Where-Object Contributed).Count | Should -Be 2
+            Get-ReceiptState $two Example $settingsDestination | Should -BeExactly $baselineHash
+            Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'baseline settings'
+        }
+
+        It 'reports different destination changes as a conflict without selecting a winner' {
+            Write-Text (Join-Path $one $settingsDestination) 'change A'
+            Write-Text (Join-Path $two $settingsDestination) 'change B'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync
+            $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'DivergentDestinationChanges')[0]
+            @($conflict.Projects | Sort-Object) | Should -Be @(@($one, $two) | Sort-Object)
+            @($conflict.Sources.SourcePath) | Should -Contain $settingsSource
+            @($conflict.Destinations).Count | Should -Be 2
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'reports an independent source change together with a destination change as a three-way conflict' {
+            Write-Text $settingsSource 'source change'
+            Write-Text (Join-Path $two $settingsDestination) 'destination change'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync
+            @($blocked.Conflicts.Kind) | Should -Contain 'SourceAndDestinationChanged'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'does not let unchanged destinations overwrite a changed source' {
+            Write-Text $settingsSource 'source change'
+            $before = Get-GlobalState
+
+            $result = Invoke-GlobalSync
+            $result.Status | Should -BeExactly 'NoChanges'
+            Read-Text $settingsSource | Should -BeExactly 'source change'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'writes a collected dependency change to the provider package rather than the consumer' {
+            Install-GlobalConfiguration $one LLVM
+            Install-GlobalConfiguration $two LLVM
+            Write-Text (Join-Path $two $policyDestination) 'policy from two'
+
+            $result = Invoke-GlobalSync
+            Read-Text $policySource | Should -BeExactly 'policy from two'
+            Read-Text $llvmSource | Should -BeExactly 'llvm settings'
+            Test-Path -LiteralPath (Join-Path $llvm 'policy.md') | Should -BeFalse
+            $entry = @($result.Collection | Where-Object SourceUpdated)[0]
+            $entry.ProviderPackage | Should -BeExactly 'OpenSource'
+            $entry.SourcePath | Should -BeExactly $policySource
+            @($entry.ContributingProjects) | Should -Be @($two)
+            $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $two LLVM) LLVM
+            $receipt.SchemaVersion | Should -Be 4
+            $policyEntry = @($receipt.Files | Where-Object Destination -eq $policyDestination)[0]
+            $policyEntry.Provenance[0].ProviderPackage | Should -BeExactly 'OpenSource'
+            @($policyEntry.Provenance[0].DependencyChains[0]) | Should -Be @('LLVM', 'OpenSource')
+        }
+    }
+
+    Context 'ToDestinations' {
+        BeforeEach {
+            $script:one = Initialize-GlobalProject 'project one'
+            $script:two = Initialize-GlobalProject 'project two'
+            foreach ($project in $one, $two) { Install-GlobalConfiguration $project Example }
+        }
+
+        It 'distributes a source change to every destination and advances their baselines' {
+            Write-Text $settingsSource 'distributed'
+
+            $result = Invoke-GlobalSync -Direction ToDestinations
+            $result.CollectionEvaluated | Should -BeFalse
+            foreach ($project in $one, $two) {
+                Read-Text (Join-Path $project $settingsDestination) | Should -BeExactly 'distributed'
+                Get-ReceiptState $project Example $settingsDestination | Should -BeExactly (Get-TextHash 'distributed')
+            }
+            $entries = @($result.Distribution | Where-Object Outcome -eq 'Updated')
+            $entries.Count | Should -Be 2
+            @($entries.ProjectRoot | Sort-Object) | Should -Be @(@($one, $two) | Sort-Object)
+            $entries[0].DestinationPath | Should -BeLike "*$settingsDestination"
+            @($entries[0].Sources)[0].ProviderPackage | Should -BeExactly 'Example'
+            $result.Summary.Executed.DestinationUpdates | Should -Be 2
+            $entries | ForEach-Object { $_.DestinationUpdated | Should -BeTrue }
+        }
+
+        It 'reports a destination that already matches the source as current and advances its baseline' {
+            Write-Text $settingsSource 'distributed'
+            Write-Text (Join-Path $one $settingsDestination) 'distributed'
+
+            $result = Invoke-GlobalSync -Direction ToDestinations
+            ($result.Distribution | Where-Object ProjectRoot -eq $one).Outcome | Should -BeExactly 'AlreadyCurrent'
+            ($result.Distribution | Where-Object ProjectRoot -eq $two).Outcome | Should -BeExactly 'Updated'
+            Get-ReceiptState $one Example $settingsDestination | Should -BeExactly (Get-TextHash 'distributed')
+        }
+
+        It 'blocks every participant when the source and a destination changed independently' {
+            Write-Text $settingsSource 'distributed'
+            Write-Text (Join-Path $two $settingsDestination) 'local edit'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync -Direction ToDestinations
+            $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'DestinationModified')[0]
+            @($conflict.Projects) | Should -Be @($two)
+            ($blocked.Distribution | Where-Object ProjectRoot -eq $two).Outcome | Should -BeExactly 'Conflict'
+            $notExecuted = @($blocked.Distribution | Where-Object ProjectRoot -eq $one)[0]
+            $notExecuted.Outcome | Should -BeExactly 'NotExecuted'
+            $notExecuted.UpdateProposed | Should -BeTrue
+            $notExecuted.DestinationUpdated | Should -BeFalse
+            $blocked.Summary.Planned.DestinationUpdates | Should -Be 1
+            $blocked.Summary.Executed.DestinationUpdates | Should -Be 0
+            Get-GlobalState | Should -BeExactly $before
+            Read-Text $settingsSource | Should -BeExactly 'distributed'
+        }
+
+        It 'preserves a destination that is ahead of an unchanged source and distributes unrelated files' {
+            Install-GlobalConfiguration $one OpenSource
+            Install-GlobalConfiguration $two OpenSource
+            Write-Text (Join-Path $two $settingsDestination) 'local edit'
+            Write-Text $policySource 'new policy'
+
+            $result = Invoke-GlobalSync -Direction ToDestinations
+            $result.Status | Should -BeExactly 'Completed'
+            $result.Conflicts.Count | Should -Be 0
+            $local = @($result.Distribution | Where-Object {
+                $_.ProjectRoot -eq $two -and $_.Destination -eq $settingsDestination
+            })[0]
+            $local.Outcome | Should -BeExactly 'LocallyModified'
+            $local.UpdateProposed | Should -BeFalse
+            $local.DestinationUpdated | Should -BeFalse
+            $local.Message | Should -Match 'ToSource'
+            $result.Summary.LocallyModifiedDestinations | Should -Be 1
+            Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'local edit'
+            Get-ReceiptState $two Example $settingsDestination | Should -BeExactly (Get-TextHash 'baseline settings')
+            Read-Text (Join-Path $one $settingsDestination) | Should -BeExactly 'baseline settings'
+            Read-Text $settingsSource | Should -BeExactly 'baseline settings'
+            foreach ($project in $one, $two) {
+                Read-Text (Join-Path $project $policyDestination) | Should -BeExactly 'new policy'
+            }
+            $result.Summary.Executed.DestinationUpdates | Should -Be 2
+
+            $collected = Invoke-GlobalSync
+            Read-Text $settingsSource | Should -BeExactly 'local edit'
+            @($collected.Collection | Where-Object SourceUpdated).ContributingProjects | Should -Be @($two)
+        }
+
+        It 'writes a shared physical destination once and updates every claim consistently' {
+            Install-GlobalConfiguration $one OpenSource
+            Install-GlobalConfiguration $one LLVM
+            Write-Text $policySource 'new policy'
+            $writes = [Collections.Generic.List[string]]::new()
+            Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+                if ($Phase -eq 'AfterReplace') { $writes.Add($Path) }
+            }
+
+            $result = Invoke-GlobalSync -Direction ToDestinations
+            $sharedPath = Join-Path $one $policyDestination
+            @($writes | Where-Object { $_ -eq $sharedPath }).Count | Should -Be 1
+            $entry = @($result.Distribution | Where-Object DestinationPath -eq $sharedPath)
+            $entry.Count | Should -Be 1
+            @($entry[0].Configurations | Sort-Object) | Should -Be @('LLVM', 'OpenSource')
+            $newHash = Get-TextHash 'new policy'
+            Get-ReceiptState $one OpenSource $policyDestination | Should -BeExactly $newHash
+            Get-ReceiptState $one LLVM $policyDestination | Should -BeExactly $newHash
+            @(Get-ConfigurationReceiptCatalog $one).Count | Should -Be 3
+
+            Invoke-ConfigurationUninstall -ProjectPath $one -Configuration LLVM -Confirm:$false 6>$null
+            Test-Path -LiteralPath $sharedPath | Should -BeTrue
+            Invoke-ConfigurationUninstall -ProjectPath $one -Configuration OpenSource -Confirm:$false 6>$null
+            Test-Path -LiteralPath $sharedPath | Should -BeFalse
+        }
+    }
+
+    Context 'All' {
+        BeforeEach {
+            $script:one = Initialize-GlobalProject 'project one'
+            $script:two = Initialize-GlobalProject 'project two'
+            $script:three = Initialize-GlobalProject 'project three'
+            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration $project Example }
+        }
+
+        It 'collects then distributes and leaves every installation with the final baseline' {
+            Write-Text (Join-Path $two $settingsDestination) 'round trip'
+
+            $result = Invoke-GlobalSync -Direction All
+            $result.CollectionEvaluated | Should -BeTrue
+            $result.DistributionEvaluated | Should -BeTrue
+            Read-Text $settingsSource | Should -BeExactly 'round trip'
+            $finalHash = Get-TextHash 'round trip'
+            foreach ($project in $one, $two, $three) {
+                Read-Text (Join-Path $project $settingsDestination) | Should -BeExactly 'round trip'
+                Get-ReceiptState $project Example $settingsDestination | Should -BeExactly $finalHash
+            }
+            ($result.Distribution | Where-Object ProjectRoot -eq $two).Outcome | Should -BeExactly 'AlreadyCurrent'
+            @($result.Distribution | Where-Object Outcome -eq 'Updated').Count | Should -Be 2
+        }
+
+        It 'does not begin distribution when collection finds a conflict' {
+            Write-Text (Join-Path $one $settingsDestination) 'change A'
+            Write-Text (Join-Path $two $settingsDestination) 'change B'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync -Direction All
+            $blocked.DistributionEvaluated | Should -BeFalse
+            @($blocked.Distribution).Count | Should -Be 0
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'lets a later ToDestinations distribute a change collected by an earlier ToSource' {
+            Write-Text (Join-Path $one $settingsDestination) 'collected'
+            Invoke-GlobalSync | Out-Null
+
+            $result = Invoke-GlobalSync -Direction ToDestinations
+            $result.Conflicts.Count | Should -Be 0
+            ($result.Distribution | Where-Object ProjectRoot -eq $one).Outcome | Should -BeExactly 'AlreadyCurrent'
+            foreach ($project in $two, $three) {
+                Read-Text (Join-Path $project $settingsDestination) | Should -BeExactly 'collected'
+            }
+            $hash = Get-TextHash 'collected'
+            foreach ($project in $one, $two, $three) {
+                Get-ReceiptState $project Example $settingsDestination | Should -BeExactly $hash
+            }
+        }
+
+        It 'rolls back sources, destinations, and receipts when distribution fails' {
+            Write-Text (Join-Path $one $settingsDestination) 'round trip'
+            $before = Get-GlobalState
+            $failingPath = Join-Path $three $settingsDestination
+            Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+                if ($Phase -eq 'AfterInstallMove' -and $Path -eq $failingPath) { throw 'injected destination failure' }
+            }
+
+            { Invoke-GlobalSync -Direction All } | Should -Throw '*rolled back*injected destination failure*'
+            Get-GlobalState | Should -BeExactly $before
+        }
+    }
+
+    Context 'Safety and transactions' {
+        BeforeEach {
+            $script:one = Initialize-GlobalProject 'project one'
+            $script:two = Initialize-GlobalProject 'project two'
+            foreach ($project in $one, $two) {
+                Install-GlobalConfiguration $project Example
+                Install-GlobalConfiguration $project LLVM
+            }
+            Write-Text (Join-Path $one $settingsDestination) 'collected settings'
+            Write-Text (Join-Path $two $policyDestination) 'collected policy'
+        }
+
+        It 'shows the global plan with provenance under WhatIf without mutating any participant' {
+            $before = Get-GlobalState
+
+            $result = Invoke-GlobalSync -Direction All -Preview
+            $result.Status | Should -BeExactly 'Planned'
+            $result.Executed | Should -BeFalse
+            $result.Summary.Planned.SourceUpdates | Should -Be 2
+            $result.Summary.Executed.SourceUpdates | Should -Be 0
+            @($result.Collection | Where-Object SourceUpdated).Count | Should -Be 0
+            @($result.Collection | Where-Object SourceUpdateProposed).ProviderPackage | Sort-Object |
+                Should -Be @('Example', 'OpenSource')
+            @($result.Collection | Where-Object SourceUpdateProposed).Outcome | Sort-Object -Unique |
+                Should -BeExactly 'Planned'
+            Get-GlobalState | Should -BeExactly $before
+
+            $report = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+                -Direction All -WhatIf 6>&1 | Out-String
+            $report | Should -Match 'Contributed: project'
+            $report | Should -Match ([regex]::Escape($two))
+            $report | Should -Match 'planned; not executed'
+            ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
+            $report | Should -Not -Match 'completed successfully'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'prints the plan once and summarizes completed work without repeating provenance' {
+            $report = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+                -Direction All -Confirm:$false 6>&1 | Out-String
+
+            ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
+            $report | Should -Match 'Status: Planned'
+            $report | Should -Match 'Contributed: project'
+            $report | Should -Match ([regex]::Escape($two))
+            $report | Should -Match 'Summary \(planned; not executed\):'
+            $report | Should -Match 'completed successfully; the planned changes were executed'
+            $report | Should -Match 'Executed: 2 source, 2 destination,'
+            Read-Text $settingsSource | Should -BeExactly 'collected settings'
+            Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'collected settings'
+        }
+
+        It 'prints one blocked report with provenance and no completion summary' {
+            Write-Text (Join-Path $one $policyDestination) 'policy A'
+            Write-Text (Join-Path $two $policyDestination) 'policy B'
+            $before = Get-GlobalState
+            $messages = [Collections.Generic.List[object]]::new()
+            $captured = $null
+            try {
+                & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+                    -Direction All -Confirm:$false 6>&1 | ForEach-Object { $messages.Add($_) }
+            }
+            catch { $captured = $_ }
+            $report = $messages | Out-String
+
+            $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
+            ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
+            $report | Should -Match 'Status: Blocked'
+            $report | Should -Match 'NotExecuted'
+            $report | Should -Match 'Contributed: project'
+            $report | Should -Match 'Conflicts:'
+            $report | Should -Not -Match 'completed successfully'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'rolls back every participant when <Name> fails' -ForEach @(
+            @{ Name = 'a source update'; Phase = 'AfterBackup'; Target = 'Source' }
+            @{ Name = 'a destination update'; Phase = 'DuringStage'; Target = 'Destination' }
+            @{ Name = 'a receipt update'; Phase = 'AfterReplace'; Target = 'Receipt' }
+            @{ Name = 'the final commit check'; Phase = 'BeforeGlobalCommit'; Target = 'Commit' }
+        ) {
+            $before = Get-GlobalState
+            $failurePhase = $Phase
+            $failureTarget = switch ($Target) {
+                'Source' { $policySource }
+                'Destination' { Join-Path $one $policyDestination }
+                'Receipt' { Get-ConfigurationReceiptPath $two LLVM }
+                'Commit' { [IO.Path]::GetFullPath($packageRoot) }
+            }
+            Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+                $matched = if ($Phase -eq 'DuringStage') {
+                    (Split-Path -Parent $Path) -eq (Split-Path -Parent $failureTarget)
+                }
+                else { $Path -eq $failureTarget }
+                if ($Phase -eq $failurePhase -and $matched) { throw 'injected failure' }
+            }
+
+            { Invoke-GlobalSync -Direction All } | Should -Throw '*rolled back*injected failure*'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'blocks a destination whose filesystem identity changed' {
+            $path = Join-Path $two $settingsDestination
+            Remove-Item -LiteralPath $path -Force
+            Write-Text $path 'baseline settings'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync
+            @($blocked.Conflicts.Kind) | Should -Contain 'ReplacedDestination'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'blocks a missing destination' {
+            Remove-Item -LiteralPath (Join-Path $two $settingsDestination) -Force
+
+            $blocked = Get-BlockedGlobalSync
+            @($blocked.Conflicts.Kind) | Should -Contain 'MissingDestination'
+        }
+
+        It 'blocks a legacy version <Version> receipt as unverified until a reinstall records its root' -ForEach @(
+            @{ Version = 2 }
+            @{ Version = 3 }
+        ) {
+            $receiptPath = Get-ConfigurationReceiptPath $one LLVM
+            $legacy = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable
+            $legacy.schemaVersion = $Version
+            $legacy.Remove('configurationRoot')
+            $legacy.updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+            if ($Version -lt 3) { foreach ($file in $legacy.files) { $file.Remove('provenance') } }
+            [IO.File]::WriteAllText($receiptPath, ($legacy | ConvertTo-Json -Depth 10))
+            $before = Get-GlobalState
+
+            foreach ($direction in 'ToSource', 'ToDestinations', 'All') {
+                $blocked = Get-BlockedGlobalSync -Direction $direction
+                $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'UnverifiedConfigurationRoot')
+                $conflict.Count | Should -Be 1
+                $conflict[0].Message | Should -Match "version $Version.*Reinstall"
+                @($conflict[0].Projects) | Should -Be @($one)
+                Get-GlobalState | Should -BeExactly $before
+            }
+            (Read-ConfigurationReceipt $receiptPath LLVM).SchemaVersion | Should -Be $Version
+
+            Install-GlobalConfiguration $one LLVM
+            $migrated = Read-ConfigurationReceipt $receiptPath LLVM
+            $migrated.SchemaVersion | Should -Be 4
+            $migrated.ConfigurationRoot.Path | Should -BeExactly ([IO.Path]::GetFullPath($packageRoot))
+            (Invoke-GlobalSync -Direction All).Status | Should -BeExactly 'Completed'
+        }
+
+        It 'leaves the per-project command working after a global synchronization' {
+            Invoke-GlobalSync -Direction All | Out-Null
+            Write-Text $settingsSource 'per-project change'
+
+            & $syncScript -ProjectPath $one -ConfigurationRoot $packageRoot -Configuration Example `
+                -Confirm:$false *>&1 | Out-Null
+            Read-Text (Join-Path $one $settingsDestination) | Should -BeExactly 'per-project change'
+            Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'collected settings'
+
+            $result = Invoke-GlobalSync -Direction ToDestinations
+            ($result.Distribution | Where-Object {
+                $_.ProjectRoot -eq $one -and $_.Destination -eq $settingsDestination
+            }).Outcome | Should -BeExactly 'AlreadyCurrent'
+            Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'per-project change'
+        }
+
+        It 'reports intact symbolic-link installations as not synchronized' {
+            if (-not $suite.LinkAvailable) {
+                Set-ItResult -Skipped -Because $suite.LinkUnavailableReason
+                return
+            }
+            $linked = Join-Path $packageRoot 'Linked'
+            New-Item -ItemType Directory -Path (Join-Path $linked 'Files') -Force | Out-Null
+            Write-Text (Join-Path $linked 'Files\linked.txt') 'linked'
+            [IO.File]::WriteAllText((Join-Path $linked 'manifest.json'), (@{
+                schemaVersion = 1; name = 'Linked'; description = 'Linked'
+                include = @('**/*'); links = @('**/*')
+            } | ConvertTo-Json))
+            Install-GlobalConfiguration $one Linked
+
+            $result = Invoke-GlobalSync -Direction All
+            @($result.NotSynchronized | Where-Object Reason -eq 'SymbolicLink').Count | Should -Be 1
+            (Get-Item -LiteralPath (Join-Path $one 'linked.txt')).LinkType | Should -BeExactly 'SymbolicLink'
+        }
+
+        It 'keeps a valid change as NotExecuted with its provenance when another file conflicts' {
+            Write-Text (Join-Path $one $policyDestination) 'policy A'
+            Write-Text (Join-Path $two $policyDestination) 'policy B'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync -Direction All
+            $blocked.Status | Should -BeExactly 'Blocked'
+            @($blocked.Conflicts.Kind) | Should -Contain 'DivergentDestinationChanges'
+            $valid = @($blocked.Collection | Where-Object ProviderPackage -eq 'Example')[0]
+            $valid.Outcome | Should -BeExactly 'NotExecuted'
+            $valid.SourceUpdateProposed | Should -BeTrue
+            $valid.SourceUpdated | Should -BeFalse
+            @($valid.ContributingProjects) | Should -Be @($one)
+            @($valid.Destinations | Where-Object Contributed).ProjectRoot | Should -Be @($one)
+            $valid.IdenticalContributions | Should -BeFalse
+            $conflicting = @($blocked.Collection | Where-Object ProviderPackage -eq 'OpenSource')[0]
+            $conflicting.Outcome | Should -BeExactly 'Conflict'
+            $conflicting.SourceUpdateProposed | Should -BeFalse
+            @($conflicting.ContributingProjects).Count | Should -Be 0
+            @($conflicting.Destinations | Where-Object Contributed).Count | Should -Be 0
+            $blocked.Summary.Planned.SourceUpdates | Should -Be 1
+            foreach ($count in $blocked.Summary.Executed.PSObject.Properties.Value) { $count | Should -Be 0 }
+            $blocked.Executed | Should -BeFalse
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'fails a blocked plan under WhatIf with the result attached, with or without PassThru' {
+            Write-Text (Join-Path $one $policyDestination) 'policy A'
+            Write-Text (Join-Path $two $policyDestination) 'policy B'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync -Direction All -Preview
+            $blocked.Status | Should -BeExactly 'Blocked'
+            @($blocked.Conflicts.Kind) | Should -Contain 'DivergentDestinationChanges'
+            $captured = $null
+            try {
+                & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot -WhatIf 6>$null
+            }
+            catch { $captured = $_ }
+            $captured | Should -Not -BeNullOrEmpty
+            $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
+            $captured.TargetObject.Conflicts.Count | Should -Be $blocked.Conflicts.Count
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'attaches the rolled-back result to an execution failure with or without PassThru' {
+            $before = Get-GlobalState
+            $failingPath = Join-Path $one $policyDestination
+            Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+                if ($Phase -eq 'AfterInstallMove' -and $Path -eq $failingPath) { throw 'injected destination failure' }
+            }
+
+            foreach ($passThru in $true, $false) {
+                $captured = $null
+                try {
+                    & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot -Direction All `
+                        -PassThru:$passThru -Confirm:$false 6>$null | Out-Null
+                }
+                catch { $captured = $_ }
+                $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationFailed'
+                $captured.Exception.InnerException.Message | Should -BeExactly 'injected destination failure'
+                $result = $captured.TargetObject
+                $result.Status | Should -BeExactly 'RolledBack'
+                $result.Executed | Should -BeFalse
+                $result.Failure.Message | Should -BeExactly 'injected destination failure'
+                $result.Failure.RollbackSucceeded | Should -BeTrue
+                @($result.Failure.RollbackErrors).Count | Should -Be 0
+                @($result.Failure.Journal | Where-Object RollbackStatus -eq 'Restored').Path | Should -Contain $policySource
+                @($result.Failure.AffectedPaths) | Should -Contain $failingPath
+                @($result.Failure.Journal | Where-Object { $_.BackupPresent -or $_.StagePresent }).Count | Should -Be 0
+                @($result.Collection + $result.Distribution | Where-Object Outcome -in 'Planned', 'Updated').Count |
+                    Should -Be 0
+                foreach ($count in $result.Summary.Executed.PSObject.Properties.Value) { $count | Should -Be 0 }
+                Get-GlobalState | Should -BeExactly $before
+            }
+        }
+
+        It 'reports the exact backup path when rollback cannot restore a participant' {
+            $commitPath = [IO.Path]::GetFullPath($packageRoot)
+            $tamperPath = $settingsSource
+            Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
+                if ($Phase -eq 'BeforeGlobalCommit' -and $Path -eq $commitPath) {
+                    [IO.File]::WriteAllText($tamperPath, 'concurrent edit')
+                    throw 'injected commit failure'
+                }
+            }
+
+            $captured = $null
+            try { Invoke-GlobalSync -Direction All | Out-Null } catch { $captured = $_ }
+            $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationRollbackFailed'
+            $captured.Exception.InnerException.Message | Should -BeExactly 'injected commit failure'
+            $result = $captured.TargetObject
+            $result.Status | Should -BeExactly 'RollbackFailed'
+            $result.Failure.RollbackSucceeded | Should -BeFalse
+            $record = @($result.Failure.Journal | Where-Object Path -eq $settingsSource)[0]
+            $record.RollbackStatus | Should -BeExactly 'Failed'
+            $record.BackupPresent | Should -BeTrue
+            Read-Text $record.BackupPath | Should -BeExactly 'baseline settings'
+            @($result.Failure.Recovery) -join "`n" | Should -Match ([regex]::Escape($record.BackupPath))
+            Read-Text $settingsSource | Should -BeExactly 'concurrent edit'
+            Read-Text $policySource | Should -BeExactly 'shared policy'
+            Read-Text (Join-Path $one $policyDestination) | Should -BeExactly 'shared policy'
+        }
+    }
+
+    Context 'Configuration root provenance' {
+        BeforeEach {
+            $script:one = Initialize-GlobalProject 'project one'
+            $script:two = Initialize-GlobalProject 'project two'
+            Install-GlobalConfiguration $one Example
+            $script:foreignRoot = Join-Path $caseDirectory 'foreign packages'
+            $foreignExample = Join-Path $foreignRoot 'Example'
+            New-Item -ItemType Directory -Path $foreignExample -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $example 'configuration.json') -Destination $foreignExample
+            $script:foreignSource = Join-Path $foreignExample 'settings.json'
+            Write-Text $foreignSource 'foreign settings'
+            & $installScript -ProjectPath $two -ConfigurationRoot $foreignRoot -Configuration Example `
+                -Confirm:$false *>&1 | Out-Null
+            Write-Text (Join-Path $one $settingsDestination) 'local change'
+            Write-Text (Join-Path $two $settingsDestination) 'foreign change'
+            $script:foreignHash = (Get-FileHash -LiteralPath $foreignSource).Hash
+        }
+
+        It 'blocks <Direction> (WhatIf: <Preview>) for an installation from another root with the same package name' -ForEach @(
+            @{ Direction = 'ToSource'; Preview = $false }
+            @{ Direction = 'ToDestinations'; Preview = $false }
+            @{ Direction = 'All'; Preview = $false }
+            @{ Direction = 'ToSource'; Preview = $true }
+            @{ Direction = 'ToDestinations'; Preview = $true }
+            @{ Direction = 'All'; Preview = $true }
+        ) {
+            $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $two Example) Example
+            $receipt.ConfigurationRoot.Path | Should -BeExactly ([IO.Path]::GetFullPath($foreignRoot))
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync -Direction $Direction -Preview:$Preview
+            $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'ForeignConfigurationRoot')
+            $conflict.Count | Should -Be 1
+            @($conflict[0].Projects) | Should -Be @($two)
+            $conflict[0].Message | Should -Match ([regex]::Escape([IO.Path]::GetFullPath($foreignRoot)))
+            $blocked.Discovery.Blocked | Should -BeTrue
+            $blocked.CollectionEvaluated | Should -BeFalse
+            $blocked.DistributionEvaluated | Should -BeFalse
+            Get-GlobalState | Should -BeExactly $before
+            (Get-FileHash -LiteralPath $foreignSource).Hash | Should -BeExactly $foreignHash
+        }
+
+        It 'reports a malformed package in the selected root distinctly from a foreign root' {
+            Write-Text (Join-Path $example 'configuration.json') '{ not json'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync
+            $unresolved = @($blocked.Conflicts | Where-Object Kind -eq 'UnresolvedConfiguration')
+            $unresolved.Count | Should -Be 1
+            @($unresolved[0].Projects) | Should -Be @($one)
+            @($blocked.Conflicts | Where-Object Kind -eq 'ForeignConfigurationRoot').Projects | Should -Be @($two)
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'treats a configuration root replaced at the same path as foreign' {
+            Remove-Item -LiteralPath $two -Recurse -Force
+            $copy = Join-Path $caseDirectory 'copied packages'
+            Copy-Item -LiteralPath $packageRoot -Destination $copy -Recurse
+            Remove-Item -LiteralPath $packageRoot -Recurse -Force
+            Rename-Item -LiteralPath $copy -NewName (Split-Path -Leaf $packageRoot)
+
+            $blocked = Get-BlockedGlobalSync
+            $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'ForeignConfigurationRoot')[0]
+            $conflict.Message | Should -Match 'replaced'
+            Read-Text $settingsSource | Should -BeExactly 'baseline settings'
+        }
+
+        It 'accepts a renamed configuration root as the same origin and reports the relocation' {
+            Remove-Item -LiteralPath $two -Recurse -Force
+            $renamed = Join-Path $caseDirectory 'renamed packages'
+            Rename-Item -LiteralPath $packageRoot -NewName (Split-Path -Leaf $renamed)
+            $script:packageRoot = $renamed
+
+            $result = Invoke-GlobalSync
+            $result.Status | Should -BeExactly 'Completed'
+            @($result.Notes) -join "`n" | Should -Match 'rename or move'
+            Read-Text (Join-Path $renamed 'Example\settings.json') | Should -BeExactly 'local change'
+        }
+    }
+
+    Context 'Baseline transitions' {
+        BeforeEach {
+            $script:one = Initialize-GlobalProject 'project one'
+            $script:two = Initialize-GlobalProject 'project two'
+            $script:three = Initialize-GlobalProject 'project three'
+            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration $project Example }
+            $script:baselineHash = Get-TextHash 'baseline settings'
+        }
+
+        It 'repeats ToSource and ToDestinations idempotently and detects a new edit between them' {
+            Write-Text (Join-Path $one $settingsDestination) 'collected'
+            (Invoke-GlobalSync).Status | Should -BeExactly 'Completed'
+            $again = Invoke-GlobalSync
+            $again.Status | Should -BeExactly 'NoChanges'
+            $again.Conflicts.Count | Should -Be 0
+            Get-ReceiptState $two Example $settingsDestination | Should -BeExactly $baselineHash
+
+            Write-Text (Join-Path $two $settingsDestination) 'new edit in two'
+            $blocked = Get-BlockedGlobalSync -Direction ToDestinations
+            @($blocked.Conflicts | Where-Object Kind -eq 'DestinationModified').Projects | Should -Be @($two)
+            Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'new edit in two'
+
+            Write-Text (Join-Path $two $settingsDestination) 'baseline settings'
+            (Invoke-GlobalSync -Direction ToDestinations).Status | Should -BeExactly 'Completed'
+            $repeat = Invoke-GlobalSync -Direction ToDestinations
+            $repeat.Status | Should -BeExactly 'NoChanges'
+            @($repeat.Distribution.Outcome | Sort-Object -Unique) | Should -Be @('AlreadyCurrent')
+            foreach ($project in $one, $two, $three) {
+                Get-ReceiptState $project Example $settingsDestination | Should -BeExactly (Get-TextHash 'collected')
+            }
+            (Invoke-GlobalSync -Direction All).Status | Should -BeExactly 'NoChanges'
+        }
+
+        It 'treats a destination that already holds the collected change as current rather than conflicting' {
+            Write-Text (Join-Path $one $settingsDestination) 'first'
+            Invoke-GlobalSync | Out-Null
+            Write-Text (Join-Path $one $settingsDestination) 'second'
+            Write-Text (Join-Path $two $settingsDestination) 'second'
+
+            $result = Invoke-GlobalSync
+            $result.Conflicts.Count | Should -Be 0
+            Read-Text $settingsSource | Should -BeExactly 'second'
+            $entry = @($result.Collection)[0]
+            @($entry.ContributingProjects) | Should -Be @($one)
+            $twoReference = @($entry.Destinations | Where-Object ProjectRoot -eq $two)[0]
+            $twoReference.Modified | Should -BeTrue
+            $twoReference.Contributed | Should -BeFalse
+            $twoReference.MatchesProposedSource | Should -BeTrue
+
+            $distributed = Invoke-GlobalSync -Direction ToDestinations
+            ($distributed.Distribution | Where-Object ProjectRoot -eq $two).Outcome | Should -BeExactly 'AlreadyCurrent'
+            ($distributed.Distribution | Where-Object ProjectRoot -eq $three).Outcome | Should -BeExactly 'Updated'
+            foreach ($project in $one, $two, $three) {
+                Get-ReceiptState $project Example $settingsDestination | Should -BeExactly (Get-TextHash 'second')
+            }
+        }
+
+        It 'still reports a genuinely different destination change after collection as a conflict' {
+            Write-Text (Join-Path $one $settingsDestination) 'first'
+            Invoke-GlobalSync | Out-Null
+            Write-Text (Join-Path $one $settingsDestination) 'second'
+            Write-Text (Join-Path $two $settingsDestination) 'different'
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync
+            @($blocked.Conflicts | Where-Object Kind -eq 'SourceAndDestinationChanged').Projects | Should -Be @($two)
+            Get-GlobalState | Should -BeExactly $before
+        }
+    }
+
+    Context 'Discovery reporting' {
+        It 'reports repositories without installations and excluded paths' {
+            $one = Initialize-GlobalProject 'project one'
+            $empty = Initialize-GlobalProject 'empty project'
+            $excluded = Initialize-GlobalProject 'ignored\project'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $excluded Example
+
+            $complete = Invoke-GlobalSync
+            $complete.Discovery.Complete | Should -BeTrue
+            @($complete.Discovery.RepositoriesWithoutInstallations) | Should -Be @($empty)
+            $complete.Summary.Projects | Should -Be 2
+
+            $ignored = Join-Path $projectsRoot 'ignored'
+            $limited = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+                -ExcludePath $ignored -PassThru -Confirm:$false 6>$null
+            $limited.Discovery.Complete | Should -BeFalse
+            @($limited.Discovery.ExcludedPaths) | Should -Be @($ignored)
+            @($limited.Discovery.SkippedPaths | Where-Object Reason -eq 'Excluded').Path | Should -Be @($ignored)
+            $limited.Summary.Projects | Should -Be 1
+        }
+
+        It 'converts unreadable linked worktree metadata into a discovery conflict' {
+            $one = Initialize-GlobalProject 'project one'
+            & git -C $one -c user.name=Test -c user.email=test@example.invalid commit --quiet --allow-empty -m init
+            $linked = Join-Path $caseDirectory 'outside\linked'
+            & git -C $one worktree add --quiet --detach -- $linked
+            Install-GlobalConfiguration $linked Example
+            $administration = @(Get-ChildItem -LiteralPath (Join-Path $one '.git\worktrees') -Directory)[0].FullName
+            $gitdirFile = Join-Path $administration 'gitdir'
+            Remove-Item -LiteralPath $gitdirFile -Force
+            New-Item -ItemType Directory -Path $gitdirFile | Out-Null
+
+            $blocked = Get-BlockedGlobalSync
+            @($blocked.Conflicts | Where-Object Kind -eq 'Discovery').Message -join "`n" |
+                Should -Match 'linked worktree metadata'
+        }
+    }
+}

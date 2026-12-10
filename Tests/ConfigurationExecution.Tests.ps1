@@ -622,7 +622,7 @@ Describe 'Configuration execution' {
         Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $receipt = Read-ConfigurationReceipt $receiptPath Example
-        $receipt.SchemaVersion | Should -Be 3
+        $receipt.SchemaVersion | Should -Be 4
         $receipt.Files.Count | Should -Be 1
         $receipt.Files[0].Destination | Should -BeExactly 'nested\deep\one.txt'
         $receipt.Directories.Count | Should -Be 1
