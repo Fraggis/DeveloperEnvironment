@@ -21,7 +21,7 @@ list is also checked by the module tests.
 
 ## Parameter ordering
 
-Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot` when applicable, then `Configuration`, followed by command-specific options. Global synchronization uses `ConfigurationRoot`, then `ProjectSearchPath`; global-only options are named parameters. Prefer named parameters in scripts.
+Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot`, then `Configuration`. Global synchronization positional arguments follow `ProjectSearchPath`, then `ConfigurationRoot`; global-only options are named parameters. Prefer named parameters in scripts.
 
 ## Install-DEConfiguration
 
@@ -52,8 +52,8 @@ Project scope preserves the existing bidirectional, receipt-owned synchronizatio
 
 | Parameter | Type | Required/default | Position |
 |---|---|---|---|
-| `ConfigurationRoot` | String | Required | 0 |
-| `ProjectSearchPath` | String[] | Required | 1 |
+| `ProjectSearchPath` | String[] | Required | 0 |
+| `ConfigurationRoot` | String | Required | 1 |
 | `ExcludePath` | String[] | Empty | Named |
 | `Direction` | String | `ToSource` | Named |
 | `PassThru` | Switch | False | Named |
@@ -64,7 +64,8 @@ Project-only parameters cannot be combined with global-only parameters. Supplyin
 
 ```powershell
 Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
-Sync-DEConfiguration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
+Sync-DEConfiguration -ProjectSearchPath '<projects-root>' -ConfigurationRoot '<configuration-root>' -Direction All -WhatIf -PassThru
+Sync-DEConfiguration '<projects-root>' '<configuration-root>' -Direction All -WhatIf -PassThru
 ```
 
 ## Uninstall-DEConfiguration

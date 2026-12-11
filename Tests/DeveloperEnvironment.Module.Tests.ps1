@@ -144,8 +144,12 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         ($projectSet.Parameters | Where-Object Name -eq 'ProjectPath').Position | Should -Be 0
         ($projectSet.Parameters | Where-Object Name -eq 'ConfigurationRoot').Position | Should -Be 1
         ($projectSet.Parameters | Where-Object Name -eq 'Configuration').Position | Should -Be 2
-        ($globalSet.Parameters | Where-Object Name -eq 'ConfigurationRoot').Position | Should -Be 0
-        ($globalSet.Parameters | Where-Object Name -eq 'ProjectSearchPath').Position | Should -Be 1
+        ($globalSet.Parameters | Where-Object Name -eq 'ProjectSearchPath').Position | Should -Be 0
+        ($globalSet.Parameters | Where-Object Name -eq 'ConfigurationRoot').Position | Should -Be 1
+        @($projectSet.Parameters | Where-Object Position -ge 0 | Sort-Object Position |
+            ForEach-Object Name) | Should -Be @('ProjectPath', 'ConfigurationRoot', 'Configuration')
+        @($globalSet.Parameters | Where-Object Position -ge 0 | Sort-Object Position |
+            ForEach-Object Name) | Should -Be @('ProjectSearchPath', 'ConfigurationRoot')
         $projectSet.Parameters.Name | Should -Not -Contain 'Direction'
         $globalSet.Parameters.Name | Should -Not -Contain 'ProjectPath'
         { Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<root>' `
@@ -322,7 +326,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             "Sync-DEConfiguration -ProjectPath '$caseRoot\missing' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
             "Sync-DEConfiguration -ProjectPath '' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
             "Sync-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '' -Configuration Ex"
-            "Sync-DEConfiguration -ConfigurationRoot '$configurationRoot' -ProjectSearchPath '$project' -Configuration Ex"
+            "Sync-DEConfiguration -ProjectSearchPath '$project' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
             "$context -Direction All -Configuration Ex"
             "$context -PassThru -Configuration Ex"
             "$context -ExcludePath '$otherProject' -Configuration Ex"
@@ -375,8 +379,8 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         Install-DEConfiguration $project $configurationRoot Example -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeTrue
         Sync-DEConfiguration $project $configurationRoot Example -WhatIf -Confirm:$false 6>$null
-        $globalResult = Sync-DEConfiguration -ConfigurationRoot $configurationRoot `
-            -ProjectSearchPath @($project) -WhatIf -PassThru -Confirm:$false 6>$null
+        $globalResult = Sync-DEConfiguration @($project) $configurationRoot `
+            -WhatIf -PassThru -Confirm:$false 6>$null
         $globalResult.Status | Should -Be 'NoChanges'
         Uninstall-DEConfiguration -ProjectPath $project -WhatIf -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeTrue

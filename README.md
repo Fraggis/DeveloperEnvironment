@@ -83,8 +83,8 @@ Project synchronization is bidirectional and may update **either** the collectio
 Sync-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration Cpp -WhatIf
 Sync-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration Cpp
 
-Sync-DEConfiguration -ConfigurationRoot $configurationRoot -ProjectSearchPath $projects -Direction ToDestinations -WhatIf -PassThru
-Sync-DEConfiguration -ConfigurationRoot $configurationRoot -ProjectSearchPath $projects -Direction ToDestinations -PassThru
+Sync-DEConfiguration -ProjectSearchPath $projects -ConfigurationRoot $configurationRoot -Direction ToDestinations -WhatIf -PassThru
+Sync-DEConfiguration -ProjectSearchPath $projects -ConfigurationRoot $configurationRoot -Direction ToDestinations -PassThru
 ```
 
 Uninstall one configuration at a time, or omit `-Configuration` to remove all installed configurations in that worktree:

@@ -49,7 +49,7 @@ Describe 'Global configuration synchronization' {
         function Invoke-GlobalSync {
             param([string]$Direction = 'ToSource', [string[]]$SearchPath = @($script:projectsRoot), [switch]$Preview)
 
-            return & $script:globalScript -ConfigurationRoot $script:packageRoot -ProjectSearchPath $SearchPath `
+            return & $script:globalScript -ProjectSearchPath $SearchPath -ConfigurationRoot $script:packageRoot `
                 -Direction $Direction -PassThru -WhatIf:$Preview -Confirm:$false 6>$null
         }
 
@@ -261,7 +261,7 @@ Describe 'Global configuration synchronization' {
         It 'is the default direction and collects one modified destination with provenance' {
             Write-Text (Join-Path $one $settingsDestination) 'changed in one'
 
-            $result = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+            $result = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -PassThru -Confirm:$false 6>$null
             $result.Direction | Should -BeExactly 'ToSource'
             $result.Status | Should -BeExactly 'Completed'
@@ -557,7 +557,7 @@ Describe 'Global configuration synchronization' {
                 Should -BeExactly 'Planned'
             Get-GlobalState | Should -BeExactly $before
 
-            $report = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+            $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction All -WhatIf 6>&1 | Out-String
             $report | Should -Match 'Contributed: project'
             $report | Should -Match ([regex]::Escape($two))
@@ -568,7 +568,7 @@ Describe 'Global configuration synchronization' {
         }
 
         It 'prints the plan once and summarizes completed work without repeating provenance' {
-            $report = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+            $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction All -Confirm:$false 6>&1 | Out-String
 
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
@@ -589,7 +589,7 @@ Describe 'Global configuration synchronization' {
             $messages = [Collections.Generic.List[object]]::new()
             $captured = $null
             try {
-                & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                     -Direction All -Confirm:$false 6>&1 | ForEach-Object { $messages.Add($_) }
             }
             catch { $captured = $_ }
@@ -741,7 +741,7 @@ Describe 'Global configuration synchronization' {
             @($blocked.Conflicts.Kind) | Should -Contain 'DivergentDestinationChanges'
             $captured = $null
             try {
-                & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot -WhatIf 6>$null
+                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot -WhatIf 6>$null
             }
             catch { $captured = $_ }
             $captured | Should -Not -BeNullOrEmpty
@@ -760,7 +760,7 @@ Describe 'Global configuration synchronization' {
             foreach ($passThru in $true, $false) {
                 $captured = $null
                 try {
-                    & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot -Direction All `
+                    & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot -Direction All `
                         -PassThru:$passThru -Confirm:$false 6>$null | Out-Null
                 }
                 catch { $captured = $_ }
@@ -974,7 +974,7 @@ Describe 'Global configuration synchronization' {
             $complete.Summary.Projects | Should -Be 2
 
             $ignored = Join-Path $projectsRoot 'ignored'
-            $limited = & $globalScript -ConfigurationRoot $packageRoot -ProjectSearchPath $projectsRoot `
+            $limited = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -ExcludePath $ignored -PassThru -Confirm:$false 6>$null
             $limited.Discovery.Complete | Should -BeFalse
             @($limited.Discovery.ExcludedPaths) | Should -Be @($ignored)

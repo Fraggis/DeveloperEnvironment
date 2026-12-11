@@ -114,7 +114,7 @@ Describe 'Example configuration collection' {
         DeveloperEnvironment\Sync-DEConfiguration -ProjectPath $first -ConfigurationRoot $root `
             -Configuration OpenSource -Confirm:$false 6>$null
         [IO.File]::ReadAllText($source) | Should -Match 'Project edit'
-        $result = DeveloperEnvironment\Sync-DEConfiguration -ConfigurationRoot $root -ProjectSearchPath $projects `
+        $result = DeveloperEnvironment\Sync-DEConfiguration -ProjectSearchPath $projects -ConfigurationRoot $root `
             -Direction ToDestinations -PassThru -Confirm:$false 6>$null
         $result.Conflicts.Count | Should -Be 0
         [IO.File]::ReadAllText($secondFile) | Should -BeExactly ([IO.File]::ReadAllText($source))
@@ -123,7 +123,7 @@ Describe 'Example configuration collection' {
         [IO.File]::AppendAllText($secondFile, "`nDifferent project edit`n")
         $sourceBefore = [IO.File]::ReadAllText($source)
         $projectBefore = [IO.File]::ReadAllText($secondFile)
-        { DeveloperEnvironment\Sync-DEConfiguration -ConfigurationRoot $root -ProjectSearchPath $projects `
+        { DeveloperEnvironment\Sync-DEConfiguration -ProjectSearchPath $projects -ConfigurationRoot $root `
                 -Direction ToDestinations -PassThru -Confirm:$false 6>$null } |
             Should -Throw '*Global synchronization is blocked*'
         [IO.File]::ReadAllText($source) | Should -BeExactly $sourceBefore

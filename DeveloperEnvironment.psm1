@@ -117,7 +117,8 @@ function Sync-DEConfiguration {
 
     .PARAMETER ConfigurationRoot
     Existing configuration root used by the installation. Required in both scopes; its recorded
-    filesystem identity is checked against receipt provenance.
+    filesystem identity is checked against receipt provenance. It is position 1 in both parameter
+    sets.
 
     .PARAMETER Configuration
     Configuration name recorded by the project receipt. Required in project scope; project
@@ -127,7 +128,7 @@ function Sync-DEConfiguration {
 
     .PARAMETER ProjectSearchPath
     One or more existing directories recursively searched for Git worktrees. This parameter selects
-    global scope; registered linked worktrees are also considered.
+    global scope and occupies position 0. Registered linked worktrees are also considered.
 
     .PARAMETER ExcludePath
     Directories below a ProjectSearchPath root omitted from recursive global discovery. Excluded and
@@ -148,9 +149,14 @@ function Sync-DEConfiguration {
     Previews bidirectional synchronization of one installed configuration.
 
     .EXAMPLE
-    Sync-DEConfiguration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
+    Sync-DEConfiguration -ProjectSearchPath '<projects-root>' -ConfigurationRoot '<configuration-root>' -Direction All -WhatIf -PassThru
 
     Previews coordinated global collection and distribution and returns the structured result.
+
+    .EXAMPLE
+    Sync-DEConfiguration '<projects-root>' '<configuration-root>' -Direction All -WhatIf -PassThru
+
+    Uses the global positional order: ProjectSearchPath followed by ConfigurationRoot.
 
     .OUTPUTS
     Project scope: none. Global scope: a structured result object only when -PassThru is specified.
@@ -168,15 +174,15 @@ function Sync-DEConfiguration {
         [Parameter(Mandatory, ParameterSetName = 'Project', Position = 0)]
         [string]$ProjectPath,
 
-        [Parameter(Mandatory, ParameterSetName = 'Project', Position = 1)]
         [Parameter(Mandatory, ParameterSetName = 'Global', Position = 0)]
+        [string[]]$ProjectSearchPath,
+
+        [Parameter(Mandatory, ParameterSetName = 'Project', Position = 1)]
+        [Parameter(Mandatory, ParameterSetName = 'Global', Position = 1)]
         [string]$ConfigurationRoot,
 
         [Parameter(Mandatory, ParameterSetName = 'Project', Position = 2)]
         [string]$Configuration,
-
-        [Parameter(Mandatory, ParameterSetName = 'Global', Position = 1)]
-        [string[]]$ProjectSearchPath,
 
         [Parameter(ParameterSetName = 'Global')]
         [string[]]$ExcludePath = @(),

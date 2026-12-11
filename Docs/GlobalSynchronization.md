@@ -4,8 +4,8 @@ The global parameter set of `Sync-DEConfiguration` discovers installations assoc
 
 ```powershell
 Sync-DEConfiguration `
-    -ConfigurationRoot '<configuration-root>' `
     -ProjectSearchPath '<projects-root>' `
+    -ConfigurationRoot '<configuration-root>' `
     -Direction ToSource -WhatIf -PassThru
 ```
 
