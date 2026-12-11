@@ -97,7 +97,7 @@ function Sync-DEConfiguration {
     .DESCRIPTION
     The Project parameter set synchronizes one installed configuration bidirectionally between
     receipt-owned copies and their recorded package sources. The Global parameter set discovers
-    installations associated with ConfigurationRoot and coordinates source, destination, and receipt
+    installations associated with a configuration root and coordinates source, destination, and receipt
     changes in one plan and transaction.
 
     Global Direction values are ToSource, ToDestinations, and All. Discovery honors ExcludePath,
@@ -117,9 +117,9 @@ function Sync-DEConfiguration {
     project scope and destinations remain rooted at the worktree root.
 
     .PARAMETER ConfigurationRoot
-    Existing configuration root used by the installation. Required in both scopes; its recorded
-    filesystem identity is checked against receipt provenance. It is position 1 in both parameter
-    sets.
+    Configuration root used by the installation. By default it is resolved from receipt provenance.
+    Supply it when the root has moved or to select it explicitly. Its filesystem identity is checked
+    against the receipt. It is position 1 in both parameter sets.
 
     .PARAMETER Configuration
     Configuration name recorded by the project receipt. Required in project scope; project
@@ -178,8 +178,8 @@ function Sync-DEConfiguration {
         [Parameter(Mandatory, ParameterSetName = 'Global', Position = 0)]
         [string[]]$ProjectSearchPath,
 
-        [Parameter(Mandatory, ParameterSetName = 'Project', Position = 1)]
-        [Parameter(Mandatory, ParameterSetName = 'Global', Position = 1)]
+        [Parameter(ParameterSetName = 'Project', Position = 1)]
+        [Parameter(ParameterSetName = 'Global', Position = 1)]
         [string]$ConfigurationRoot,
 
         [Parameter(Mandatory, ParameterSetName = 'Project', Position = 2)]
@@ -199,9 +199,9 @@ function Sync-DEConfiguration {
     if ($PSCmdlet.ParameterSetName -eq 'Project') {
         $parameters = @{
             ProjectPath = $ProjectPath
-            ConfigurationRoot = $ConfigurationRoot
             Configuration = $Configuration
         }
+        if ($PSBoundParameters.ContainsKey('ConfigurationRoot')) { $parameters.ConfigurationRoot = $ConfigurationRoot }
         if ($PSBoundParameters.ContainsKey('WhatIf')) { $parameters.WhatIf = $PSBoundParameters.WhatIf }
         if ($PSBoundParameters.ContainsKey('Confirm')) { $parameters.Confirm = $PSBoundParameters.Confirm }
         if ($PSBoundParameters.ContainsKey('Verbose')) { $parameters.Verbose = $PSBoundParameters.Verbose }
@@ -210,12 +210,12 @@ function Sync-DEConfiguration {
     }
 
     $parameters = @{
-        ConfigurationRoot = $ConfigurationRoot
         ProjectSearchPath = $ProjectSearchPath
         ExcludePath = $ExcludePath
         Direction = $Direction
         PassThru = $PassThru
     }
+    if ($PSBoundParameters.ContainsKey('ConfigurationRoot')) { $parameters.ConfigurationRoot = $ConfigurationRoot }
     if ($PSBoundParameters.ContainsKey('WhatIf')) { $parameters.WhatIf = $PSBoundParameters.WhatIf }
     if ($PSBoundParameters.ContainsKey('Confirm')) { $parameters.Confirm = $PSBoundParameters.Confirm }
     if ($PSBoundParameters.ContainsKey('Verbose')) { $parameters.Verbose = $PSBoundParameters.Verbose }

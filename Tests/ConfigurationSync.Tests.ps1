@@ -86,6 +86,99 @@ Describe 'Bidirectional configuration synchronization' {
     AfterEach { Complete-TestRepositoryFixture -CaseDirectory $fixture.CaseDirectory }
     AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
 
+    It 'resolves the project root from its receipt (WhatIf: <Preview>)' -ForEach @(
+        @{ Preview = $false }
+        @{ Preview = $true }
+    ) {
+        [IO.File]::WriteAllText($source, 'source update')
+        $beforeReceipt = (Get-FileHash $receiptPath).Hash
+        & $syncScript -ProjectPath $fixture.Project -Configuration Example `
+            -WhatIf:$Preview -Confirm:$false 6>$null
+        if ($Preview) {
+            [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+            (Get-FileHash $receiptPath).Hash | Should -BeExactly $beforeReceipt
+        }
+        else { [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'source update' }
+    }
+
+    It 'requires the current path when the recorded root has moved and accepts its identity' {
+        $moved = Join-Path $fixture.CaseDirectory 'moved packages'
+        Rename-Item -LiteralPath $fixture.ConfigurationRoot -NewName (Split-Path -Leaf $moved)
+        $beforeReceipt = (Get-FileHash $receiptPath).Hash
+        { & $syncScript -ProjectPath $fixture.Project -Configuration Example -WhatIf 6>$null } |
+            Should -Throw '*Cannot locate*ConfigurationRoot*'
+        & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $moved `
+            -Configuration Example -WhatIf 6>$null
+        (Get-FileHash $receiptPath).Hash | Should -BeExactly $beforeReceipt
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+    }
+
+    It 'rejects a foreign explicit root even when it contains the same package' {
+        $foreign = Join-Path $fixture.CaseDirectory 'foreign packages'
+        Copy-Item -LiteralPath $fixture.ConfigurationRoot -Destination $foreign -Recurse
+        [IO.File]::WriteAllText($projectFile, 'local change')
+        $beforeReceipt = (Get-FileHash $receiptPath).Hash
+        { & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $foreign `
+                -Configuration Example -WhatIf 6>$null } | Should -Throw '*ForeignConfigurationRoot*'
+        (Get-FileHash $receiptPath).Hash | Should -BeExactly $beforeReceipt
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'local change'
+        [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
+    }
+
+    It 'does not update a shared destination owned by a foreign root' {
+        $foreign = Join-Path $fixture.CaseDirectory 'foreign packages'
+        Copy-Item -LiteralPath $fixture.ConfigurationRoot -Destination $foreign -Recurse
+        $other = Join-Path $foreign 'other'
+        Copy-Item -LiteralPath (Join-Path $foreign 'package') -Destination $other -Recurse
+        $manifestPath = Join-Path $other 'manifest.json'
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $manifest.name = 'Other'
+        [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6))
+        & $installScript -ProjectPath $fixture.Project -ConfigurationRoot $foreign `
+            -Configuration Other -Confirm:$false *>&1 | Out-Null
+        $otherReceipt = Get-ConfigurationReceiptPath $fixture.Project Other
+        $beforeReceipt = (Get-FileHash $receiptPath).Hash
+        $beforeOther = (Get-FileHash $otherReceipt).Hash
+        [IO.File]::WriteAllText($source, 'source update')
+        $report = & $syncScript -ProjectPath $fixture.Project -Configuration Example -Confirm:$false 6>&1 | Out-String
+        $report | Should -Match 'different configuration root'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        (Get-FileHash $receiptPath).Hash | Should -BeExactly $beforeReceipt
+        (Get-FileHash $otherReceipt).Hash | Should -BeExactly $beforeOther
+    }
+
+    It 'rejects an invalid inferred root before planning and leaves state untouched' {
+        [IO.File]::WriteAllText((Join-Path $fixture.Package 'manifest.json'), '{ not json')
+        $beforeReceipt = (Get-FileHash $receiptPath).Hash
+        Mock -ModuleName ConfigurationSync Get-ConfigurationSyncPlan { throw 'Planning ran' }
+        { & $syncScript -ProjectPath $fixture.Project -Configuration Example -WhatIf 6>$null } |
+            Should -Throw '*Invalid ConfigurationRoot*'
+        Should -Invoke -ModuleName ConfigurationSync Get-ConfigurationSyncPlan -Times 0 -Exactly
+        (Get-FileHash $receiptPath).Hash | Should -BeExactly $beforeReceipt
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
+    }
+
+    It 'rejects an unsupported project receipt without inferring a root' {
+        $data = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+        $data.schemaVersion = 3
+        [IO.File]::WriteAllText($receiptPath, ($data | ConvertTo-Json -Depth 20))
+        $beforeReceipt = (Get-FileHash $receiptPath).Hash
+        { & $syncScript -ProjectPath $fixture.Project -Configuration Example -WhatIf 6>$null } |
+            Should -Throw '*Unsupported receipt schemaVersion*'
+        (Get-FileHash $receiptPath).Hash | Should -BeExactly $beforeReceipt
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
+    }
+
+    It 'reports a missing selected receipt when no root is supplied' {
+        Remove-Item -LiteralPath $receiptPath
+        { & $syncScript -ProjectPath $fixture.Project -Configuration Example -WhatIf 6>$null } |
+            Should -Throw '*No installation receipt*'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
+    }
+
     It 'leaves files and receipt unchanged when neither side changed' {
         $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $output = Invoke-SyncFixture $fixture

@@ -43,7 +43,7 @@ This command has mutually exclusive `Project` and `Global` parameter sets.
 | Parameter | Type | Required/default | Position |
 |---|---|---|---|
 | `ProjectPath` | String | Required | 0 |
-| `ConfigurationRoot` | String | Required | 1 |
+| `ConfigurationRoot` | String | Resolved from receipt | 1 |
 | `Configuration` | String | Required | 2 |
 
 Project scope preserves the existing bidirectional, receipt-owned synchronization and conflict behavior. It has no direction or force option.
@@ -53,7 +53,7 @@ Project scope preserves the existing bidirectional, receipt-owned synchronizatio
 | Parameter | Type | Required/default | Position |
 |---|---|---|---|
 | `ProjectSearchPath` | String[] | Required | 0 |
-| `ConfigurationRoot` | String | Required | 1 |
+| `ConfigurationRoot` | String | Resolved from receipts | 1 |
 | `ExcludePath` | String[] | Empty | Named |
 | `Direction` | String | `ToSource` | Named |
 | `PassThru` | Switch | False | Named |
@@ -64,6 +64,8 @@ Project-only parameters cannot be combined with global-only parameters. Supplyin
 
 ```powershell
 Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
+Sync-DEConfiguration -ProjectPath '<project>' -Configuration Example -WhatIf
+Sync-DEConfiguration -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
 Sync-DEConfiguration -ProjectSearchPath '<projects-root>' -ConfigurationRoot '<configuration-root>' -Direction All -WhatIf -PassThru
 Sync-DEConfiguration '<projects-root>' '<configuration-root>' -Direction All -WhatIf -PassThru
 ```

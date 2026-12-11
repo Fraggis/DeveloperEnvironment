@@ -166,6 +166,137 @@ Describe 'Global configuration synchronization' {
             Get-GlobalState | Should -BeExactly $before
         }
 
+        Context 'Receipt-driven root resolution' {
+            It 'resolves the root and synchronizes without an explicit root (WhatIf: <Preview>)' -ForEach @(
+                @{ Preview = $false }
+                @{ Preview = $true }
+            ) {
+                $project = Initialize-GlobalProject 'project'
+                Install-GlobalConfiguration $project Example
+                Write-Text $settingsSource 'updated source'
+                $before = Get-GlobalState
+                $result = & $globalScript -ProjectSearchPath $projectsRoot -Direction ToDestinations `
+                    -PassThru -WhatIf:$Preview -Confirm:$false 6>$null
+                $result.ConfigurationRoot | Should -BeExactly ([IO.Path]::GetFullPath($packageRoot))
+                $result.Summary.Installations | Should -Be 1
+                if ($Preview) { Get-GlobalState | Should -BeExactly $before }
+                else { Read-Text (Join-Path $project $settingsDestination) | Should -BeExactly 'updated source' }
+            }
+
+            It 'reports when there are no installations' {
+                Initialize-GlobalProject 'empty' | Out-Null
+                { & $globalScript -ProjectSearchPath $projectsRoot -WhatIf 6>$null } |
+                    Should -Throw '*No installations*'
+            }
+
+            It 'rejects a missing recorded root without changing project or receipt' {
+                $project = Initialize-GlobalProject 'project'
+                Install-GlobalConfiguration $project Example
+                $receipt = Get-ConfigurationReceiptPath $project Example
+                $beforeReceipt = (Get-FileHash $receipt).Hash
+                $beforeProject = Get-Snapshot $project
+                $moved = Join-Path $caseDirectory 'moved packages'
+                Rename-Item -LiteralPath $packageRoot -NewName (Split-Path -Leaf $moved)
+                { & $globalScript -ProjectSearchPath $projectsRoot -WhatIf 6>$null } |
+                    Should -Throw '*Cannot locate*ConfigurationRoot*'
+                (Get-FileHash $receipt).Hash | Should -BeExactly $beforeReceipt
+                Get-Snapshot $project | Should -BeExactly $beforeProject
+
+                $result = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $moved `
+                    -WhatIf -PassThru 6>$null
+                $result.Summary.Installations | Should -Be 1
+                @($result.Notes) -join "`n" | Should -Match 'rename or move'
+            }
+
+            It 'uses another receipt path for the same root after a rename' {
+                $one = Initialize-GlobalProject 'one'
+                Install-GlobalConfiguration $one Example
+                $moved = Join-Path $caseDirectory 'moved packages'
+                Rename-Item -LiteralPath $packageRoot -NewName (Split-Path -Leaf $moved)
+                Write-Text $packageRoot 'replacement file'
+                $script:packageRoot = $moved
+                $two = Initialize-GlobalProject 'two'
+                Install-GlobalConfiguration $two Example
+                $before = Get-GlobalState
+                $result = & $globalScript -ProjectSearchPath $projectsRoot -WhatIf -PassThru 6>$null
+                $result.ConfigurationRoot | Should -BeExactly $moved
+                $result.Summary.Installations | Should -Be 2
+                @($result.Notes) -join "`n" | Should -Match 'rename or move'
+                Get-GlobalState | Should -BeExactly $before
+            }
+
+            It 'does not resolve a recorded root through a junction' {
+                $one = Initialize-GlobalProject 'one'
+                Install-GlobalConfiguration $one Example
+                $oldRoot = $packageRoot
+                $moved = Join-Path $caseDirectory 'moved packages'
+                Rename-Item -LiteralPath $oldRoot -NewName (Split-Path -Leaf $moved)
+                Initialize-TestJunctionFixture -Path $oldRoot -Target $moved
+                $script:packageRoot = $moved
+                $before = Get-GlobalState
+
+                { & $globalScript -ProjectSearchPath $projectsRoot -WhatIf 6>$null } |
+                    Should -Throw '*Cannot locate*ConfigurationRoot*'
+                { & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $oldRoot -WhatIf 6>$null } |
+                    Should -Throw '*Invalid ConfigurationRoot*regular directory*'
+                $result = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $moved `
+                    -WhatIf -PassThru 6>$null
+                $result.Summary.Installations | Should -Be 1
+                Get-GlobalState | Should -BeExactly $before
+
+                $two = Initialize-GlobalProject 'two'
+                Install-GlobalConfiguration $two Example
+                $before = Get-GlobalState
+                $result = & $globalScript -ProjectSearchPath $projectsRoot -WhatIf -PassThru 6>$null
+                $result.ConfigurationRoot | Should -BeExactly $moved
+                $result.Summary.Installations | Should -Be 2
+                Get-GlobalState | Should -BeExactly $before
+            }
+
+            It 'rejects an invalid inferred root before manifest resolution (WhatIf: <Preview>)' -ForEach @(
+                @{ Preview = $false }
+                @{ Preview = $true }
+            ) {
+                $project = Initialize-GlobalProject 'project'
+                Install-GlobalConfiguration $project Example
+                Write-Text (Join-Path $example 'configuration.json') '{ not json'
+                $before = Get-GlobalState
+                Mock -ModuleName ConfigurationSync Get-ConfigurationManifest { throw 'Manifest planning ran' }
+                { & $globalScript -ProjectSearchPath $projectsRoot -WhatIf:$Preview 6>$null } |
+                    Should -Throw '*Invalid ConfigurationRoot*'
+                Should -Invoke -ModuleName ConfigurationSync Get-ConfigurationManifest -Times 0 -Exactly
+                Get-GlobalState | Should -BeExactly $before
+            }
+
+            It 'rejects an inferred root without configuration definitions' {
+                $project = Initialize-GlobalProject 'project'
+                Install-GlobalConfiguration $project Example
+                foreach ($package in @($openSource, $llvm, $example)) {
+                    Remove-Item -LiteralPath (Join-Path $package 'configuration.json')
+                }
+                $before = Get-GlobalState
+                { & $globalScript -ProjectSearchPath $projectsRoot -WhatIf 6>$null } |
+                    Should -Throw '*Invalid ConfigurationRoot*No configuration manifests*'
+                Get-GlobalState | Should -BeExactly $before
+            }
+
+            It 'blocks an unsupported receipt without an explicit root' {
+                $project = Initialize-GlobalProject 'project'
+                Install-GlobalConfiguration $project Example
+                $receipt = Get-ConfigurationReceiptPath $project Example
+                $data = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+                $data.schemaVersion = 3
+                Write-Text $receipt ($data | ConvertTo-Json -Depth 20)
+                $before = Get-GlobalState
+                $captured = $null
+                try { & $globalScript -ProjectSearchPath $projectsRoot -WhatIf 6>$null }
+                catch { $captured = $_ }
+                $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
+                @($captured.TargetObject.Conflicts.Kind) | Should -Contain 'InvalidReceipt'
+                Get-GlobalState | Should -BeExactly $before
+            }
+        }
+
         It 'accepts a valid root and proceeds to discovery under WhatIf' {
             $project = Initialize-GlobalProject 'project'
             Install-GlobalConfiguration $project Example
@@ -190,6 +321,80 @@ Describe 'Global configuration synchronization' {
     }
 
     Context 'Discovery' {
+        It 'preserves discovery errors and blocks partial planning with <RootSelection> root selection (WhatIf: <Preview>)' -ForEach @(
+            @{ RootSelection = 'automatic'; Preview = $false }
+            @{ RootSelection = 'automatic'; Preview = $true }
+            @{ RootSelection = 'matching'; Preview = $false }
+            @{ RootSelection = 'matching'; Preview = $true }
+            @{ RootSelection = 'foreign'; Preview = $false }
+            @{ RootSelection = 'foreign'; Preview = $true }
+        ) {
+            $one = Initialize-GlobalProject 'valid project'
+            $two = Initialize-GlobalProject 'invalid project'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $two Example
+            Write-Text (Join-Path $one $settingsDestination) 'pending change'
+            $invalidReceipt = Get-ConfigurationReceiptPath $two Example
+            Write-Text $invalidReceipt '{ not json'
+            $missingSearchPath = Join-Path $caseDirectory 'missing search path'
+            $parameters = @{
+                ProjectSearchPath = @($projectsRoot, $missingSearchPath)
+                Direction = 'All'
+                WhatIf = $Preview
+                Confirm = $false
+                PassThru = $true
+            }
+            if ($RootSelection -eq 'matching') { $parameters.ConfigurationRoot = $packageRoot }
+            if ($RootSelection -eq 'foreign') {
+                $foreignRoot = Join-Path $caseDirectory 'foreign packages'
+                Copy-Item -LiteralPath $packageRoot -Destination $foreignRoot -Recurse
+                $parameters.ConfigurationRoot = $foreignRoot
+                $foreignHash = (Get-FileHash (Join-Path $foreignRoot 'Example\settings.json')).Hash
+            }
+            $before = Get-GlobalState
+            Mock -ModuleName ConfigurationSync Resolve-SyncConfigurationRoot { throw 'Root resolution ran' }
+            Mock -ModuleName ConfigurationSync Get-ConfigurationManifest { throw 'Manifest resolution ran' }
+            $messages = [Collections.Generic.List[string]]::new()
+            $captured = $null
+            try {
+                & $globalScript @parameters 6>&1 | ForEach-Object { $messages.Add("$_") }
+            }
+            catch { $captured = $_ }
+
+            $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
+            $blocked = $captured.TargetObject
+            $blocked.Status | Should -BeExactly 'Blocked'
+            $blocked.Executed | Should -BeFalse
+            $blocked.Discovery.Blocked | Should -BeTrue
+            $blocked.CollectionEvaluated | Should -BeFalse
+            $blocked.DistributionEvaluated | Should -BeFalse
+            $blocked.Collection.Count | Should -Be 0
+            $blocked.Distribution.Count | Should -Be 0
+            $blocked.Summary.Planned.SourceUpdates | Should -Be 0
+            $blocked.Summary.Planned.DestinationUpdates | Should -Be 0
+            $blocked.Summary.Planned.BaselineUpdates | Should -Be 0
+            $blocked.Summary.Planned.ReceiptUpdates | Should -Be 0
+            @($blocked.Conflicts.Kind) | Should -Contain 'Discovery'
+            @($blocked.Conflicts.Kind) | Should -Contain 'InvalidReceipt'
+            ($blocked.Conflicts | Where-Object Kind -eq 'Discovery').Message |
+                Should -Match ([regex]::Escape($missingSearchPath))
+            ($blocked.Conflicts | Where-Object Kind -eq 'InvalidReceipt').Message |
+                Should -Match ([regex]::Escape($invalidReceipt))
+            $report = $messages -join "`n"
+            $report | Should -Match ([regex]::Escape($missingSearchPath))
+            $report | Should -Match ([regex]::Escape($invalidReceipt))
+            $report | Should -Match 'Project search path does not exist'
+            $report | Should -Match 'InvalidReceipt.*Inspect and resolve it manually'
+            if ($RootSelection -eq 'foreign') {
+                @($blocked.Conflicts.Kind) | Should -Contain 'ForeignConfigurationRoot'
+                $report | Should -Match 'ForeignConfigurationRoot'
+                (Get-FileHash (Join-Path $foreignRoot 'Example\settings.json')).Hash | Should -BeExactly $foreignHash
+            }
+            Should -Invoke -ModuleName ConfigurationSync Resolve-SyncConfigurationRoot -Times 0 -Exactly
+            Should -Invoke -ModuleName ConfigurationSync Get-ConfigurationManifest -Times 0 -Exactly
+            Get-GlobalState | Should -BeExactly $before
+        }
+
         It 'discovers every project and configuration, including projects in nested directories' {
             $one = Initialize-GlobalProject 'project one'
             $two = Initialize-GlobalProject 'group\project two'
@@ -890,6 +1095,26 @@ Describe 'Global configuration synchronization' {
             Write-Text (Join-Path $one $settingsDestination) 'local change'
             Write-Text (Join-Path $two $settingsDestination) 'foreign change'
             $script:foreignHash = (Get-FileHash -LiteralPath $foreignSource).Hash
+        }
+
+        It 'rejects multiple receipt identities without selecting either collection (WhatIf: <Preview>)' -ForEach @(
+            @{ Preview = $false }
+            @{ Preview = $true }
+        ) {
+            $before = Get-GlobalState
+            { & $globalScript -ProjectSearchPath $projectsRoot -Direction All -WhatIf:$Preview -Confirm:$false 6>$null } |
+                Should -Throw '*multiple configuration roots*ConfigurationRoot*'
+            Get-GlobalState | Should -BeExactly $before
+            (Get-FileHash -LiteralPath $foreignSource).Hash | Should -BeExactly $foreignHash
+        }
+
+        It 'detects an explicitly selected foreign root before resolving manifests' {
+            $before = Get-GlobalState
+            Mock -ModuleName ConfigurationSync Get-ConfigurationManifest { throw 'Manifest planning ran' }
+            $blocked = Get-BlockedGlobalSync -Preview
+            @($blocked.Conflicts.Kind) | Should -Contain 'ForeignConfigurationRoot'
+            Should -Invoke -ModuleName ConfigurationSync Get-ConfigurationManifest -Times 0 -Exactly
+            Get-GlobalState | Should -BeExactly $before
         }
 
         It 'blocks <Direction> (WhatIf: <Preview>) for an installation from another root with the same package name' -ForEach @(

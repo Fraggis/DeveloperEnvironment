@@ -67,6 +67,40 @@ function Get-SyncProvenanceSourcePath {
     return $sourceMatches[0].SourcePath
 }
 
+function Assert-SyncConfigurationRoot {
+    param([Parameter(Mandatory)][string]$ConfigurationRoot)
+
+    try {
+        $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $ConfigurationRoot
+        $packages = Get-ConfigurationPackageCatalog -ConfigurationRoot $origin.path -AllowMissingSources
+        if ($packages.Count -eq 0) {
+            throw 'No configuration manifests were found in immediate child directories.'
+        }
+        return $origin
+    }
+    catch {
+        throw "Invalid ConfigurationRoot '$ConfigurationRoot': $($_.Exception.Message) Supply a directory containing valid configuration packages."
+    }
+}
+
+function Resolve-SyncConfigurationRoot {
+    param([Parameter(Mandatory)][object[]]$Receipts)
+
+    $identities = @($Receipts | ForEach-Object { $_.ConfigurationRoot.Identity } | Sort-Object -Unique)
+    if ($identities.Count -gt 1) {
+        throw 'Installation receipts identify multiple configuration roots. Specify -ConfigurationRoot explicitly and synchronize each root separately.'
+    }
+    $paths = @($Receipts | ForEach-Object { $_.ConfigurationRoot.Path } | Select-Object -Unique)
+    foreach ($path in $paths) {
+        $item = Get-ExistingItem $path
+        if ($null -eq $item -or -not $item.PSIsContainer -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $path
+        if ($origin.identity -ceq $identities[0]) { return $origin.path }
+    }
+    throw "Cannot locate the configuration root recorded in receipt(s): $($paths -join ', '). Restore the original directory or specify its current path with -ConfigurationRoot."
+}
+
 function Get-ConfigurationSyncPlan {
     [CmdletBinding()]
     param(
@@ -95,6 +129,10 @@ function Get-ConfigurationSyncPlan {
         throw "Ambiguous receipts for configuration '$($manifest.Name)'."
     }
     $receipt = if ($receiptMatches.Count -eq 1) { $receiptMatches[0] } else { $null }
+    $rootIdentity = (Get-ConfigurationRootOrigin -ConfigurationRoot $ConfigurationRoot).identity
+    if ($null -ne $receipt -and $receipt.ConfigurationRoot.Identity -cne $rootIdentity) {
+        throw "ForeignConfigurationRoot: receipt '$($receipt.Path)' does not belong to configuration root '$ConfigurationRoot'."
+    }
     foreach ($catalogReceipt in $catalog) {
         $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
             -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)
@@ -310,6 +348,11 @@ function Get-ConfigurationSyncPlan {
             foreach ($candidateFile in $candidateReceipt.Files) {
                 if (-not [string]::Equals($candidateFile.Destination, $relative,
                         [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($candidateReceipt.ConfigurationRoot.Identity -cne $rootIdentity) {
+                    $entry.Action = 'Conflict'
+                    $entry.Reason = 'A shared destination is owned by a receipt from a different configuration root.'
+                    continue
+                }
                 if ($candidateFile.Type -cne 'Copy') {
                     $entry.Action = 'Conflict'
                     $entry.Reason = 'A shared destination has an incompatible deployment method.'
@@ -799,13 +842,31 @@ function Invoke-ConfigurationSync {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     param(
         [Parameter(Mandatory)][string]$ProjectPath,
-        [Parameter(Mandatory)][string]$ConfigurationRoot,
+        [string]$ConfigurationRoot,
         [Parameter(Mandatory)][string]$Configuration
     )
 
     $ErrorActionPreference = 'Stop'
+    if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
+        throw "Project directory does not exist: $ProjectPath"
+    }
+    $projectRoot = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot)
+    $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $Configuration })
+    if ($receiptMatches.Count -gt 1) { throw "Ambiguous receipts for configuration '$Configuration'." }
+    $receipt = if ($receiptMatches.Count -eq 1) { $receiptMatches[0] } else { $null }
+    if (-not $PSBoundParameters.ContainsKey('ConfigurationRoot')) {
+        if ($null -eq $receipt) {
+            throw "No installation receipt for configuration '$Configuration' in project '$projectRoot'. Install the configuration first or specify -ConfigurationRoot."
+        }
+        $ConfigurationRoot = Resolve-SyncConfigurationRoot -Receipts @($receipt)
+    }
+    $origin = Assert-SyncConfigurationRoot -ConfigurationRoot $ConfigurationRoot
+    if ($null -ne $receipt -and $receipt.ConfigurationRoot.Identity -cne $origin.identity) {
+        throw "ForeignConfigurationRoot: configuration '$Configuration' in project '$projectRoot' was installed from '$($receipt.ConfigurationRoot.Path)', not '$($origin.path)'. Use the original root or reinstall the configuration."
+    }
     $plan = Get-ConfigurationSyncPlan -ProjectPath $ProjectPath `
-        -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration
+        -ConfigurationRoot $origin.path -Configuration $Configuration
     $changes = @($plan.Entries | Where-Object {
         $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
     })
@@ -982,7 +1043,6 @@ function Add-GlobalSyncWorktree {
 
 function Find-GlobalSyncInstallation {
     param(
-        [Parameter(Mandatory)][string]$ConfigurationRoot,
         [Parameter(Mandatory)][string[]]$ProjectSearchPath,
         [string[]]$ExcludePath = @()
     )
@@ -1003,7 +1063,6 @@ function Find-GlobalSyncInstallation {
         SkippedPaths = [Collections.Generic.List[object]]::new()
         RepositoriesWithoutInstallations = [Collections.Generic.List[string]]::new()
     }
-    $rootIdentity = Get-ReceiptObjectIdentity -Path $ConfigurationRoot
     $excluded = [Collections.Generic.HashSet[string]]::new($comparer)
     foreach ($path in $ExcludePath) {
         if ([string]::IsNullOrWhiteSpace($path)) {
@@ -1160,34 +1219,6 @@ function Find-GlobalSyncInstallation {
                 Add-GlobalSyncDiscoveryIssue $state 'InvalidReceipt' "${label}: $($_.Exception.Message)" @($projectRoot)
                 continue
             }
-            $origin = $receipt.ConfigurationRoot
-            if ($origin.Identity -cne $rootIdentity) {
-                $message = if ([string]::Equals($origin.Path, $ConfigurationRoot, $comparison)) {
-                    "$label records configuration root '$($origin.Path)', but that directory has since been replaced by a different directory (for example, deleted and cloned again), so the current directory cannot be verified as the origin of the installation. Reinstall the configuration from '$ConfigurationRoot' to adopt it, then retry."
-                }
-                else {
-                    "$label was installed from a different configuration root, '$($origin.Path)'. Synchronize it with that root, or reinstall it from '$ConfigurationRoot' before including it."
-                }
-                Add-GlobalSyncDiscoveryIssue $state 'ForeignConfigurationRoot' $message @($projectRoot)
-                continue
-            }
-            if (-not [string]::Equals($origin.Path, $ConfigurationRoot, $comparison)) {
-                $state.Notes.Add("$label records configuration root '$($origin.Path)', which is the same directory as '$ConfigurationRoot' after a rename or move; the installation is accepted.")
-            }
-            if (-not $state.Manifests.ContainsKey($receipt.Configuration)) {
-                $resolution = [pscustomobject]@{ Manifest = $null; Error = $null }
-                try {
-                    $resolution.Manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
-                        -Configuration $receipt.Configuration -AllowMissingSources
-                }
-                catch { $resolution.Error = $_.Exception.Message }
-                $state.Manifests.Add($receipt.Configuration, $resolution)
-            }
-            $resolution = $state.Manifests[$receipt.Configuration]
-            if ($null -ne $resolution.Error) {
-                Add-GlobalSyncDiscoveryIssue $state 'UnresolvedConfiguration' "$label was installed from configuration root '$ConfigurationRoot', but the package cannot be resolved there: $($resolution.Error) Restore or repair the package, or uninstall the configuration, before global synchronization." @($projectRoot)
-                continue
-            }
             $receipts.Add($receipt)
         }
         $state.Projects.Add([pscustomobject]@{
@@ -1197,6 +1228,60 @@ function Find-GlobalSyncInstallation {
         })
     }
     return $state
+}
+
+function Resolve-GlobalSyncManifest {
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$RootOrigin)
+
+    $ConfigurationRoot = $RootOrigin.path
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    foreach ($project in $State.Projects) {
+        $projectRoot = $project.Root
+        $receipts = [Collections.Generic.List[object]]::new()
+        foreach ($receipt in $project.Receipts) {
+            $label = "Project '$projectRoot': the receipt for configuration '$($receipt.Configuration)' ($($receipt.Path))"
+            $origin = $receipt.ConfigurationRoot
+            if ($origin.Identity -cne $RootOrigin.identity) {
+                $message = if ([string]::Equals($origin.Path, $ConfigurationRoot, $comparison)) {
+                    "$label records configuration root '$($origin.Path)', but that directory has since been replaced by a different directory (for example, deleted and cloned again), so the current directory cannot be verified as the origin of the installation. Reinstall the configuration from '$ConfigurationRoot' to adopt it, then retry."
+                }
+                else {
+                    "$label was installed from a different configuration root, '$($origin.Path)'. Synchronize it with that root, or reinstall it from '$ConfigurationRoot' before including it."
+                }
+                Add-GlobalSyncDiscoveryIssue $State 'ForeignConfigurationRoot' $message @($projectRoot)
+                continue
+            }
+            if (-not [string]::Equals($origin.Path, $ConfigurationRoot, $comparison)) {
+                $State.Notes.Add("$label records configuration root '$($origin.Path)', which is the same directory as '$ConfigurationRoot' after a rename or move; the installation is accepted.")
+            }
+            $receipts.Add($receipt)
+        }
+        $project.Receipts = $receipts.ToArray()
+    }
+    if ($State.Errors.Count -gt 0) { return }
+    foreach ($project in $State.Projects) {
+        $projectRoot = $project.Root
+        $receipts = [Collections.Generic.List[object]]::new()
+        foreach ($receipt in $project.Receipts) {
+            $label = "Project '$projectRoot': the receipt for configuration '$($receipt.Configuration)' ($($receipt.Path))"
+            if (-not $State.Manifests.ContainsKey($receipt.Configuration)) {
+                $resolution = [pscustomobject]@{ Manifest = $null; Error = $null }
+                try {
+                    $resolution.Manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
+                        -Configuration $receipt.Configuration -AllowMissingSources
+                }
+                catch { $resolution.Error = $_.Exception.Message }
+                $State.Manifests.Add($receipt.Configuration, $resolution)
+            }
+            $resolution = $State.Manifests[$receipt.Configuration]
+            if ($null -ne $resolution.Error) {
+                Add-GlobalSyncDiscoveryIssue $State 'UnresolvedConfiguration' "$label was installed from configuration root '$ConfigurationRoot', but the package cannot be resolved there: $($resolution.Error) Restore or repair the package, or uninstall the configuration, before global synchronization." @($projectRoot)
+                continue
+            }
+            $receipts.Add($receipt)
+        }
+        $project.Receipts = $receipts.ToArray()
+    }
 }
 
 function ConvertTo-GlobalSyncDestinationReference {
@@ -1247,7 +1332,7 @@ function Add-GlobalSyncConflict {
 function Get-ConfigurationGlobalSyncPlan {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$ConfigurationRoot,
+        [string]$ConfigurationRoot,
         [Parameter(Mandatory)][string[]]$ProjectSearchPath,
         [ValidateSet('ToSource', 'ToDestinations', 'All')][string]$Direction = 'ToSource',
         [string[]]$ExcludePath = @()
@@ -1257,18 +1342,19 @@ function Get-ConfigurationGlobalSyncPlan {
     if (-not $IsWindows) {
         throw 'Configuration synchronization requires reliable filesystem object identities, currently supported only on Windows.'
     }
-    try {
-        $packages = Get-ConfigurationPackageCatalog -ConfigurationRoot $ConfigurationRoot -AllowMissingSources
-        if ($packages.Count -eq 0) {
-            throw 'No configuration manifests were found in immediate child directories.'
-        }
+    $origin = $null
+    if ($PSBoundParameters.ContainsKey('ConfigurationRoot')) {
+        $origin = Assert-SyncConfigurationRoot -ConfigurationRoot $ConfigurationRoot
     }
-    catch {
-        throw "Invalid ConfigurationRoot '$ConfigurationRoot': $($_.Exception.Message) Supply a directory containing valid configuration packages."
+    $discovery = Find-GlobalSyncInstallation -ProjectSearchPath $ProjectSearchPath -ExcludePath $ExcludePath
+    if ($null -eq $origin -and $discovery.Errors.Count -eq 0) {
+        $receipts = @($discovery.Projects | ForEach-Object { $_.Receipts })
+        if ($receipts.Count -eq 0) { throw 'No installations were discovered to synchronize.' }
+        $resolvedRoot = Resolve-SyncConfigurationRoot -Receipts $receipts
+        $origin = Assert-SyncConfigurationRoot -ConfigurationRoot $resolvedRoot
     }
-    $configurationRootPath = (Get-ConfigurationRootOrigin -ConfigurationRoot $ConfigurationRoot).path
-    $discovery = Find-GlobalSyncInstallation -ConfigurationRoot $configurationRootPath `
-        -ProjectSearchPath $ProjectSearchPath -ExcludePath $ExcludePath
+    $configurationRootPath = if ($null -ne $origin) { $origin.path } else { $null }
+    if ($null -ne $origin) { Resolve-GlobalSyncManifest -State $discovery -RootOrigin $origin }
     $comparer = [StringComparer]::OrdinalIgnoreCase
     $conflicts = [Collections.Generic.List[object]]::new()
     $notSynchronized = [Collections.Generic.List[object]]::new()
@@ -1900,7 +1986,7 @@ function Write-ConfigurationGlobalSyncReport {
 function Invoke-ConfigurationGlobalSync {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     param(
-        [Parameter(Mandatory)][string]$ConfigurationRoot,
+        [string]$ConfigurationRoot,
         [Parameter(Mandatory)][string[]]$ProjectSearchPath,
         [ValidateSet('ToSource', 'ToDestinations', 'All')][string]$Direction = 'ToSource',
         [string[]]$ExcludePath = @(),
@@ -1908,8 +1994,9 @@ function Invoke-ConfigurationGlobalSync {
     )
 
     $ErrorActionPreference = 'Stop'
-    $plan = Get-ConfigurationGlobalSyncPlan -ConfigurationRoot $ConfigurationRoot `
-        -ProjectSearchPath $ProjectSearchPath -Direction $Direction -ExcludePath $ExcludePath
+    $parameters = @{ ProjectSearchPath = $ProjectSearchPath; Direction = $Direction; ExcludePath = $ExcludePath }
+    if ($PSBoundParameters.ContainsKey('ConfigurationRoot')) { $parameters.ConfigurationRoot = $ConfigurationRoot }
+    $plan = Get-ConfigurationGlobalSyncPlan @parameters
     $result = $plan.Result
     $blocked = $result.Conflicts.Count -gt 0
     $hasChanges = $plan.SourceWrites.Count + $plan.DestinationWrites.Count + $plan.ReceiptUpdates.Count -gt 0

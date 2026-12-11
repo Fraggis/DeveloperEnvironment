@@ -5,7 +5,6 @@ The global parameter set of `Sync-DEConfiguration` discovers installations assoc
 ```powershell
 Sync-DEConfiguration `
     -ProjectSearchPath '<projects-root>' `
-    -ConfigurationRoot '<configuration-root>' `
     -Direction ToSource -WhatIf -PassThru
 ```
 
@@ -13,9 +12,10 @@ The operation requires version 4 receipts. Configuration-root identity, not pack
 
 ## Discovery
 
-Before discovery, the configuration root must be an existing directory containing at least one valid
-immediate-child package manifest. Invalid roots fail without inspecting projects or changing state.
-Missing explicitly mapped source files remain synchronization conflicts rather than root errors.
+An explicitly supplied configuration root is validated before discovery. Otherwise discovery reads
+the receipts first, then validates the resolved root before resolving manifests or planning changes.
+The root must be an existing directory containing at least one valid immediate-child package
+manifest. Missing explicitly mapped source files remain synchronization conflicts rather than root errors.
 
 Receipts are stored in Git metadata, so discovery recursively searches `ProjectSearchPath` for Git worktrees. It also checks repositories containing a search path and includes linked worktrees registered with discovered repositories. Git metadata directories are not projects. Symbolic links and junctions below a search path are not traversed. A search path that is itself a reparse point is rejected.
 
@@ -27,6 +27,9 @@ The `Discovery` result describes searched and excluded paths, links not traverse
 
 Version 4 receipts record `configurationRoot.path` and `configurationRoot.identity`. Identity matching governs participation:
 
+- Without `-ConfigurationRoot`, all discovered receipts must identify one root. The command tries their recorded paths and uses one that still has the recorded identity. If no installations are discovered, the command terminates with `No installations were discovered to synchronize.`
+- Different identities are ambiguous without an explicit root. Restrict the search to one collection and supply `-ConfigurationRoot` when needed; explicitly selecting a root still blocks foreign receipts.
+- If no recorded path locates the original directory, restore it or supply its current path with `-ConfigurationRoot`. A move cannot be located automatically unless another receipt records the current path.
 - Same identity at a different path is accepted as a rename/move within the same volume and reported as a note.
 - Different identity is a `ForeignConfigurationRoot` conflict, even if the package name matches. Copying a root, moving it to another volume, or deleting and cloning it at the same path changes identity.
 - Unsupported v2 and v3 receipts are rejected during receipt validation before discovery can modify state.

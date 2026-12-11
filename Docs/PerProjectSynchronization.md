@@ -5,11 +5,14 @@
 ```powershell
 Sync-DEConfiguration `
     -ProjectPath '<project-directory>' `
-    -ConfigurationRoot '<configuration-root>' `
     -Configuration LLVM -WhatIf
 ```
 
-Use the configuration root that created the installation. Only regular copy-managed files owned by the selected receipt are eligible. Existing unmanaged files are not adopted. Missing files and claims no longer selected by the current manifest are deletion/remapping conflicts; the command does not recreate or delete them.
+The root is resolved from the selected installation receipt. If it has moved, supply its current
+path with `-ConfigurationRoot`; its filesystem identity must match the receipt. Only regular
+copy-managed files owned by the selected receipt are eligible. Existing unmanaged files are not
+adopted. Missing files and claims no longer selected by the current manifest are deletion/remapping
+conflicts; the command does not recreate or delete them.
 
 ## Baseline decisions
 
