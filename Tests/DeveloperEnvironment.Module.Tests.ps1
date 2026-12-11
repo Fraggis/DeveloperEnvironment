@@ -284,12 +284,12 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             param([string]$Line, [string[]]$Expected = @())
 
             $before = Get-CompletionState
-            $matches = [Management.Automation.CommandCompletion]::CompleteInput(
+            $completionMatches = [Management.Automation.CommandCompletion]::CompleteInput(
                 $Line, $Line.Length, [hashtable]@{}
             ).CompletionMatches 2>&1
-            $completionErrors = @($matches | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+            $completionErrors = @($completionMatches | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
             $completionErrors | Should -BeNullOrEmpty
-            @($matches | ForEach-Object CompletionText) |
+            @($completionMatches | ForEach-Object CompletionText) |
                 Should -Be $Expected
             Get-CompletionState | Should -Be $before
         }
@@ -377,6 +377,53 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         Test-Path -LiteralPath $destination | Should -BeTrue
         Uninstall-DEConfiguration -ProjectPath $project -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeFalse
+    }
+
+    It 'preserves installation display and pipeline behavior with <Mode>' -ForEach @(
+        @{ Mode = 'default output'; Options = ''; Visible = $true; Redirected = $false }
+        @{ Mode = 'SilentlyContinue'; Options = '-InformationAction SilentlyContinue'; Visible = $false; Redirected = $false }
+        @{ Mode = 'stream redirection'; Options = ''; Visible = $false; Redirected = $true }
+        @{ Mode = 'SilentlyContinue and redirection'; Options = '-InformationAction SilentlyContinue'; Visible = $false; Redirected = $true }
+    ) {
+        $caseRoot = Join-Path $TestDrive $Mode
+        $project = Join-Path $caseRoot 'project'
+        $configurationRoot = Join-Path $caseRoot 'packages'
+        $files = Join-Path $configurationRoot 'example\Files'
+        $logPath = Join-Path $caseRoot 'installation.log'
+        $null = New-Item -ItemType Directory -Path $project, $files -Force
+        & git init --quiet -- $project
+        if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+        [IO.File]::WriteAllText((Join-Path $files 'settings.json'), '{}')
+        [IO.File]::WriteAllText((Join-Path $configurationRoot 'example\manifest.json'),
+            '{"name":"Example","description":"Output test"}')
+        $quotedManifest = $script:manifestPath.Replace("'", "''")
+        $quotedProject = $project.Replace("'", "''")
+        $quotedRoot = $configurationRoot.Replace("'", "''")
+        $redirection = if ($Redirected) { "6> '$($logPath.Replace("'", "''"))'" } else { '' }
+        $command = @"
+`$ErrorActionPreference = 'Stop'
+Import-Module '$quotedManifest' -Force
+`$result = @(Install-DEConfiguration '$quotedProject' '$quotedRoot' Example -Confirm:`$false $Options $redirection)
+Write-Output ('SuccessCount:' + `$result.Count)
+"@
+        $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        $display = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand $encodedCommand 2>&1 |
+            Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Installation subprocess failed: $display" }
+        $display | Should -Match 'SuccessCount:0'
+        if ($Visible) {
+            $display | Should -Match 'Configuration: Example'
+            $display | Should -Match 'Summary:'
+        }
+        else {
+            $display.Trim() | Should -BeExactly 'SuccessCount:0'
+        }
+        if ($Redirected) {
+            $log = Get-Content -LiteralPath $logPath -Raw
+            $log | Should -Match 'Configuration: Example'
+            $log | Should -Match 'Summary:'
+        }
+        Test-Path -LiteralPath (Join-Path $project 'settings.json') | Should -BeTrue
     }
 
     It 'removes cleanly without retaining public commands or implementation modules' {

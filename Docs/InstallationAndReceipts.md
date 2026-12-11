@@ -15,6 +15,19 @@ Remove `-WhatIf` to execute. `-Confirm` uses standard PowerShell confirmation. I
 
 An unowned identical copy is left unmanaged unless `-Force` is used. Adoption transfers responsibility to the installer; later managed changes require the recorded object identity and content state to match. A managed object modified or replaced outside the installer is protected even when `-Force` is supplied.
 
+### Installation output
+
+Installation messages are visible by default on the information stream, not the
+success pipeline. Use `-InformationAction SilentlyContinue` to suppress their
+display, `6> '<log-file>'` to redirect them, or `6>$null` to discard them.
+Explicit information-stream redirection captures records even with
+`SilentlyContinue`, following standard PowerShell behavior.
+
+Information records contain ordinary message strings without `PSHOST` tags or
+host-specific message objects. Consumers should use message text or stream 6,
+not rely on the former host metadata. Confirmation and `WhatIf` output are
+separate from installation information messages.
+
 ## Receipts and transactions
 
 Only receipt schema version 4 is supported. Versions 2 and 3, and all other unsupported versions, are rejected before installation state is changed; receipts are never silently reinterpreted or upgraded. Receipts are stored under the target worktree's Git metadata directory, including linked worktrees. They do not live in the package root. Version 4 entries record each consumer claim, provider package, provider-relative source path, dependency chain, deployed state, object identity, and configuration-root path and filesystem identity.

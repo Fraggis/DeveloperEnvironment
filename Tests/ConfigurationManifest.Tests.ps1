@@ -5,6 +5,7 @@ Describe 'Get-ConfigurationManifest' {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationManifest.psm1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         function Set-TestManifest {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test-only fixture writer in Pester TestDrive; must always prepare the fixture independently of caller WhatIf and Confirm preferences.')]
             param([string]$Json, [string]$Directory = $package)
             [IO.File]::WriteAllText((Join-Path $Directory 'configuration.json'), $Json)
         }

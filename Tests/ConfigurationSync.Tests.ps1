@@ -219,18 +219,12 @@ Describe 'Bidirectional configuration synchronization' {
     It 'detects a source edit after planning and rolls back the project replacement' {
         [IO.File]::WriteAllText($source, 'planned source version')
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
-        $global:syncRaceSource = $source
         Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
             if ($Phase -eq 'AfterStage') {
-                [IO.File]::WriteAllText($global:syncRaceSource, 'late source edit')
+                [IO.File]::WriteAllText($source, 'late source edit')
             }
         }
-        try {
-            { Invoke-SyncFixture $fixture } | Should -Throw '*Configuration source changed unexpectedly*'
-        }
-        finally {
-            Remove-Variable syncRaceSource -Scope Global -ErrorAction SilentlyContinue
-        }
+        { Invoke-SyncFixture $fixture } | Should -Throw '*Configuration source changed unexpectedly*'
         [IO.File]::ReadAllText($source) | Should -BeExactly 'late source edit'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
@@ -253,18 +247,12 @@ Describe 'Bidirectional configuration synchronization' {
     It 'detects a project edit after planning and rolls back source propagation' {
         [IO.File]::WriteAllText($projectFile, 'planned project version')
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
-        $global:syncRaceProject = $projectFile
         Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
             if ($Phase -eq 'AfterStage') {
-                [IO.File]::WriteAllText($global:syncRaceProject, 'late project edit')
+                [IO.File]::WriteAllText($projectFile, 'late project edit')
             }
         }
-        try {
-            { Invoke-SyncFixture $fixture } | Should -Throw '*Managed project file changed unexpectedly*'
-        }
-        finally {
-            Remove-Variable syncRaceProject -Scope Global -ErrorAction SilentlyContinue
-        }
+        { Invoke-SyncFixture $fixture } | Should -Throw '*Managed project file changed unexpectedly*'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'late project edit'
         [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
@@ -276,16 +264,14 @@ Describe 'Bidirectional configuration synchronization' {
         [IO.File]::WriteAllText($source, 'planned source version')
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $originalIdentity = Get-ReceiptObjectIdentity $projectFile
-        $global:syncRaceProject = $projectFile
         Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
             if ($Phase -eq 'AfterStage') {
-                [IO.File]::Delete($global:syncRaceProject)
-                [IO.File]::WriteAllText($global:syncRaceProject, "baseline:$relative")
+                [IO.File]::Delete($projectFile)
+                [IO.File]::WriteAllText($projectFile, "baseline:$relative")
             }
         }
         $caught = $null
         try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
-        finally { Remove-Variable syncRaceProject -Scope Global -ErrorAction SilentlyContinue }
         $caught | Should -Match 'identity changed unexpectedly'
         $caught | Should -Match 'Rollback failed'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
@@ -299,19 +285,15 @@ Describe 'Bidirectional configuration synchronization' {
     It 'does not delete a same-content object substituted during installation rollback' {
         [IO.File]::WriteAllText($source, 'planned source version')
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
-        $global:syncRaceProject = $projectFile
-        $global:syncRaceContent = 'planned source version'
+        $raceContent = 'planned source version'
         Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
             if ($Phase -eq 'AfterInstallMove') {
-                [IO.File]::Delete($global:syncRaceProject)
-                [IO.File]::WriteAllText($global:syncRaceProject, $global:syncRaceContent)
+                [IO.File]::Delete($projectFile)
+                [IO.File]::WriteAllText($projectFile, $raceContent)
             }
         }
         $caught = $null
         try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
-        finally {
-            Remove-Variable syncRaceProject, syncRaceContent -Scope Global -ErrorAction SilentlyContinue
-        }
         $caught | Should -Match 'Staged file object changed during synchronization'
         $caught | Should -Match 'Rollback failed'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'planned source version'
@@ -330,19 +312,14 @@ Describe 'Bidirectional configuration synchronization' {
         }
         [IO.File]::WriteAllText($source, 'planned source version')
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
-        $global:syncRaceProject = $projectFile
-        $global:syncRaceSource = $source
         Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
             if ($Phase -eq 'AfterStage') {
-                Remove-Item -LiteralPath $global:syncRaceProject -Force
-                Initialize-TestSymbolicLinkFixture -Path $global:syncRaceProject -Target $global:syncRaceSource
+                Remove-Item -LiteralPath $projectFile -Force
+                Initialize-TestSymbolicLinkFixture -Path $projectFile -Target $source
             }
         }
         $caught = $null
         try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
-        finally {
-            Remove-Variable syncRaceProject, syncRaceSource -Scope Global -ErrorAction SilentlyContinue
-        }
         $caught | Should -Match 'reparse point'
         $caught | Should -Match 'Rollback failed'
         (Get-Item -LiteralPath $projectFile -Force).LinkType | Should -BeExactly 'SymbolicLink'
@@ -449,17 +426,16 @@ Describe 'Bidirectional configuration synchronization' {
         [IO.File]::WriteAllText($source, 'source update')
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $null = Get-ReceiptObjectIdentity $projectFile
-        $global:syncBackupIdentityFailed = $false
+        $identityFailure = @{ Injected = $false }
         Mock -ModuleName ConfigurationSync Get-ReceiptObjectIdentity {
-            if ($Path.EndsWith('.backup') -and -not $global:syncBackupIdentityFailed) {
-                $global:syncBackupIdentityFailed = $true
+            if ($Path.EndsWith('.backup') -and -not $identityFailure.Injected) {
+                $identityFailure.Injected = $true
                 throw 'injected backup identity lookup failure'
             }
             return [DeveloperEnvironment.ReceiptFileIdentity]::Read([IO.Path]::GetFullPath($Path))
         }
         $caught = $null
         try { Invoke-SyncFixture $fixture } catch { $caught = $_.Exception.Message }
-        finally { Remove-Variable syncBackupIdentityFailed -Scope Global -ErrorAction SilentlyContinue }
         $caught | Should -Match 'injected backup identity lookup failure'
         $caught | Should -Not -Match 'Rollback failed'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"

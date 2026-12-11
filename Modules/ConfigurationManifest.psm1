@@ -390,7 +390,7 @@ function Get-ConfigurationPackageCatalog {
     return ,$packages
 }
 
-function Get-ConfigurationManifestNames {
+function Get-ConfigurationManifestName {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ConfigurationRoot)
 
@@ -521,4 +521,4 @@ function Get-ConfigurationManifest {
     }
 }
 
-Export-ModuleMember -Function Get-ConfigurationManifest, Get-ConfigurationPackageCatalog, Get-ConfigurationManifestNames
+Export-ModuleMember -Function Get-ConfigurationManifest, Get-ConfigurationPackageCatalog, Get-ConfigurationManifestName

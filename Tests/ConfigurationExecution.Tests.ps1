@@ -91,6 +91,17 @@ Describe 'Configuration execution' {
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
+    It 'reports installation plans on the information stream without pipeline output or mutations' {
+        $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        $before = Get-Snapshot $repo
+        $output = @(Invoke-ConfigurationPlan $plan -WhatIf -InformationVariable messages 6>$null)
+
+        $output | Should -BeNullOrEmpty
+        @($messages | ForEach-Object { $_.MessageData }) | Should -Contain 'Configuration: Example'
+        ($messages | Out-String) | Should -Match 'Summary \(planned; not executed\):'
+        Get-Snapshot $repo | Should -BeExactly $before
+    }
+
     It 'reports exact, covered, and new exclusions in the same installation' {
         Write-ExecutionManifest @(
             @{ source = 'one.txt'; destination = 'exact.txt' }

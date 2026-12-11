@@ -161,7 +161,7 @@ function Get-ManagedGitExcludeMarker {
     return "# DeveloperEnvironment managed exclusion: $hash"
 }
 
-function Get-GitExcludeLineRecords {
+function Get-GitExcludeLineRecord {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
 
     $records = [Collections.Generic.List[object]]::new()
@@ -176,10 +176,10 @@ function Get-GitExcludeLineRecords {
     return $records.ToArray()
 }
 
-function Get-ManagedGitExcludePatterns {
+function Get-ManagedGitExcludePattern {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
 
-    $lines = @(Get-GitExcludeLineRecords $Text)
+    $lines = @(Get-GitExcludeLineRecord $Text)
     $patterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     for ($index = 0; $index -lt $lines.Count - 1; $index++) {
         if ($lines[$index].Content -notmatch '^# DeveloperEnvironment managed exclusion: ([0-9a-f]{64})$') {
@@ -195,7 +195,8 @@ function Get-ManagedGitExcludePatterns {
     return ,$patterns
 }
 
-function Remove-ManagedGitExcludePatterns {
+function Remove-ManagedGitExcludePattern {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pure text transformation returning updated exclude contents; does not write files. The transaction executor owns ShouldProcess.')]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Patterns
@@ -205,7 +206,7 @@ function Remove-ManagedGitExcludePatterns {
     foreach ($pattern in $Patterns) { $null = $remove.Add($pattern) }
     if ($remove.Count -eq 0) { return $Text }
 
-    $lines = @(Get-GitExcludeLineRecords $Text)
+    $lines = @(Get-GitExcludeLineRecord $Text)
     $removed = [bool[]]::new($lines.Count)
     for ($index = 0; $index -lt $lines.Count - 1; $index++) {
         if ($lines[$index].Content -notmatch '^# DeveloperEnvironment managed exclusion: ([0-9a-f]{64})$') {

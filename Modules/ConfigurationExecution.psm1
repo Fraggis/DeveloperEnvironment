@@ -6,6 +6,7 @@ Import-Module (Join-Path $PSScriptRoot 'ConfigurationPlan.psm1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
 
 function Invoke-TransactionCheckpoint {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Intentionally empty test seam; mocks use Phase and Path to inject failures at transaction boundaries.')]
     param([string]$Phase, [string]$Path)
     # Tests replace this hook to inject failures at transaction boundaries.
 }
@@ -65,7 +66,7 @@ function Assert-TransactionIgnored {
     }
 }
 
-function Get-TransactionDirectoryEntries {
+function Get-TransactionDirectoryEntry {
     param([string]$Path)
 
     return @(
@@ -103,7 +104,7 @@ function Undo-TransactionRecord {
             $item = Get-ExistingItem $Record.Path
             if ($null -eq $item -or -not $item.PSIsContainer -or
                 ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                (Get-TransactionDirectoryEntries $Record.Path) -cne $Record.Entries) {
+                (Get-TransactionDirectoryEntry $Record.Path) -cne $Record.Entries) {
                 throw "Directory changed; refusing to restore metadata: $($Record.Path)"
             }
             if ($item.LastWriteTimeUtc -ne $Record.LastWriteTimeUtc) {
@@ -355,7 +356,7 @@ function Get-TransactionReceiptContent {
 }
 
 function Get-SharedTransactionReceiptContent {
-    param($Plan, $Update)
+    param($Update)
 
     $receipt = $Update.Receipt
     $files = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -544,7 +545,7 @@ function Write-ConfigurationSummary {
     }).Count -gt 0) {
         $lines += 'Use -Force to adopt identical existing files.'
     }
-    Write-Host ($lines -join [Environment]::NewLine)
+    Write-Information -MessageData ($lines -join [Environment]::NewLine)
 }
 
 function Invoke-ConfigurationPlan {
@@ -552,6 +553,9 @@ function Invoke-ConfigurationPlan {
     param([Parameter(Mandatory)]$Plan)
 
     $ErrorActionPreference = 'Stop'
+    if (-not $PSBoundParameters.ContainsKey('InformationAction')) {
+        $InformationPreference = 'Continue'
+    }
     Assert-ConfigurationPlanContract $Plan
     $current = New-ConfigurationPlan -ProjectPath $Plan.ProjectRoot -ConfigurationRoot $Plan.ConfigurationRoot `
         -Configuration $Plan.Configuration -Force:$Plan.Force
@@ -562,9 +566,13 @@ function Invoke-ConfigurationPlan {
     }
     $Plan = $current
 
-    Write-Host "Configuration: $($Plan.Configuration)"
-    foreach ($directory in $Plan.Directories) { Write-Host "Create directory: $directory" }
-    foreach ($directory in $Plan.ExcludeDirectories) { Write-Host "Create Git directory: $directory" }
+    Write-Information -MessageData "Configuration: $($Plan.Configuration)"
+    foreach ($directory in $Plan.Directories) {
+        Write-Information -MessageData "Create directory: $directory"
+    }
+    foreach ($directory in $Plan.ExcludeDirectories) {
+        Write-Information -MessageData "Create Git directory: $directory"
+    }
     foreach ($entry in $Plan.Entries) {
         $status = switch ($entry.Action) {
             { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
@@ -577,15 +585,15 @@ function Invoke-ConfigurationPlan {
         if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
             @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
         elseif ($entry.Action -eq 'Unchanged' -and @($entry.SharedClaims).Count -gt 0) { $mode += ', shared' }
-        Write-Host "${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
+        Write-Information -MessageData "${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
     }
     foreach ($release in $Plan.DependencyReleases) {
         if ($release.RemoveDestination) {
-            Write-Host "Release dependency claim and remove final file: $($release.Entry.Destination)"
+            Write-Information -MessageData "Release dependency claim and remove final file: $($release.Entry.Destination)"
         }
         else {
             $owners = @($release.RemainingClaims.Configuration | Sort-Object -Unique) -join ', '
-            Write-Host "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))"
+            Write-Information -MessageData "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))"
         }
     }
     foreach ($exclusion in $Plan.ExclusionOutcomes) {
@@ -594,14 +602,16 @@ function Invoke-ConfigurationPlan {
             'Existing' { "Git exclusion already exists: $($exclusion.Pattern) -> $($Plan.ExcludePath)" }
             'Covered' { "Git exclusion already covered: $($exclusion.Pattern)" }
         }
-        Write-Host $message
+        Write-Information -MessageData $message
     }
     $originChanged = $false
     if ($null -ne $Plan.Receipt) {
         $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $Plan.ConfigurationRoot
         $originChanged = $Plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
             $Plan.Receipt.ConfigurationRoot.Path -cne $origin.path
-        if ($originChanged) { Write-Host "Record configuration root in receipt: $($origin.path)" }
+        if ($originChanged) {
+            Write-Information -MessageData "Record configuration root in receipt: $($origin.path)"
+        }
     }
     $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
         $Plan.DependencyReleases.Count -gt 0 -or $Plan.ExcludeChanged -or
@@ -657,7 +667,7 @@ function Invoke-ConfigurationPlan {
             if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "Transaction parent is not a regular directory: $parent"
             }
-            $children = Get-TransactionDirectoryEntries $parent
+            $children = Get-TransactionDirectoryEntry $parent
             $item = Get-Item -LiteralPath $parent -Force
             $journal.Add([pscustomobject]@{
                     Kind = 'DirectoryMetadata'; Path = $parent; Entries = $children
@@ -868,7 +878,7 @@ function Invoke-ConfigurationPlan {
         Invoke-TransactionReceiptWrite -Plan $Plan -Path $Plan.ReceiptPath `
             -Receipt $Plan.Receipt -ReceiptBytes $receiptBytes -Journal $journal
         foreach ($update in $Plan.SharedReceiptUpdates) {
-            $relatedBytes = Get-SharedTransactionReceiptContent -Plan $Plan -Update $update
+            $relatedBytes = Get-SharedTransactionReceiptContent -Update $update
             Invoke-TransactionReceiptWrite -Plan $Plan -Path $update.Receipt.Path `
                 -Receipt $update.Receipt -ReceiptBytes $relatedBytes -Journal $journal
         }
@@ -980,7 +990,7 @@ function Assert-UninstallObject {
     Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $ProjectRoot
 }
 
-function Get-OtherWorktreeExcludePatterns {
+function Get-OtherWorktreeExcludePattern {
     param(
         [Parameter(Mandatory)][string]$ProjectRoot,
         [Parameter(Mandatory)][string]$CommonGitDirectory
@@ -1119,7 +1129,7 @@ function Invoke-ConfigurationUninstall {
     }
     $otherWorktreePatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     if ($selectedPatterns.Count -gt 0) {
-        $otherWorktreePatterns = Get-OtherWorktreeExcludePatterns `
+        $otherWorktreePatterns = Get-OtherWorktreeExcludePattern `
             -ProjectRoot $root -CommonGitDirectory $commonGitDirectory
     }
     $patternsToRemove = @($selectedPatterns | Where-Object {
@@ -1137,7 +1147,7 @@ function Invoke-ConfigurationUninstall {
     if ($null -ne $excludeItem) { $excludeOriginal = [IO.File]::ReadAllBytes($excludePath) }
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $excludeText = $utf8.GetString($excludeOriginal)
-    $excludeUpdatedBytes = $utf8.GetBytes((Remove-ManagedGitExcludePatterns `
+    $excludeUpdatedBytes = $utf8.GetBytes((Remove-ManagedGitExcludePattern `
         -Text $excludeText -Patterns $patternsToRemove))
     $excludeChanged = -not (Test-BytesEqual $excludeOriginal $excludeUpdatedBytes)
 

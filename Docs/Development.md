@@ -6,7 +6,7 @@ The module manifest and root module are at the repository root. Implementation m
 
 - PowerShell 7.7.1 or later. PowerShell 7.7.1 is the declared and verified minimum; earlier versions are not supported.
 - Pester 6.2 or later in the 6.x series.
-- PSScriptAnalyzer for static analysis.
+- PSScriptAnalyzer 1.25.0, matching CI.
 - Git available on `PATH`.
 - Windows for installer integration tests that require filesystem identities. Symbolic-link tests may be skipped when link creation is not permitted.
 
@@ -49,9 +49,58 @@ foreach ($file in $files) {
     ) | Out-Null
     if ($parseErrors) { throw "$($file.FullName): $($parseErrors -join '; ')" }
 }
+Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
 Invoke-ScriptAnalyzer -Path . -Recurse
 git diff --check
 ```
+
+### Analyzer warning policy
+
+Run the unfiltered recursive scan above when reviewing hygiene; CI's separate
+`-Severity Error -EnableExit` check is not a warning baseline. Use PowerShell
+7.7.1 and PSScriptAnalyzer 1.25.0 for reproducible comparisons. Capture rule,
+severity, relative file path, line, and message, rather than just totals.
+
+The release-hygiene audit started with 54 warnings and 110 informational findings.
+The remaining nine warnings are `PSReviewUnusedParameter` in the three public
+argument completers: `commandName`, `parameterName`, and `commandAst` are not
+needed, but their positions must remain in PowerShell's five-argument callback
+signature. Removing parameters would misbind the completion word and bound
+context. These warnings remain visible; do not add dummy reads or broad
+suppressions to hide them.
+
+Other intentional patterns have function-local analyzer suppressions with
+justifications:
+
+- Public wrappers delegate `ShouldProcess` to their transaction executors and
+  forward explicitly bound `WhatIf` and `Confirm`. Adding wrapper checks would
+  double-prompt or alter validation and no-op behavior.
+- `New-ConfigurationPlan` constructs an in-memory plan without writing files.
+- `Remove-ManagedGitExcludePattern` transforms text without writing files;
+  the executor owns confirmation and transaction safety.
+- `Invoke-TransactionCheckpoint` is an intentionally empty failure-injection seam.
+- `Set-TestManifest` always prepares an isolated Pester fixture, independently
+  of caller confirmation preferences.
+
+Installation reporting uses `Write-Information`, with a local default of
+`Continue` when no explicit `InformationAction` is supplied. Messages remain
+visible by default; `-InformationAction SilentlyContinue` suppresses display.
+Stream 6 redirection still captures messages, including with `SilentlyContinue`,
+and messages never become structured success-pipeline output. Unlike
+`Write-Host`, the records contain message strings rather than host-specific
+message data and tags; consumers should rely on message text, not host metadata.
+
+Review the 110 informational findings separately, without blanket fixes:
+
+- 88 `PSAvoidUsingPositionalParameters`: consider named arguments for complex
+  production helper calls (53); concise test DSL calls (35) are mostly stylistic.
+  Explicit public positional parameters are intentional and must remain supported.
+- 18 `PSProvideCommentHelp`: implementation-module functions lack comment help;
+  the three public commands already have help. Add internal contract documentation
+  where it helps maintainers, rather than duplicating public documentation.
+- 4 `PSUseOutputTypeCorrectly`: consider missing output metadata for catalog/name
+  collections and the ordered-dictionary configuration-root result. Improve metadata only after
+  checking actual pipeline shapes; do not reshape returns just to satisfy inference.
 
 Check development imports and exports:
 

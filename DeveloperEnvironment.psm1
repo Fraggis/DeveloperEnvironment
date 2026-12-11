@@ -68,6 +68,7 @@ function Install-DEConfiguration {
     .LINK
     https://github.com/Fraggis/DeveloperEnvironment/blob/main/Docs/InstallationAndReceipts.md
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Delegates ShouldProcess to Invoke-ConfigurationPlan and forwards explicitly bound WhatIf and Confirm; another check would double-prompt.')]
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     [OutputType([void])]
     param(
@@ -82,6 +83,9 @@ function Install-DEConfiguration {
     $parameters = @{ Plan = $plan }
     if ($PSBoundParameters.ContainsKey('WhatIf')) { $parameters.WhatIf = $PSBoundParameters.WhatIf }
     if ($PSBoundParameters.ContainsKey('Confirm')) { $parameters.Confirm = $PSBoundParameters.Confirm }
+    if ($PSBoundParameters.ContainsKey('InformationAction')) {
+        $parameters.InformationAction = $PSBoundParameters.InformationAction
+    }
     Invoke-ConfigurationPlan @parameters
 }
 
@@ -157,6 +161,7 @@ function Sync-DEConfiguration {
     .LINK
     https://github.com/Fraggis/DeveloperEnvironment/blob/main/Docs/GlobalSynchronization.md
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Delegates ShouldProcess to the project or global sync executor and forwards explicitly bound WhatIf and Confirm; another check would double-prompt.')]
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium', DefaultParameterSetName = 'Project')]
     [OutputType([void], [pscustomobject])]
     param(
@@ -254,6 +259,7 @@ function Uninstall-DEConfiguration {
     .LINK
     https://github.com/Fraggis/DeveloperEnvironment/blob/main/Docs/InstallationAndReceipts.md
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Delegates ShouldProcess to Invoke-ConfigurationUninstall and forwards explicitly bound WhatIf and Confirm; another check would double-prompt.')]
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     [OutputType([void])]
     param(
@@ -276,7 +282,7 @@ Register-ArgumentCompleter -CommandName Install-DEConfiguration -ParameterName C
     if ([string]::IsNullOrWhiteSpace($root) -or
         -not (Test-Path -LiteralPath $root -PathType Container)) { return }
     try {
-        $names = Get-ConfigurationManifestNames -ConfigurationRoot $root -ErrorAction Stop
+        $names = Get-ConfigurationManifestName -ConfigurationRoot $root -ErrorAction Stop
     }
     catch {
         if ($_.Exception.Message -match '^(ConfigurationRoot|Package |Configuration |Invalid configuration manifest)') {

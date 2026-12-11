@@ -39,6 +39,7 @@ function Get-PlanProvenanceSourcePath {
 }
 
 function New-ConfigurationPlan {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory plan and reads current state; filesystem mutations and ShouldProcess belong to Invoke-ConfigurationPlan.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ProjectPath,
@@ -341,14 +342,14 @@ function New-ConfigurationPlan {
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $excludeText = $utf8.GetString($excludeOriginal)
     $existingPatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($line in (Get-GitExcludeLineRecords $excludeText)) {
+    foreach ($line in (Get-GitExcludeLineRecord $excludeText)) {
         $null = $existingPatterns.Add($line.Content.TrimStart([char]0xFEFF))
     }
     $managedPatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($catalogReceipt in $catalog) {
         foreach ($pattern in $catalogReceipt.ExcludePatterns) { $null = $managedPatterns.Add($pattern) }
     }
-    foreach ($pattern in (Get-ManagedGitExcludePatterns $excludeText)) {
+    foreach ($pattern in (Get-ManagedGitExcludePattern $excludeText)) {
         $null = $managedPatterns.Add($pattern)
     }
     $newPatterns = [Collections.Generic.List[string]]::new()
@@ -393,7 +394,7 @@ function New-ConfigurationPlan {
             if (-not $remainingOwner) { $null = $removePatterns.Add($pattern) }
         }
     }
-    $updatedExcludeText = Remove-ManagedGitExcludePatterns -Text $excludeText -Patterns @($removePatterns)
+    $updatedExcludeText = Remove-ManagedGitExcludePattern -Text $excludeText -Patterns @($removePatterns)
     if ($newPatterns.Count -gt 0) {
         $lineEnding = if ($updatedExcludeText.Contains("`r`n")) { "`r`n" }
             elseif ($updatedExcludeText.Contains("`n")) { "`n" }
