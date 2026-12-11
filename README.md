@@ -1,106 +1,162 @@
 # DeveloperEnvironment
 
-DeveloperEnvironment is a PowerShell module for installing configuration packages into Git worktrees, synchronizing installed copies with their sources, and safely uninstalling receipt-owned files.
+## Bring your own development environment
 
-The module manages files declared by configuration packages; it does not clone repositories, edit Git history, or automatically merge conflicting edits. The repository includes an illustrative collection; users maintain their own configurations separately.
+When you contribute to open-source projects or work across several repositories, you often want to bring some of your own development environment with you: VS Code settings and snippets, coding conventions, or instructions for AI coding agents.
+
+The problem is that these are your preferences, not necessarily part of the project itself. You don't want to clutter someone else's repository with your personal setup, or accidentally include those files in a contribution.
+
+**DeveloperEnvironment lets you inject your own configurations into Git working directories without adding them to the project's tracked files.**
+
+You maintain your configurations separately and install the ones you need into each project. You can then synchronize changes between your configurations and installed copies, and safely uninstall configurations when you no longer need them.
+
+DeveloperEnvironment manages the files declared by your configurations. It does not clone repositories, edit Git history, or automatically merge conflicting edits.
 
 ## Requirements
 
 - Windows, PowerShell 7.7.1 or later, and Git available on `PATH`.
-- A Git worktree for installation, project synchronization, and uninstallation.
-- Windows Developer Mode or elevated privileges may be needed to create symbolic links.
+- A Git working directory for installation, synchronization, and uninstallation.
+- **Symbolic links (optional):** DeveloperEnvironment uses copies by default. If you choose to use symbolic links instead, Windows Developer Mode or elevated privileges may be required to create them.
 
 ## Install and import
 
 Make the `DeveloperEnvironment` module directory available beneath a directory listed in `$env:PSModulePath`. For a repository checkout, the checkout itself is the module directory. For a curated local package, see [Development and packaging](Docs/Development.md).
 
-Import by module name, independent of the current working directory:
+Import the module by name, independently of your current working directory:
 
 ```powershell
 Import-Module DeveloperEnvironment -ErrorAction Stop
 ```
 
-The module is the only supported public interface. It exports `Install-DEConfiguration`,
-`Sync-DEConfiguration`, and `Uninstall-DEConfiguration`. The `DEConfiguration` noun uses a
-concise prefix derived from DeveloperEnvironment; each command uses an approved PowerShell verb.
-See the [command reference](Docs/CommandReference.md) for the naming rationale.
+The module exports three commands:
 
-## Configuration collections and projects
+- `Install-DEConfiguration` — install configurations into a project.
+- `Sync-DEConfiguration` — synchronize installed configurations with their sources.
+- `Uninstall-DEConfiguration` — uninstall configurations and their managed files.
 
-A configuration collection is a directory of independent package definitions, not a registry of Git repositories. The collection need not itself be a Git repository. A project does not need an entry in the collection to consume a shared configuration, and unrelated projects can use the same one. A collection can also contain project-specific configurations. Multiple configurations can be installed into a project when their destinations are compatible.
+See the [command reference](Docs/CommandReference.md) for details.
 
-For example, one C++ project can consume `OpenSource` and `Cpp`, while an unrelated CMake project consumes `OpenSource` and `CMake`. Neither project needs a corresponding collection entry. Separately, a hypothetical calculator CLI can use the project-specific `SampleProject` alongside shared configurations.
+## Your configurations
 
-## Example collection
+You can keep your configurations in a directory containing multiple independent configurations. This directory does not need to be a Git repository, and it does not need to contain an entry for every project that uses a configuration.
 
-The repository's [Example.Configurations](https://github.com/Fraggis/DeveloperEnvironment/tree/main/Example.Configurations) is a portable starting point to copy and adapt, not a universal recommended environment. It contains five immediate-child packages:
+For example, you might have shared configurations for open-source collaboration and testing, alongside language-specific configurations for C++ and PowerShell. Individual projects can use whichever combinations they need. You can also keep configurations that apply to only one particular project.
 
-| Package | Purpose |
+Configurations don't automatically override one another when they target the same destination. If a file is shared between configurations, that relationship must be declared through dependencies and shared ownership. See the [manifest reference](Docs/ConfigurationManifest.md) and [Dependencies and shared ownership](Docs/DependenciesAndSharedOwnership.md) for details.
+
+## Example configurations
+
+The repository includes [Example.Configurations](https://github.com/Fraggis/DeveloperEnvironment/tree/main/Example.Configurations), a starting point you can copy and adapt. It contains five example configurations:
+
+| Configuration | Purpose |
 |---|---|
 | `OpenSource` | Shared collaboration and testing instructions. |
 | `PowerShell` | PowerShell instructions and a VS Code snippet. |
 | `Cpp` | General C++ instructions and a VS Code snippet. |
 | `CMake` | CMake instructions and a VS Code snippet. |
-| `SampleProject` | Calculator CLI-specific instructions; selectively depends on the shared testing instructions. |
+| `SampleProject` | Calculator CLI-specific instructions, with a dependency on shared testing instructions. |
 
-Each package has a `manifest.json` and source files under `Files`; `-Configuration` selects its manifest `name`. Files below `Files` map to paths relative to the target worktree root. The examples use copies, with distinct `.github\instructions` and `.vscode` paths; the instructions and snippets are illustrative and can be adapted or removed. VS Code recognizes the snippets; instruction files are for tools that support the `.instructions.md` format. No extension is installed by the module.
+Each configuration has a `manifest.json` and source files under `Files`. The manifest identifies the configuration, its files, and any dependencies. Files under `Files` map to paths relative to the target project's root directory.
 
-The `SampleProject` dependency demonstrates shared ownership: installing it also claims the selected `OpenSource` testing file, even without installing `OpenSource` separately. If both are installed, the file remains until its final owner is uninstalled. There is no implicit precedence for conflicting destinations. See the [manifest reference](Docs/ConfigurationManifest.md) and [dependencies and shared ownership](Docs/DependenciesAndSharedOwnership.md).
+The examples use copies, with files placed in `.github\\instructions` and `.vscode`. VS Code recognizes the snippets, while the instruction files are intended for tools that support the `.instructions.md` format. The examples are illustrative: adapt or remove them to suit your own environment. DeveloperEnvironment does not install any VS Code extensions.
+
+The `SampleProject` configuration demonstrates shared ownership. Installing it also claims the selected testing instruction file from `OpenSource`, even if `OpenSource` is not installed separately. If both configurations are installed, the shared file remains until its final owner is uninstalled.
 
 ## Try the examples
 
-The examples are available in a repository clone or download, **not** in the curated installed module package. Import the module as above. In any PowerShell working directory, set the following paths to existing local directories: a checkout containing `Example.Configurations`, a parent containing disposable Git worktrees, and two different worktrees below that parent. Start with empty worktrees so example destinations do not collide with existing files. Copy the collection first if you intend to edit or synchronize its sources.
+The examples below are available in a repository clone or download; they are not included in the curated installed module package.
+
+The commands use `-WhatIf` to preview changes without applying them. Review the proposed changes before proceeding. When you're ready to execute a command, simply remove `-WhatIf`.
+
+First, import the module as described above. Then set up the paths to the example configurations and two disposable Git repositories:
 
 ```powershell
 $checkout = '<path-to-DeveloperEnvironment-checkout>'
 $configurationRoot = Join-Path $checkout 'Example.Configurations'
-$projects = '<path-to-parent-of-disposable-worktrees>'
-$cppProject = Join-Path $projects 'cpp-project'
-$cmakeProject = Join-Path $projects 'cmake-project'
+
+$projects = Join-Path $env:TEMP ("DeveloperEnvironment-Examples-" + [guid]::NewGuid().ToString('N'))
+
+New-Item -ItemType Directory -Path $projects | Out-Null
+
+foreach ($name in 'Cpp', 'CMake') {
+    $path = Join-Path $projects $name
+    New-Item -ItemType Directory -Path $path | Out-Null
+    git -C $path init
+}
+
+$cppProject = Join-Path $projects 'Cpp'
+$cmakeProject = Join-Path $projects 'CMake'
 ```
 
-If you copied the collection elsewhere, set `$configurationRoot` to that copy before installing. Keep using the same collection for synchronization: receipts record its filesystem identity.
+This creates two disposable Git repositories under your temporary directory. They provide clean project directories for the examples.
 
-Create the two worktrees with `git init` beforehand. Preview, then install individual configurations in each; the loop makes separate installations, not an atomic multi-configuration operation:
+If you want to experiment with the example configurations themselves, copy them first:
+
+```powershell
+$configurationCopy = Join-Path $env:TEMP 'DeveloperEnvironment-Example.Configurations'
+
+Copy-Item -Path $configurationRoot -Destination $configurationCopy -Recurse -WhatIf
+```
+
+If you use the copy, update `$configurationRoot` to point to it before installing configurations. Keep using the same configuration directory when synchronizing: installation receipts record its filesystem identity.
+
+### Install configurations
+
+Install `OpenSource` and `Cpp` into the C++ project, and `OpenSource` and `CMake` into the CMake project:
 
 ```powershell
 Install-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration OpenSource -WhatIf
-Install-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration OpenSource
 Install-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration Cpp -WhatIf
-Install-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration Cpp
 
-foreach ($name in 'OpenSource', 'CMake') {
-    Install-DEConfiguration -ProjectPath $cmakeProject -ConfigurationRoot $configurationRoot -Configuration $name -WhatIf
-    Install-DEConfiguration -ProjectPath $cmakeProject -ConfigurationRoot $configurationRoot -Configuration $name
-}
+Install-DEConfiguration -ProjectPath $cmakeProject -ConfigurationRoot $configurationRoot -Configuration OpenSource -WhatIf
+Install-DEConfiguration -ProjectPath $cmakeProject -ConfigurationRoot $configurationRoot -Configuration CMake -WhatIf
 ```
 
-For a calculator worktree, install `SampleProject` in the same way, optionally alongside `OpenSource` and `Cpp`. Do not install its project-specific conventions into unrelated projects.
+Each command installs one configuration. These are separate operations, not a single atomic installation of multiple configurations.
 
-Project synchronization is bidirectional and may update **either** the collection or the project. Global synchronization discovers installations across worktrees under the search path and coordinates them against the same collection; it does not install user-wide files or require a project entry in the collection. `ToDestinations` distributes source changes to eligible project copies; `ToSource` collects edits, and `All` does both. Preview before removing `-WhatIf`:
+For a calculator project, you could install `SampleProject` in the same way, optionally alongside shared configurations. Its project-specific conventions are intended for that project, not unrelated repositories.
+
+### Synchronize configurations
+
+Synchronization is bidirectional: changes can move from your configuration sources to installed project files, or from installed files back to the sources.
+
+- `ToDestinations` distributes source changes to eligible project copies.
+- `ToSource` collects edits from project copies.
+- `All` performs both directions.
+
+You can synchronize a particular configuration in one project:
 
 ```powershell
 Sync-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration Cpp -WhatIf
-Sync-DEConfiguration -ProjectPath $cppProject -ConfigurationRoot $configurationRoot -Configuration Cpp
-
-Sync-DEConfiguration -ProjectSearchPath $projects -ConfigurationRoot $configurationRoot -Direction ToDestinations -WhatIf -PassThru
-Sync-DEConfiguration -ProjectSearchPath $projects -ConfigurationRoot $configurationRoot -Direction ToDestinations -PassThru
 ```
 
-Uninstall one configuration at a time, or omit `-Configuration` to remove all installed configurations in that worktree:
+Or discover installations across the projects beneath a parent directory and synchronize them against the same configuration directory:
+
+```powershell
+Sync-DEConfiguration -ProjectSearchPath $projects -Direction ToDestinations -WhatIf
+```
+
+Global synchronization does not install user-wide files, and projects do not need corresponding entries in the configuration directory.
+
+### Uninstall configurations
+
+Uninstall a particular configuration:
 
 ```powershell
 Uninstall-DEConfiguration -ProjectPath $cppProject -Configuration Cpp -WhatIf
-Uninstall-DEConfiguration -ProjectPath $cppProject -Configuration Cpp
 ```
 
-All commands support `-WhatIf` and `-Confirm`. Review previews and conflicts before applying changes. Existing tracked files and unsafe paths are not overwritten; modified managed files can block uninstall. Receipts protect ownership, and handled transaction failures are rolled back; synchronization does not merge divergent edits. See [installation and uninstall](Docs/InstallationAndReceipts.md), [project synchronization](Docs/PerProjectSynchronization.md), and [global synchronization](Docs/GlobalSynchronization.md).
+You can also omit `-Configuration` to uninstall all configurations installed in that project.
 
-## Receipts and safety
+## Safety and further documentation
 
-Installation receipts use schema version 4 only. Unsupported or malformed receipts are rejected without reinterpretation. Receipts record object identity, provider provenance, and configuration-root identity; shared ownership, dependency claims, conflict checks, and transaction rollback are validated before changes. Git exclude entries created by current installations are receipt-backed and removed only after their final owner—including owners in linked worktrees—is uninstalled. See [installation and receipts](Docs/InstallationAndReceipts.md) and [shared ownership](Docs/DependenciesAndSharedOwnership.md).
+All three commands support `-WhatIf` and `-Confirm`. Review previews and conflicts before applying changes.
 
-## Documentation
+DeveloperEnvironment protects existing tracked files and unsafe paths from being overwritten. Modified managed files can prevent uninstallation. Installation receipts track file ownership and dependencies, allowing shared files to remain in place until their final owner is uninstalled. Handled transaction failures are rolled back.
+
+Synchronization does not automatically merge divergent edits. Review conflicts and decide which version should be retained.
+
+For more detail, see:
 
 - [Command reference](Docs/CommandReference.md)
 - [Configuration manifest](Docs/ConfigurationManifest.md)
@@ -109,7 +165,7 @@ Installation receipts use schema version 4 only. Unsupported or malformed receip
 - [Per-project synchronization](Docs/PerProjectSynchronization.md)
 - [Global synchronization](Docs/GlobalSynchronization.md)
 - [Receipt format](Docs/ReceiptCompatibility.md)
-- [Development and packaging](https://github.com/Fraggis/DeveloperEnvironment/blob/main/Docs/Development.md)
+- [Development and packaging](Docs/Development.md)
 
 Use `Get-Help <command> -Full` for installed command help and examples.
 
