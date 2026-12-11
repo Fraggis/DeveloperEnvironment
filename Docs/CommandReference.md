@@ -60,7 +60,7 @@ Project scope preserves the existing bidirectional, receipt-owned synchronizatio
 
 `Direction` accepts `ToSource`, `ToDestinations`, or `All`. Global scope discovers worktrees and coordinates source, destination, and receipt changes in one transaction. With `-PassThru`, it returns a structured result containing discovery, proposals, conflicts, notes, failures, and planned/executed counts.
 
-Project-only parameters cannot be combined with global-only parameters. Supplying `ProjectPath` selects project scope; supplying `ProjectSearchPath` selects global scope. Common `-WhatIf` and `-Confirm` options apply to either scope.
+Project-only parameters cannot be combined with global-only parameters. Supplying `ProjectPath` selects project scope; supplying `ProjectSearchPath` selects global scope. Common `-WhatIf` and `-Confirm` options apply to either scope. Use `-Verbose` for individual already-current files and discovery details.
 
 ```powershell
 Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf

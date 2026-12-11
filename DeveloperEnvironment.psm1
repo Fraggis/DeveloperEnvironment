@@ -109,7 +109,8 @@ function Sync-DEConfiguration {
     symbolic-link-managed files are not synchronized. External changes, stale ownership, unsafe
     paths, and divergent concurrent edits are reported as conflicts rather than overwritten.
     Project scope has no structured pipeline output. Global scope returns its structured plan/result
-    only when -PassThru is supplied.
+    only when -PassThru is supplied. Use -Verbose to include individual already-current files and
+    discovery details in the report.
 
     .PARAMETER ProjectPath
     Existing directory in the project Git worktree. It may be a subdirectory; this parameter selects
@@ -203,6 +204,7 @@ function Sync-DEConfiguration {
         }
         if ($PSBoundParameters.ContainsKey('WhatIf')) { $parameters.WhatIf = $PSBoundParameters.WhatIf }
         if ($PSBoundParameters.ContainsKey('Confirm')) { $parameters.Confirm = $PSBoundParameters.Confirm }
+        if ($PSBoundParameters.ContainsKey('Verbose')) { $parameters.Verbose = $PSBoundParameters.Verbose }
         Invoke-ConfigurationSync @parameters
         return
     }
@@ -216,6 +218,7 @@ function Sync-DEConfiguration {
     }
     if ($PSBoundParameters.ContainsKey('WhatIf')) { $parameters.WhatIf = $PSBoundParameters.WhatIf }
     if ($PSBoundParameters.ContainsKey('Confirm')) { $parameters.Confirm = $PSBoundParameters.Confirm }
+    if ($PSBoundParameters.ContainsKey('Verbose')) { $parameters.Verbose = $PSBoundParameters.Verbose }
     Invoke-ConfigurationGlobalSync @parameters
 }
 

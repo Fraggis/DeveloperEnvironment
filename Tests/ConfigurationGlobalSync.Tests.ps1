@@ -127,6 +127,68 @@ Describe 'Global configuration synchronization' {
     AfterEach { Complete-TestRepositoryFixture -CaseDirectory $caseDirectory }
     AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
 
+    Context 'Configuration root preflight' {
+        It 'rejects a <Kind> root before discovery without changing state (WhatIf: <Preview>)' -ForEach @(
+            @{ Kind = 'missing'; Preview = $false }
+            @{ Kind = 'missing'; Preview = $true }
+            @{ Kind = 'unrelated'; Preview = $false }
+            @{ Kind = 'unrelated'; Preview = $true }
+            @{ Kind = 'malformed'; Preview = $false }
+            @{ Kind = 'malformed'; Preview = $true }
+        ) {
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Example
+            Write-Text (Join-Path $project $settingsDestination) 'pending change'
+            $invalidRoot = Join-Path $caseDirectory 'invalid root'
+            if ($Kind -ne 'missing') {
+                New-Item -ItemType Directory -Path $invalidRoot -Force | Out-Null
+                Write-Text (Join-Path $invalidRoot 'output.txt') 'unrelated build output'
+            }
+            if ($Kind -eq 'malformed') {
+                $invalidPackage = Join-Path $invalidRoot 'package'
+                New-Item -ItemType Directory -Path $invalidPackage -Force | Out-Null
+                Write-Text (Join-Path $invalidPackage 'manifest.json') '{ not json'
+            }
+            $before = Get-GlobalState
+            Mock -ModuleName ConfigurationSync Find-GlobalSyncInstallation { throw 'Discovery must not run' }
+            $captured = $null
+            try {
+                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $invalidRoot `
+                    -WhatIf:$Preview -Confirm:$false 6>$null
+            }
+            catch { $captured = $_ }
+
+            $captured | Should -Not -BeNullOrEmpty
+            $captured.Exception.Message | Should -Match ([regex]::Escape($invalidRoot))
+            $captured.Exception.Message | Should -Match 'Invalid ConfigurationRoot'
+            $captured.Exception.Message | Should -Not -Match 'Discovery must not run|ForeignConfigurationRoot'
+            Should -Invoke -ModuleName ConfigurationSync Find-GlobalSyncInstallation -Times 0 -Exactly
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'accepts a valid root and proceeds to discovery under WhatIf' {
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Example
+            $before = Get-GlobalState
+            $result = Invoke-GlobalSync -Preview
+            $result.Discovery.RepositoriesInspected | Should -Be 1
+            $result.Summary.Installations | Should -Be 1
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'reports a missing explicitly mapped source as a synchronization conflict after discovery' {
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Example
+            Remove-Item -LiteralPath $settingsSource
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync -Preview
+            @($blocked.Conflicts.Kind) | Should -Contain 'MissingSource'
+            $blocked.Discovery.RepositoriesInspected | Should -Be 1
+            Get-GlobalState | Should -BeExactly $before
+        }
+    }
+
     Context 'Discovery' {
         It 'discovers every project and configuration, including projects in nested directories' {
             $one = Initialize-GlobalProject 'project one'
@@ -601,6 +663,8 @@ Describe 'Global configuration synchronization' {
             $report | Should -Match 'NotExecuted'
             $report | Should -Match 'Contributed: project'
             $report | Should -Match 'Conflicts:'
+            $report | Should -Match 'Summary:'
+            $captured.Exception.Message | Should -Match 'blocked by .* conflict'
             $report | Should -Not -Match 'completed successfully'
             Get-GlobalState | Should -BeExactly $before
         }
@@ -852,15 +916,15 @@ Describe 'Global configuration synchronization' {
             (Get-FileHash -LiteralPath $foreignSource).Hash | Should -BeExactly $foreignHash
         }
 
-        It 'reports a malformed package in the selected root distinctly from a foreign root' {
+        It 'rejects a malformed package before reporting foreign receipts' {
             Write-Text (Join-Path $example 'configuration.json') '{ not json'
             $before = Get-GlobalState
 
-            $blocked = Get-BlockedGlobalSync
-            $unresolved = @($blocked.Conflicts | Where-Object Kind -eq 'UnresolvedConfiguration')
-            $unresolved.Count | Should -Be 1
-            @($unresolved[0].Projects) | Should -Be @($one)
-            @($blocked.Conflicts | Where-Object Kind -eq 'ForeignConfigurationRoot').Projects | Should -Be @($two)
+            $captured = $null
+            try { Invoke-GlobalSync }
+            catch { $captured = $_ }
+            $captured.Exception.Message | Should -Match 'Invalid ConfigurationRoot'
+            $captured.Exception.Message | Should -Match 'not strict JSON'
             Get-GlobalState | Should -BeExactly $before
         }
 
@@ -961,6 +1025,72 @@ Describe 'Global configuration synchronization' {
     }
 
     Context 'Discovery reporting' {
+        It 'shows actionable changes by default and current file details only on the verbose stream' {
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Example
+            Install-GlobalConfiguration $project LLVM
+            Write-Text $settingsSource 'source update'
+            $before = Get-GlobalState
+
+            $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToDestinations -WhatIf 6>&1 | Out-String
+            $report | Should -Match '\[Planned\].*settings\.json'
+            $report | Should -Not -Match '\[AlreadyCurrent\]'
+            $report | Should -Match 'repositories inspected'
+            $report | Should -Match 'Status: Planned'
+            $report | Should -Match 'Summary \(planned; not executed\)'
+            $report | Should -Match 'Already current:\s+2'
+            $verbose = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToDestinations -WhatIf -Verbose 4>&1 6>&1
+            ($verbose | Where-Object { $_ -is [Management.Automation.VerboseRecord] } |
+                Out-String) | Should -Match '\[AlreadyCurrent\].*policy\.md'
+            ($verbose | Out-String) | Should -Match '\[Planned\].*settings\.json'
+            $preferred = & {
+                $previousPreference = $global:VerbosePreference
+                try {
+                    $global:VerbosePreference = 'Continue'
+                    & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                        -Direction ToDestinations -WhatIf 4>&1 6>&1
+                }
+                finally { $global:VerbosePreference = $previousPreference }
+            }
+            ($preferred | Where-Object { $_ -is [Management.Automation.VerboseRecord] } |
+                Out-String) | Should -Match '\[AlreadyCurrent\].*policy\.md'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'reports baseline-only updates even when a destination is already current' {
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Example
+            Write-Text $settingsSource 'matching change'
+            Write-Text (Join-Path $project $settingsDestination) 'matching change'
+            $before = Get-GlobalState
+            $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToDestinations -WhatIf 6>&1 | Out-String
+            $report | Should -Match '\[Baseline update\].*settings\.json'
+            $report | Should -Not -Match '\[AlreadyCurrent\]'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'keeps unchanged collection destinations verbose while retaining contributors by default' {
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'project two'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $two Example
+            Write-Text (Join-Path $one $settingsDestination) 'project change'
+            $before = Get-GlobalState
+
+            $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToSource -WhatIf 6>&1 | Out-String
+            $report | Should -Match 'Contributed: project'
+            $report | Should -Not -Match 'Unchanged: project'
+            $verbose = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToSource -WhatIf -Verbose 4>&1 6>&1
+            ($verbose | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
+                Should -Match 'Unchanged: project'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
         It 'reports repositories without installations and excluded paths' {
             $one = Initialize-GlobalProject 'project one'
             $empty = Initialize-GlobalProject 'empty project'

@@ -29,7 +29,7 @@ The command supports version 4 receipts only. Version 2, version 3, and other un
 
 ## Safety and errors
 
-`-WhatIf` reports the complete plan without changing files or receipts. `-Confirm` controls execution. Replacements are staged beside their targets and backed up; the receipt baseline is written only after file operations succeed. Handled failures roll back project, source, and receipt changes together.
+`-WhatIf` reports planned changes and conflicts without changing files or receipts. The default report summarizes unchanged files; use `-Verbose` to list them individually. `-Confirm` controls execution. Replacements are staged beside their targets and backed up; the receipt baseline is written only after file operations succeed. Handled failures roll back project, source, and receipt changes together.
 
 Symbolic-link-managed files and unsafe reparse-point paths are unsupported. The command validates filesystem identities and refuses externally modified or replaced objects. Concurrent changes, process interruption, and failed rollback can require manual recovery; backups are retained/reported rather than silently discarded.
 

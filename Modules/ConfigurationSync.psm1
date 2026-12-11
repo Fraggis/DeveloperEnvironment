@@ -408,6 +408,7 @@ function Get-ConfigurationSyncPlan {
 
     return [pscustomobject]@{
         Configuration = $manifest.Name
+        ConfigurationRoot = [IO.Path]::GetFullPath($ConfigurationRoot)
         ProjectRoot = $projectRoot
         PackageRoot = $manifest.PackagePath
         Receipt = $receipt
@@ -423,7 +424,13 @@ function Write-ConfigurationSyncReport {
     param($Plan, [bool]$Planned)
 
     $suffix = if ($Planned) { ' (planned)' } else { '' }
+    Write-Information -MessageData 'Project configuration synchronization: bidirectional' -InformationAction Continue
+    Write-Information -MessageData "Configuration root: $($Plan.ConfigurationRoot)" -InformationAction Continue
     Write-Information -MessageData "Configuration: $($Plan.Configuration)" -InformationAction Continue
+    $status = if (@($Plan.Entries | Where-Object Action -in @('Conflict', 'Unsupported')).Count -gt 0) {
+        'Conflicts or unsupported files'
+    } elseif ($Planned) { 'Planned' } else { 'No changes' }
+    Write-Information -MessageData "Status: $status" -InformationAction Continue
     if ($Planned) {
         Write-Information -MessageData 'Plan: changes are planned and have not been executed.' `
             -InformationAction Continue
@@ -435,11 +442,20 @@ function Write-ConfigurationSyncReport {
         @{ Action = 'Conflict'; Label = 'Conflicts' }
         @{ Action = 'Unsupported'; Label = 'Unsupported' }
     )) {
-        Write-Information -MessageData "$($group.Label)$($suffix):" -InformationAction Continue
-        foreach ($entry in @($Plan.Entries | Where-Object Action -eq $group.Action)) {
+        $entries = @($Plan.Entries | Where-Object Action -eq $group.Action)
+        if ($group.Action -ne 'Unchanged' -and $entries.Count -gt 0) {
+            Write-Information -MessageData "$($group.Label)$($suffix):" -InformationAction Continue
+        }
+        foreach ($entry in $entries) {
             $line = "  $($entry.RelativePath)"
             if ($entry.Action -in @('Conflict', 'Unsupported')) { $line += " - $($entry.Reason)" }
-            Write-Information -MessageData $line -InformationAction Continue
+            if ($entry.Action -eq 'Unchanged' -and -not $entry.BaselineAdvance) {
+                Write-Verbose "Unchanged: $($entry.RelativePath)"
+            }
+            elseif ($entry.Action -eq 'Unchanged') {
+                Write-Information -MessageData "  Baseline update: $($entry.RelativePath)" -InformationAction Continue
+            }
+            else { Write-Information -MessageData $line -InformationAction Continue }
         }
     }
     $toProject = @($Plan.Entries | Where-Object Action -eq 'ToProject').Count
@@ -894,7 +910,6 @@ function Invoke-ConfigurationSync {
         }
     }
     Write-Information -MessageData 'Synchronization completed successfully.' -InformationAction Continue
-    Write-ConfigurationSyncReport -Plan $plan -Planned $false
 }
 
 function Invoke-GlobalSyncGit {
@@ -1242,10 +1257,14 @@ function Get-ConfigurationGlobalSyncPlan {
     if (-not $IsWindows) {
         throw 'Configuration synchronization requires reliable filesystem object identities, currently supported only on Windows.'
     }
-    $rootItem = Get-ExistingItem $ConfigurationRoot
-    if ($null -eq $rootItem -or -not $rootItem.PSIsContainer -or
-        ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "ConfigurationRoot must be an existing directory without a reparse point: $ConfigurationRoot"
+    try {
+        $packages = Get-ConfigurationPackageCatalog -ConfigurationRoot $ConfigurationRoot -AllowMissingSources
+        if ($packages.Count -eq 0) {
+            throw 'No configuration manifests were found in immediate child directories.'
+        }
+    }
+    catch {
+        throw "Invalid ConfigurationRoot '$ConfigurationRoot': $($_.Exception.Message) Supply a directory containing valid configuration packages."
     }
     $configurationRootPath = (Get-ConfigurationRootOrigin -ConfigurationRoot $ConfigurationRoot).path
     $discovery = Find-GlobalSyncInstallation -ConfigurationRoot $configurationRootPath `
@@ -1761,6 +1780,7 @@ function Write-ConfigurationGlobalSyncReport {
     param([Parameter(Mandatory)]$Result, [bool]$Planned)
 
     $write = { param([string]$Message) Write-Information -MessageData $Message -InformationAction Continue }
+    $verbose = { param([string]$Message) Write-Verbose $Message }
     $suffix = if ($Planned) { ' (planned)' } else { '' }
     $describe = { param($Reference) "project '$($Reference.ProjectRoot)': $($Reference.Destination) [$($Reference.Configurations -join ', ')]" }
     & $write "Global configuration synchronization: $($Result.Direction)"
@@ -1776,27 +1796,28 @@ function Write-ConfigurationGlobalSyncReport {
         else { "limited; $($discovery.SkippedPaths.Count) path(s) were not traversed" }
     & $write "Discovery: $scope ($($discovery.RepositoriesInspected) repositories inspected)"
     foreach ($skipped in $discovery.SkippedPaths) {
-        & $write "  Not traversed [$($skipped.Reason)]: $($skipped.Path)"
+        & $verbose "  Not traversed [$($skipped.Reason)]: $($skipped.Path)"
     }
     foreach ($repository in $discovery.RepositoriesWithoutInstallations) {
-        & $write "  No installations: $repository"
+        & $verbose "  No installations: $repository"
     }
-    & $write 'Installations:'
-    if ($Result.Projects.Count -eq 0) { & $write '  (none discovered)' }
+    & $verbose 'Installations:'
+    if ($Result.Projects.Count -eq 0) { & $verbose '  (none discovered)' }
     foreach ($project in $Result.Projects) {
-        & $write "  $($project.ProjectRoot)"
+        & $verbose "  $($project.ProjectRoot)"
         foreach ($configuration in $project.Configurations) {
-            & $write "    $($configuration.Configuration) (receipt v$($configuration.SchemaVersion))"
+            & $verbose "    $($configuration.Configuration) (receipt v$($configuration.SchemaVersion))"
         }
     }
     if ($Result.CollectionEvaluated) {
         & $write "Collection (destinations to sources)$($suffix):"
-        foreach ($entry in @($Result.Collection | Where-Object Outcome -ne 'AlreadyCurrent')) {
-            & $write "  [$($entry.Outcome)] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
+        foreach ($entry in $Result.Collection) {
+            $emit = if ($entry.Outcome -eq 'AlreadyCurrent') { $verbose } else { $write }
+            & $emit "  [$($entry.Outcome)] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
             $sourceState = if ($entry.SourceUpdated) { 'updated' }
                 elseif ($entry.SourceUpdateProposed) { 'update proposed, not executed' }
                 else { 'not updated' }
-            & $write "    Source ($sourceState): $($entry.SourcePath)"
+            & $emit "    Source ($sourceState): $($entry.SourcePath)"
             foreach ($destination in $entry.Destinations) {
                 $label = if ($destination.Contributed) { 'Contributed' }
                     elseif ($null -eq $destination.Modified) { 'Not evaluated' }
@@ -1804,10 +1825,11 @@ function Write-ConfigurationGlobalSyncReport {
                     elseif ($destination.Modified -and $destination.MatchesSource) { 'Modified (already matches source)' }
                     elseif ($destination.Modified) { 'Modified' }
                     else { 'Unchanged' }
-                & $write "    $($label): $(& $describe $destination)"
+                $destinationEmit = if ($label -eq 'Unchanged') { $verbose } else { $emit }
+                & $destinationEmit "    $($label): $(& $describe $destination)"
             }
             if ($entry.IdenticalContributions) {
-                & $write "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destinations in $($entry.ContributingProjects.Count) project(s)."
+                & $emit "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destinations in $($entry.ContributingProjects.Count) project(s)."
             }
         }
         & $write "  Sources already current: $(@($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count)"
@@ -1816,12 +1838,23 @@ function Write-ConfigurationGlobalSyncReport {
         & $write "Distribution (sources to destinations)$($suffix):"
         foreach ($entry in $Result.Distribution) {
             $sources = @($entry.Sources | ForEach-Object { "$($_.ProviderPackage): $($_.SourceRelativePath)" }) -join ', '
-            & $write "  [$($entry.Outcome)] $sources -> $(& $describe $entry)"
-            if ($entry.Message) { & $write "    $($entry.Message)" }
+            $emit = if ($entry.Outcome -eq 'AlreadyCurrent') { $verbose } else { $write }
+            & $emit "  [$($entry.Outcome)] $sources -> $(& $describe $entry)"
+            if ($entry.Message) { & $emit "    $($entry.Message)" }
         }
     }
     elseif ($Result.Direction -eq 'All' -and $Result.CollectionEvaluated) {
         & $write 'Distribution: not evaluated because collection is blocked by conflicts.'
+    }
+    foreach ($baseline in $Result.BaselineUpdates) {
+        $destinationUpdate = @($Result.Distribution | Where-Object {
+            $_.ProjectRoot -eq $baseline.ProjectRoot -and $_.Destination -eq $baseline.Destination -and
+                $_.UpdateProposed
+        })
+        if ($destinationUpdate.Count -eq 0) {
+            $label = if ($Result.Status -eq 'Blocked') { 'Baseline update not executed' } else { 'Baseline update' }
+            & $write "  [$label] $(& $describe $baseline)"
+        }
     }
     if ($Result.Conflicts.Count -gt 0) {
         & $write 'Conflicts:'

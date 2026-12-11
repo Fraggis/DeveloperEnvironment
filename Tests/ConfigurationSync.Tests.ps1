@@ -95,6 +95,50 @@ Describe 'Bidirectional configuration synchronization' {
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
     }
 
+    It 'reports unchanged files only through the verbose stream' {
+        $report = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
+            -Configuration Example -WhatIf 6>&1 | Out-String
+        $report | Should -Not -Match ([regex]::Escape($relative))
+        $report | Should -Match 'Unchanged:\s+1'
+        $report | Should -Match 'Configuration root:'
+        $report | Should -Match 'Status:'
+
+        $verbose = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
+            -Configuration Example -WhatIf -Verbose 4>&1 6>&1
+        ($verbose | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
+            Should -Match ([regex]::Escape($relative))
+        $preferred = & {
+            $previousPreference = $global:VerbosePreference
+            try {
+                $global:VerbosePreference = 'Continue'
+                & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
+                    -Configuration Example -WhatIf 4>&1 6>&1
+            }
+            finally { $global:VerbosePreference = $previousPreference }
+        }
+        ($preferred | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
+            Should -Match ([regex]::Escape($relative))
+    }
+
+    It 'shows planned file and baseline changes by default without changing state under WhatIf' {
+        [IO.File]::WriteAllText($source, 'planned change')
+        $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $report = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
+            -Configuration Example -WhatIf 6>&1 | Out-String
+        $report | Should -Match ([regex]::Escape($relative))
+        $report | Should -Match 'To project'
+        $report | Should -Match 'planned; not executed'
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+
+        [IO.File]::WriteAllText($projectFile, 'planned change')
+        $report = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
+            -Configuration Example -WhatIf 6>&1 | Out-String
+        $report | Should -Match 'Baseline update:'
+        $report | Should -Match ([regex]::Escape($relative))
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+    }
+
     It 'copies a source-only change to the project and updates its recorded identity' {
         $oldIdentity = (Get-SyncReceipt $fixture).Files[0].Identity
         [IO.File]::WriteAllText($source, 'source update')
@@ -133,6 +177,8 @@ Describe 'Bidirectional configuration synchronization' {
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $output = Invoke-SyncFixture $fixture
         $output | Should -Match 'Both copies changed differently'
+        $output | Should -Match 'Conflicts:\s+1'
+        $output | Should -Match 'Summary:'
         [IO.File]::ReadAllText($source) | Should -BeExactly 'source version'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'project version'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt

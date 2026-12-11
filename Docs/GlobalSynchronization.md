@@ -13,9 +13,13 @@ The operation requires version 4 receipts. Configuration-root identity, not pack
 
 ## Discovery
 
+Before discovery, the configuration root must be an existing directory containing at least one valid
+immediate-child package manifest. Invalid roots fail without inspecting projects or changing state.
+Missing explicitly mapped source files remain synchronization conflicts rather than root errors.
+
 Receipts are stored in Git metadata, so discovery recursively searches `ProjectSearchPath` for Git worktrees. It also checks repositories containing a search path and includes linked worktrees registered with discovered repositories. Git metadata directories are not projects. Symbolic links and junctions below a search path are not traversed. A search path that is itself a reparse point is rejected.
 
-`ExcludePath` omits directories below search roots from traversal. Exclusions and skipped paths are reported, and `Discovery.Complete` is false when discovery was limited. Registered linked worktrees may still be included through Git even when beneath an excluded path. Discovery failures, unreadable metadata, and relevant missing linked worktrees block the operation; installations are not silently skipped.
+`ExcludePath` omits directories below search roots from traversal. The default report summarizes limited discovery; `-Verbose` lists excluded and skipped paths. `Discovery.Complete` is false when discovery was limited. Registered linked worktrees may still be included through Git even when beneath an excluded path. Discovery failures, unreadable metadata, and relevant missing linked worktrees block the operation; installations are not silently skipped.
 
 The `Discovery` result describes searched and excluded paths, links not traversed, inspected repositories, and repositories without installations.
 
@@ -44,6 +48,9 @@ For all directions, shared physical destinations are written once and claims are
 Examples of blocking conflicts include invalid or unsupported receipts, unverified or foreign roots, unresolved packages, ambiguous worktree paths, discovery errors, stale/remapped claims, missing or unsafe sources, modified/replaced destinations, divergent changes, and duplicate filesystem identities. Symbolic-link-managed files and selected-but-not-installed destinations are reported as not synchronized.
 
 With `-PassThru`, the command returns an object with `Status`, `Discovery`, `Projects`, `Collection`, `Distribution`, `BaselineUpdates`, `Conflicts`, `NotSynchronized`, `Notes`, `Failure`, and `Summary`. Planned outcomes and executed outcomes are distinct: a change is `Updated` only after commit. The summary keeps planned and executed counts separate.
+
+The default report lists planned changes and conflicts with summary counts. Use `-Verbose` to also
+show individual already-current files and detailed discovery information.
 
 A blocked plan throws `GlobalSynchronizationBlocked` and includes the full result in the error's `TargetObject`. Handled execution failure throws `GlobalSynchronizationFailed`; failed rollback throws `GlobalSynchronizationRollbackFailed`. The result records original/rollback errors, affected paths, staging and backup information, and recovery guidance.
 
