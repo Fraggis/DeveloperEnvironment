@@ -32,7 +32,16 @@ The command supports version 4 receipts only. Version 2, version 3, and other un
 
 ## Safety and errors
 
-`-WhatIf` reports planned changes and conflicts without changing files or receipts. The default report summarizes unchanged files; use `-Verbose` to list them individually. `-Confirm` controls execution. Replacements are staged beside their targets and backed up; the receipt baseline is written only after file operations succeed. Handled failures roll back project, source, and receipt changes together.
+`-WhatIf` reports proposed changes and conflicts without changing files or receipts; it does not
+imply that an update is needed. The report counts destination entries, one per selected or
+previously claimed destination path, rather than distinct source files. It separately counts
+entries proposing destination updates, entries proposing source updates, entries whose destination
+matches its source, conflicted entries, and unsupported entries. A matching entry may still need a
+receipt baseline update. Conflicts and unsupported entries do not prevent independent eligible
+entries from being synchronized. The default report summarizes matching entries; use `-Verbose`
+to list them individually. `-Confirm` controls execution. Replacements are staged beside their
+targets and backed up; the receipt baseline is written only after file operations succeed.
+Handled failures roll back project, source, and receipt changes together.
 
 Symbolic-link-managed files and unsafe reparse-point paths are unsupported. The command validates filesystem identities and refuses externally modified or replaced objects. Concurrent changes, process interruption, and failed rollback can require manual recovery; backups are retained/reported rather than silently discarded.
 

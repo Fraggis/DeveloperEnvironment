@@ -817,6 +817,9 @@ Describe 'Global configuration synchronization' {
             $result.Executed | Should -BeFalse
             $result.Summary.Planned.SourceUpdates | Should -Be 2
             $result.Summary.Executed.SourceUpdates | Should -Be 0
+            $result.Summary.DestinationsAlreadyCurrent | Should -Be 4
+            $settings = @($result.Collection | Where-Object ProviderPackage -eq 'Example')[0]
+            @($settings.Destinations | Where-Object Contributed)[0].MatchesSource | Should -BeFalse
             @($result.Collection | Where-Object SourceUpdated).Count | Should -Be 0
             @($result.Collection | Where-Object SourceUpdateProposed).ProviderPackage | Sort-Object |
                 Should -Be @('Example', 'OpenSource')
@@ -827,6 +830,7 @@ Describe 'Global configuration synchronization' {
             $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction All -WhatIf 6>&1 | Out-String
             $report | Should -Match 'Contributed: project'
+            $report | Should -Match 'Destination files matching collection-result source content:\s+4'
             $report | Should -Match ([regex]::Escape($two))
             $report | Should -Match 'planned; not executed'
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
@@ -844,7 +848,7 @@ Describe 'Global configuration synchronization' {
             $report | Should -Match ([regex]::Escape($two))
             $report | Should -Match 'Summary \(planned; not executed\):'
             $report | Should -Match 'completed successfully; the planned changes were executed'
-            $report | Should -Match 'Executed: 2 source, 2 destination,'
+            $report | Should -Match 'Executed updates: 2 source files, 2 destination files,'
             Read-Text $settingsSource | Should -BeExactly 'collected settings'
             Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'collected settings'
         }
@@ -1250,6 +1254,118 @@ Describe 'Global configuration synchronization' {
     }
 
     Context 'Discovery reporting' {
+        It 'counts worktrees, installations, source files, and destination files separately for a current preview' {
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'project two'
+            $null = Initialize-GlobalProject 'without installation'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $two Example
+            $before = Get-GlobalState
+
+            $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction All -WhatIf -PassThru 6>&1
+            $result = @($output | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
+            $report = $output | Out-String
+            $result.Status | Should -BeExactly 'NoChanges'
+            $result.Discovery.RepositoriesInspected | Should -Be 3
+            $result.Summary.Installations | Should -Be 2
+            $result.Collection.Count | Should -Be 1
+            $result.Distribution.Count | Should -Be 2
+            $report | Should -Match 'Status: NoChanges'
+            $report | Should -Match 'Execution mode: WhatIf'
+            $report | Should -Match ([regex]::Escape("Search path: $projectsRoot"))
+            $report | Should -Match 'Git worktrees inspected \(including linked worktrees\):\s+3'
+            $report | Should -Match 'Configuration installations found:\s+2'
+            $report | Should -Match 'Source files requiring no collection update:\s+1'
+            $report | Should -Match 'Destination files matching collection-result source content:\s+2'
+            $report | Should -Not -Match 'Projects:|planned; not executed|Proposed updates have not been executed'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'does not describe an unchanged collection outcome as matching destinations' {
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Example
+            Write-Text $settingsSource 'source-only change'
+            $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToSource -WhatIf -PassThru 6>&1
+            $result = @($output | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
+            $result.Collection[0].Outcome | Should -BeExactly 'AlreadyCurrent'
+            $result.Collection[0].Destinations[0].MatchesSource | Should -BeFalse
+            $report = $output | Out-String
+            $report | Should -Match 'Source files requiring no collection update:\s+1'
+            $report | Should -Not -Match 'Destination files matching source files:'
+        }
+
+        It 'reports proposed file and receipt updates under WhatIf and the executed updates after commit' {
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'project two'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $two Example
+            Write-Text $settingsSource 'source change'
+            $before = Get-GlobalState
+
+            $preview = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToDestinations -WhatIf -PassThru 6>&1
+            $planned = @($preview | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
+            $planned.Status | Should -BeExactly 'Planned'
+            $planned.Summary.Planned.DestinationUpdates | Should -Be 2
+            $planned.Summary.Planned.BaselineUpdates | Should -Be 2
+            $planned.Summary.Planned.ReceiptUpdates | Should -Be 2
+            $planned.Summary.Executed.DestinationUpdates | Should -Be 0
+            $previewReport = $preview | Out-String
+            $previewReport | Should -Match 'Execution mode: WhatIf'
+            $previewReport | Should -Match 'Destination files to update:\s+2 proposed'
+            $previewReport | Should -Match 'Destination files with receipt baseline/identity updates:\s+2 proposed'
+            $previewReport | Should -Match 'Receipt files to update:\s+2 proposed'
+            $previewReport | Should -Not -Match 'Executed updates:'
+            Get-GlobalState | Should -BeExactly $before
+
+            $executed = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToDestinations -Confirm:$false -PassThru 6>&1
+            $result = @($executed | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
+            $result.Status | Should -BeExactly 'Completed'
+            $result.Summary.Executed.DestinationUpdates | Should -Be 2
+            $result.Summary.Executed.BaselineUpdates | Should -Be 2
+            $result.Summary.Executed.ReceiptUpdates | Should -Be 2
+            ($executed | Out-String) | Should -Match 'Executed updates: 0 source files, 2 destination files, 2 destination files with receipt baseline/identity updates, 2 receipt files'
+            foreach ($project in $one, $two) {
+                Read-Text (Join-Path $project $settingsDestination) | Should -BeExactly 'source change'
+                Get-ReceiptState $project Example $settingsDestination | Should -BeExactly (Get-TextHash 'source change')
+            }
+        }
+
+        It 'distinguishes preserved locally modified destination files from conflict records' {
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'project two'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $two Example
+            Install-GlobalConfiguration $one OpenSource
+            Write-Text (Join-Path $one $settingsDestination) 'local settings'
+            Write-Text $policySource 'source policy'
+            Write-Text (Join-Path $one $policyDestination) 'local policy'
+            $before = Get-GlobalState
+            $messages = [Collections.Generic.List[object]]::new()
+            $captured = $null
+            try {
+                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                    -Direction ToDestinations -WhatIf 6>&1 | ForEach-Object { $messages.Add($_) }
+            }
+            catch { $captured = $_ }
+            $result = $captured.TargetObject
+            $result.Status | Should -BeExactly 'Blocked'
+            $result.Summary.DestinationsAlreadyCurrent | Should -Be 1
+            $result.Summary.LocallyModifiedDestinations | Should -Be 1
+            $result.Conflicts.Count | Should -Be 1
+            $result.Conflicts[0].Kind | Should -BeExactly 'DestinationModified'
+            $report = $messages | Out-String
+            $report | Should -Match 'Destination files matching source files:\s+1'
+            $report | Should -Match 'Destination files locally modified \(preserved\):\s+1'
+            $report | Should -Match 'Conflict records:\s+1'
+            $report | Should -Match '\[LocallyModified\].*settings\.json'
+            $report | Should -Match '\[DestinationModified\]'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
         It 'shows actionable changes by default and current file details only on the verbose stream' {
             $project = Initialize-GlobalProject 'project'
             Install-GlobalConfiguration $project Example
@@ -1261,10 +1377,10 @@ Describe 'Global configuration synchronization' {
                 -Direction ToDestinations -WhatIf 6>&1 | Out-String
             $report | Should -Match '\[Planned\].*settings\.json'
             $report | Should -Not -Match '\[AlreadyCurrent\]'
-            $report | Should -Match 'repositories inspected'
+            $report | Should -Match 'Git worktrees inspected'
             $report | Should -Match 'Status: Planned'
             $report | Should -Match 'Summary \(planned; not executed\)'
-            $report | Should -Match 'Already current:\s+2'
+            $report | Should -Match 'Destination files matching source files:\s+2'
             $verbose = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToDestinations -WhatIf -Verbose 4>&1 6>&1
             ($verbose | Where-Object { $_ -is [Management.Automation.VerboseRecord] } |

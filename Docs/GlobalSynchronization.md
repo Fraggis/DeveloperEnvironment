@@ -21,7 +21,11 @@ Receipts are stored in Git metadata, so discovery recursively searches `ProjectS
 
 `ExcludePath` omits directories below search roots from traversal. The default report summarizes limited discovery; `-Verbose` lists excluded and skipped paths. `Discovery.Complete` is false when discovery was limited. Registered linked worktrees may still be included through Git even when beneath an excluded path. Discovery failures, unreadable metadata, and relevant missing linked worktrees block the operation; installations are not silently skipped.
 
-The `Discovery` result describes searched and excluded paths, links not traversed, inspected repositories, and repositories without installations.
+The `Discovery` result describes searched and excluded paths, links not traversed, inspected Git
+worktrees, and worktrees without installations. The report counts each successfully inspected
+worktree separately, including linked worktrees of the same Git repository. An installation is
+one discovered configuration receipt in a worktree; a worktree can have several installations
+or none. If discovery is blocked, the reported counts can be partial.
 
 ## Configuration-root provenance
 
@@ -52,8 +56,28 @@ Examples of blocking conflicts include invalid or unsupported receipts, unverifi
 
 With `-PassThru`, the command returns an object with `Status`, `Discovery`, `Projects`, `Collection`, `Distribution`, `BaselineUpdates`, `Conflicts`, `NotSynchronized`, `Notes`, `Failure`, and `Summary`. Planned outcomes and executed outcomes are distinct: a change is `Updated` only after commit. The summary keeps planned and executed counts separate.
 
-The default report lists planned changes and conflicts with summary counts. Use `-Verbose` to also
-show individual already-current files and detailed discovery information.
+The report identifies the search directories and separates the outcome from `-WhatIf` execution
+mode. `NoChanges` means the selected direction requires no updates, not necessarily that every
+source and destination matches: distribution can preserve locally modified destination files,
+and collection can leave a source-only edit for a later distribution. `Planned` means updates
+have been proposed but not executed; `Completed` means they were applied. A blocked or failed
+operation reports the conflict or failure instead. The result status values remain available to
+scripts through `-PassThru` or the error target object.
+
+Collection groups destinations by source file path. Its count of source files requiring no collection
+update includes sources with no eligible destination contribution, even if a source and
+destination differ. Distribution instead counts distinct destination paths that match their
+source files or have local modifications preserved. These counts are shown only when the
+corresponding phase was evaluated; `All` evaluates distribution against the proposed collection
+result. Matching destination files can still require receipt baseline updates.
+
+The summary counts proposed source-file and destination-file writes, destination files whose
+receipt baseline or recorded identity must be updated, receipt files to write, and conflict
+records. A shared destination is counted once for the destination and baseline counts, even if
+multiple receipt files need updates. Conflict records can describe discovery, sources, or several
+destinations; they are not file counts. Proposed updates in a blocked plan are not executed.
+After a successful commit, the report also identifies the numbers actually executed. Use
+`-Verbose` to show individual current entries and detailed discovery information.
 
 A blocked plan throws `GlobalSynchronizationBlocked` and includes the full result in the error's `TargetObject`. Handled execution failure throws `GlobalSynchronizationFailed`; failed rollback throws `GlobalSynchronizationRollbackFailed`. The result records original/rollback errors, affected paths, staging and backup information, and recovery guidance.
 

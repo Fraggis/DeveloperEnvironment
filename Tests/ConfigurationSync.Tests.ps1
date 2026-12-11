@@ -182,7 +182,7 @@ Describe 'Bidirectional configuration synchronization' {
     It 'leaves files and receipt unchanged when neither side changed' {
         $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $output = Invoke-SyncFixture $fixture
-        $output | Should -Match 'Unchanged:\s+1'
+        $output | Should -Match 'Destination entries matching source files:\s+1'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $before
         [IO.File]::ReadAllText($source) | Should -BeExactly "baseline:$relative"
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
@@ -192,9 +192,11 @@ Describe 'Bidirectional configuration synchronization' {
         $report = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
             -Configuration Example -WhatIf 6>&1 | Out-String
         $report | Should -Not -Match ([regex]::Escape($relative))
-        $report | Should -Match 'Unchanged:\s+1'
+        $report | Should -Match 'Destination entries matching source files:\s+1'
         $report | Should -Match 'Configuration root:'
-        $report | Should -Match 'Status:'
+        $report | Should -Match 'Status: No changes required'
+        $report | Should -Match 'Execution mode: WhatIf'
+        $report | Should -Not -Match 'planned; not executed|Proposed updates have not been executed'
 
         $verbose = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
             -Configuration Example -WhatIf -Verbose 4>&1 6>&1
@@ -219,7 +221,7 @@ Describe 'Bidirectional configuration synchronization' {
         $report = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
             -Configuration Example -WhatIf 6>&1 | Out-String
         $report | Should -Match ([regex]::Escape($relative))
-        $report | Should -Match 'To project'
+        $report | Should -Match 'Source to destination files'
         $report | Should -Match 'planned; not executed'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
@@ -236,7 +238,7 @@ Describe 'Bidirectional configuration synchronization' {
         $oldIdentity = (Get-SyncReceipt $fixture).Files[0].Identity
         [IO.File]::WriteAllText($source, 'source update')
         $output = Invoke-SyncFixture $fixture
-        $output | Should -Match 'To project: 1'
+        $output | Should -Match 'Destination entries proposing destination file updates:\s+1'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'source update'
         $receipt = Get-SyncReceipt $fixture
         $receipt.Files[0].State | Should -BeExactly (Get-FileHash $projectFile -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -248,7 +250,7 @@ Describe 'Bidirectional configuration synchronization' {
         $projectIdentity = Get-ReceiptObjectIdentity $projectFile
         [IO.File]::WriteAllText($projectFile, 'project update')
         $output = Invoke-SyncFixture $fixture
-        $output | Should -Match 'To source:  1'
+        $output | Should -Match 'Destination entries proposing source file updates:\s+1'
         [IO.File]::ReadAllText($source) | Should -BeExactly 'project update'
         (Get-ReceiptObjectIdentity $projectFile) | Should -BeExactly $projectIdentity
         (Get-SyncReceipt $fixture).Files[0].State |
@@ -259,7 +261,7 @@ Describe 'Bidirectional configuration synchronization' {
         [IO.File]::WriteAllText($source, 'same update')
         [IO.File]::WriteAllText($projectFile, 'same update')
         $output = Invoke-SyncFixture $fixture
-        $output | Should -Match 'Unchanged:\s+1'
+        $output | Should -Match 'Destination entries matching source files:\s+1'
         (Get-SyncReceipt $fixture).Files[0].State |
             Should -BeExactly (Get-FileHash $source -Algorithm SHA256).Hash.ToLowerInvariant()
     }
@@ -270,11 +272,34 @@ Describe 'Bidirectional configuration synchronization' {
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $output = Invoke-SyncFixture $fixture
         $output | Should -Match 'Both copies changed differently'
-        $output | Should -Match 'Conflicts:\s+1'
+        $output | Should -Match 'Destination entries with conflicts:\s+1'
         $output | Should -Match 'Summary:'
         [IO.File]::ReadAllText($source) | Should -BeExactly 'source version'
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly 'project version'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
+    }
+
+    It 'reports conflicts separately when independent destination updates are applied' {
+        $other = Initialize-SyncFixture -FileNames @('conflict.txt', 'update.txt')
+        try {
+            [IO.File]::WriteAllText((Join-Path $other.FilesRoot 'conflict.txt'), 'source conflict')
+            [IO.File]::WriteAllText((Join-Path $other.Project 'conflict.txt'), 'destination conflict')
+            [IO.File]::WriteAllText((Join-Path $other.FilesRoot 'update.txt'), 'source update')
+            $preview = & $syncScript -ProjectPath $other.Project -Configuration Example -WhatIf 6>&1 | Out-String
+            $preview | Should -Match 'Status: Conflicts or unsupported files'
+            $preview | Should -Not -Match 'Partially completed|Eligible updates completed'
+            [IO.File]::ReadAllText((Join-Path $other.Project 'update.txt')) | Should -BeExactly 'baseline:update.txt'
+            $report = & $syncScript -ProjectPath $other.Project -Configuration Example -Confirm:$false 6>&1 | Out-String
+            $report | Should -Match 'Status: Conflicts or unsupported files'
+            $report | Should -Match 'Status: Partially completed \(conflicts or unsupported files\)'
+            $report | Should -Match 'Destination entries proposing destination file updates:\s+1'
+            $report | Should -Match 'Destination entries with conflicts:\s+1'
+            $report | Should -Not -Match 'Conflicts \(planned\)|Synchronization completed successfully'
+            $report | Should -Match 'Eligible updates completed; conflicted or unsupported destination entries were not synchronized'
+            [IO.File]::ReadAllText((Join-Path $other.Project 'update.txt')) | Should -BeExactly 'source update'
+            [IO.File]::ReadAllText((Join-Path $other.Project 'conflict.txt')) | Should -BeExactly 'destination conflict'
+        }
+        finally { Complete-TestRepositoryFixture -CaseDirectory $other.CaseDirectory }
     }
 
     It 'does not modify files or receipt during WhatIf' {

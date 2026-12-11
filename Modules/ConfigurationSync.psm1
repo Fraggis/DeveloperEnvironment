@@ -464,7 +464,7 @@ function Get-ConfigurationSyncPlan {
 }
 
 function Write-ConfigurationSyncReport {
-    param($Plan, [bool]$Planned)
+    param($Plan, [bool]$Planned, [bool]$WhatIfMode)
 
     $suffix = if ($Planned) { ' (planned)' } else { '' }
     Write-Information -MessageData 'Project configuration synchronization: bidirectional' -InformationAction Continue
@@ -472,22 +472,21 @@ function Write-ConfigurationSyncReport {
     Write-Information -MessageData "Configuration: $($Plan.Configuration)" -InformationAction Continue
     $status = if (@($Plan.Entries | Where-Object Action -in @('Conflict', 'Unsupported')).Count -gt 0) {
         'Conflicts or unsupported files'
-    } elseif ($Planned) { 'Planned' } else { 'No changes' }
+    } elseif ($Planned) { 'Planned' } else { 'No changes required' }
     Write-Information -MessageData "Status: $status" -InformationAction Continue
-    if ($Planned) {
-        Write-Information -MessageData 'Plan: changes are planned and have not been executed.' `
-            -InformationAction Continue
-    }
+    if ($WhatIfMode) { Write-Information -MessageData 'Execution mode: WhatIf (updates will not be executed).' -InformationAction Continue }
+    if ($Planned) { Write-Information -MessageData 'Proposed updates have not been executed.' -InformationAction Continue }
     foreach ($group in @(
-        @{ Action = 'ToProject'; Label = 'To project' }
-        @{ Action = 'ToSource'; Label = 'To source' }
+        @{ Action = 'ToProject'; Label = 'Source to destination files' }
+        @{ Action = 'ToSource'; Label = 'Destination to source files' }
         @{ Action = 'Unchanged'; Label = 'Unchanged' }
         @{ Action = 'Conflict'; Label = 'Conflicts' }
         @{ Action = 'Unsupported'; Label = 'Unsupported' }
     )) {
         $entries = @($Plan.Entries | Where-Object Action -eq $group.Action)
         if ($group.Action -ne 'Unchanged' -and $entries.Count -gt 0) {
-            Write-Information -MessageData "$($group.Label)$($suffix):" -InformationAction Continue
+            $groupSuffix = if ($group.Action -in @('ToProject', 'ToSource')) { $suffix } else { '' }
+            Write-Information -MessageData "$($group.Label)$($groupSuffix):" -InformationAction Continue
         }
         foreach ($entry in $entries) {
             $line = "  $($entry.RelativePath)"
@@ -508,11 +507,11 @@ function Write-ConfigurationSyncReport {
     $unsupported = @($Plan.Entries | Where-Object Action -eq 'Unsupported').Count
     $summary = if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' }
     Write-Information -MessageData $summary -InformationAction Continue
-    Write-Information -MessageData "  To project: $toProject" -InformationAction Continue
-    Write-Information -MessageData "  To source:  $toSource" -InformationAction Continue
-    Write-Information -MessageData "  Unchanged:  $unchanged" -InformationAction Continue
-    Write-Information -MessageData "  Conflicts:  $conflicts" -InformationAction Continue
-    Write-Information -MessageData "  Unsupported: $unsupported" -InformationAction Continue
+    Write-Information -MessageData "  Destination entries proposing destination file updates: $toProject" -InformationAction Continue
+    Write-Information -MessageData "  Destination entries proposing source file updates:      $toSource" -InformationAction Continue
+    Write-Information -MessageData "  Destination entries matching source files:             $unchanged" -InformationAction Continue
+    Write-Information -MessageData "  Destination entries with conflicts:                   $conflicts" -InformationAction Continue
+    Write-Information -MessageData "  Unsupported destination entries:                      $unsupported" -InformationAction Continue
 }
 
 function Assert-SyncRegularFile {
@@ -870,8 +869,8 @@ function Invoke-ConfigurationSync {
     $changes = @($plan.Entries | Where-Object {
         $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
     })
-    $planned = $changes.Count -gt 0 -or [bool]$WhatIfPreference
-    Write-ConfigurationSyncReport -Plan $plan -Planned $planned
+    $planned = $changes.Count -gt 0
+    Write-ConfigurationSyncReport -Plan $plan -Planned $planned -WhatIfMode ([bool]$WhatIfPreference)
     if ($changes.Count -eq 0) { return }
     if (-not $PSCmdlet.ShouldProcess($plan.ProjectRoot, "Synchronize configuration $($plan.Configuration)")) {
         return
@@ -970,7 +969,10 @@ function Invoke-ConfigurationSync {
             Write-Warning "Synchronization committed, but backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Inspect and remove it manually after verification." -WarningAction Continue
         }
     }
-    Write-Information -MessageData 'Synchronization completed successfully.' -InformationAction Continue
+    if (@($plan.Entries | Where-Object Action -in @('Conflict', 'Unsupported')).Count -gt 0) {
+        Write-Information -MessageData 'Status: Partially completed (conflicts or unsupported files). Eligible updates completed; conflicted or unsupported destination entries were not synchronized.' -InformationAction Continue
+    }
+    else { Write-Information -MessageData 'Synchronization completed successfully.' -InformationAction Continue }
 }
 
 function Invoke-GlobalSyncGit {
@@ -1863,7 +1865,7 @@ function Get-ConfigurationGlobalSyncPlan {
 }
 
 function Write-ConfigurationGlobalSyncReport {
-    param([Parameter(Mandatory)]$Result, [bool]$Planned)
+    param([Parameter(Mandatory)]$Result, [bool]$Planned, [bool]$WhatIfMode)
 
     $write = { param([string]$Message) Write-Information -MessageData $Message -InformationAction Continue }
     $verbose = { param([string]$Message) Write-Verbose $Message }
@@ -1872,15 +1874,20 @@ function Write-ConfigurationGlobalSyncReport {
     & $write "Global configuration synchronization: $($Result.Direction)"
     & $write "Configuration root: $($Result.ConfigurationRoot)"
     & $write "Status: $($Result.Status)"
+    if ($WhatIfMode) { & $write 'Execution mode: WhatIf (updates will not be executed).' }
     if ($Result.Status -eq 'Blocked') {
         & $write 'Plan: blocked by conflicts; no files or receipts were changed. Proposed changes are reported as NotExecuted.'
     }
-    elseif ($Planned) { & $write 'Plan: changes are planned and have not been executed.' }
+    elseif ($Planned) { & $write 'Proposed updates have not been executed.' }
+    elseif ($Result.Status -eq 'NoChanges') { & $write 'No updates required by the selected direction.' }
     $discovery = $Result.Discovery
     $scope = if ($discovery.Blocked) { 'blocked by discovery conflicts' }
         elseif ($discovery.Complete) { 'complete' }
-        else { "limited; $($discovery.SkippedPaths.Count) path(s) were not traversed" }
-    & $write "Discovery: $scope ($($discovery.RepositoriesInspected) repositories inspected)"
+        else { "limited; $($discovery.SkippedPaths.Count) directory path(s) were not traversed" }
+    & $write "Discovery: $scope"
+    foreach ($path in $discovery.SearchPaths) { & $write "  Search path: $path" }
+    & $write "  Git worktrees inspected (including linked worktrees): $($discovery.RepositoriesInspected)"
+    & $write "  Configuration installations found:                     $($Result.Summary.Installations)"
     foreach ($skipped in $discovery.SkippedPaths) {
         & $verbose "  Not traversed [$($skipped.Reason)]: $($skipped.Path)"
     }
@@ -1899,7 +1906,8 @@ function Write-ConfigurationGlobalSyncReport {
         & $write "Collection (destinations to sources)$($suffix):"
         foreach ($entry in $Result.Collection) {
             $emit = if ($entry.Outcome -eq 'AlreadyCurrent') { $verbose } else { $write }
-            & $emit "  [$($entry.Outcome)] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
+            $outcome = if ($entry.Outcome -eq 'AlreadyCurrent') { 'NoCollectionUpdate' } else { $entry.Outcome }
+            & $emit "  [$outcome] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
             $sourceState = if ($entry.SourceUpdated) { 'updated' }
                 elseif ($entry.SourceUpdateProposed) { 'update proposed, not executed' }
                 else { 'not updated' }
@@ -1915,10 +1923,10 @@ function Write-ConfigurationGlobalSyncReport {
                 & $destinationEmit "    $($label): $(& $describe $destination)"
             }
             if ($entry.IdenticalContributions) {
-                & $emit "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destinations in $($entry.ContributingProjects.Count) project(s)."
+                & $emit "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destination files in $($entry.ContributingProjects.Count) Git worktree(s)."
             }
         }
-        & $write "  Sources already current: $(@($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count)"
+        & $write "  Source files requiring no collection update: $(@($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count)"
     }
     if ($Result.DistributionEvaluated) {
         & $write "Distribution (sources to destinations)$($suffix):"
@@ -1928,6 +1936,11 @@ function Write-ConfigurationGlobalSyncReport {
             & $emit "  [$($entry.Outcome)] $sources -> $(& $describe $entry)"
             if ($entry.Message) { & $emit "    $($entry.Message)" }
         }
+        $matchingLabel = if ($Result.Direction -eq 'All') {
+            'Destination files matching collection-result source content'
+        } else { 'Destination files matching source files' }
+        & $write "  ${matchingLabel}: $($Result.Summary.DestinationsAlreadyCurrent)"
+        & $write "  Destination files locally modified (preserved): $($Result.Summary.LocallyModifiedDestinations)"
     }
     elseif ($Result.Direction -eq 'All' -and $Result.CollectionEvaluated) {
         & $write 'Distribution: not evaluated because collection is blocked by conflicts.'
@@ -1973,14 +1986,11 @@ function Write-ConfigurationGlobalSyncReport {
     }
     $summary = if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' }
     & $write $summary
-    & $write "  Projects:            $($Result.Summary.Projects)"
-    & $write "  Installations:       $($Result.Summary.Installations)"
-    & $write "  Source updates:      $($Result.Summary.Executed.SourceUpdates) executed, $($Result.Summary.Planned.SourceUpdates) planned"
-    & $write "  Destination updates: $($Result.Summary.Executed.DestinationUpdates) executed, $($Result.Summary.Planned.DestinationUpdates) planned"
-    & $write "  Baseline updates:    $($Result.Summary.Executed.BaselineUpdates) executed, $($Result.Summary.Planned.BaselineUpdates) planned"
-    & $write "  Already current:     $($Result.Summary.DestinationsAlreadyCurrent)"
-    & $write "  Locally modified:    $($Result.Summary.LocallyModifiedDestinations)"
-    & $write "  Conflicts:           $($Result.Summary.Conflicts)"
+    & $write "  Source files to update:                          $($Result.Summary.Planned.SourceUpdates) proposed"
+    & $write "  Destination files to update:                     $($Result.Summary.Planned.DestinationUpdates) proposed"
+    & $write "  Destination files with receipt baseline/identity updates: $($Result.Summary.Planned.BaselineUpdates) proposed"
+    & $write "  Receipt files to update:                         $($Result.Summary.Planned.ReceiptUpdates) proposed"
+    & $write "  Conflict records:                                $($Result.Summary.Conflicts)"
 }
 
 function Invoke-ConfigurationGlobalSync {
@@ -2000,8 +2010,8 @@ function Invoke-ConfigurationGlobalSync {
     $result = $plan.Result
     $blocked = $result.Conflicts.Count -gt 0
     $hasChanges = $plan.SourceWrites.Count + $plan.DestinationWrites.Count + $plan.ReceiptUpdates.Count -gt 0
-    Write-ConfigurationGlobalSyncReport -Result $result -Planned ((-not $blocked -and $hasChanges) -or
-        [bool]$WhatIfPreference)
+    Write-ConfigurationGlobalSyncReport -Result $result -Planned (-not $blocked -and $hasChanges) `
+        -WhatIfMode ([bool]$WhatIfPreference)
     if ($blocked) {
         # Blocked plans fail the same way with or without -WhatIf so scripts can detect them.
         $exception = [InvalidOperationException]::new(
@@ -2016,7 +2026,7 @@ function Invoke-ConfigurationGlobalSync {
         return
     }
     if (-not $PSCmdlet.ShouldProcess($result.ConfigurationRoot,
-            "Synchronize $($result.Summary.Installations) installation(s) in $($result.Summary.Projects) project(s) ($Direction)")) {
+            "Synchronize $($result.Summary.Installations) configuration installation(s) ($Direction)")) {
         if ($PassThru) { $result }
         return
     }
@@ -2191,7 +2201,7 @@ function Invoke-ConfigurationGlobalSync {
     $result.Status = 'Completed'
     $result.Executed = $true
     Write-Information -MessageData 'Global synchronization completed successfully; the planned changes were executed.' -InformationAction Continue
-    Write-Information -MessageData "Executed: $($planned.SourceUpdates) source, $($planned.DestinationUpdates) destination, $($planned.BaselineUpdates) baseline, $($planned.ReceiptUpdates) receipt update(s)." -InformationAction Continue
+    Write-Information -MessageData "Executed updates: $($planned.SourceUpdates) source files, $($planned.DestinationUpdates) destination files, $($planned.BaselineUpdates) destination files with receipt baseline/identity updates, $($planned.ReceiptUpdates) receipt files." -InformationAction Continue
     if ($PassThru) { $result }
 }
 
