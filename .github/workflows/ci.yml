@@ -12,7 +12,7 @@ jobs:
   verify:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install PowerShell 7.7.1
         uses: PSModule/install-powershell@v1
@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 6.2.0 -ErrorAction Stop
-          Invoke-Pester -Path ./Tests -Output Detailed
+          Invoke-Pester -Path ./Tests -Output Detailed -CI
 
       - name: Build and import curated package
         shell: pwsh
