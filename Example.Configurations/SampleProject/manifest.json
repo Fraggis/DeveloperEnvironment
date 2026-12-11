@@ -1,0 +1,11 @@
+{
+  "name": "SampleProject",
+  "description": "Project-specific conventions for a hypothetical calculator CLI",
+  "include": ["**/*"],
+  "dependencies": [
+    {
+      "package": "OpenSource",
+      "files": ["Files/.github/instructions/testing.instructions.md"]
+    }
+  ]
+}

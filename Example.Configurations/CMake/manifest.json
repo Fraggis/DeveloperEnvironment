@@ -1,0 +1,5 @@
+{
+  "name": "CMake",
+  "description": "CMake build configuration instructions and editor snippets",
+  "include": ["**/*"]
+}

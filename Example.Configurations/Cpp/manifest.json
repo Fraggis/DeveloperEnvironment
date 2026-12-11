@@ -1,0 +1,5 @@
+{
+  "name": "Cpp",
+  "description": "General C++ development instructions and editor snippets",
+  "include": ["**/*"]
+}

@@ -1,0 +1,14 @@
+{
+  "Scoped namespace": {
+    "scope": "cpp",
+    "prefix": "namespace",
+    "body": [
+      "namespace ${1:name} {",
+      "",
+      "$0",
+      "",
+      "} // namespace ${1:name}"
+    ],
+    "description": "Create a C++ namespace"
+  }
+}

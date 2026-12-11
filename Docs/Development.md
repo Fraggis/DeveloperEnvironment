@@ -33,7 +33,7 @@ Test-ModuleManifest '<output-directory>\DeveloperEnvironment\DeveloperEnvironmen
 Import-Module '<output-directory>\DeveloperEnvironment\DeveloperEnvironment.psd1' -Force
 ```
 
-The stage includes the manifest, root module, required implementation modules, the internal safety helper, README, and user-facing documentation. It excludes forwarding scripts, tests, fixtures, Git metadata, the build script, and development-only documentation. The module packaging tests assert the complete staged file list and exercise the exported module commands from the staged path. Do not publish the package as part of this workflow.
+The stage includes the manifest, root module, required implementation modules, the internal safety helper, README, and user-facing documentation. It excludes forwarding scripts, tests, fixtures, Git metadata, the build script, and development-only documentation. The illustrative `Example.Configurations` collection is available in the repository but excluded from the installed package: it is not required for module operation and is intended to be copied and adapted separately. The module packaging tests assert the complete staged file list and exercise the exported module commands from the staged path. Do not publish the package as part of this workflow.
 
 ## Static validation
 

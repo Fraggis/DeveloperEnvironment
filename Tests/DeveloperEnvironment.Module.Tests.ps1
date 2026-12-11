@@ -17,6 +17,20 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         )
         $script:previousPSModulePath = $env:PSModulePath
         $env:PSModulePath = $script:stageParent + [IO.Path]::PathSeparator + $env:PSModulePath
+        $script:completionWorkingDirectory = Join-Path $TestDrive 'completion-working-directory'
+        New-Item -ItemType Directory -Path $script:completionWorkingDirectory -Force | Out-Null
+
+        function Get-IsolatedCompletion {
+            param([string]$Line, [string]$Directory)
+
+            Push-Location $Directory
+            try {
+                [Management.Automation.CommandCompletion]::CompleteInput(
+                    $Line, $Line.Length, [hashtable]@{}
+                ).CompletionMatches
+            }
+            finally { Pop-Location }
+        }
     }
 
     AfterAll {
@@ -77,6 +91,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         $actual | Should -Be ($expected | Sort-Object)
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Tests') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Build') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Example.Configurations') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Install-DEConfiguration.ps1') |
             Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Sync-AllConfigurations.ps1') |
@@ -219,16 +234,12 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
 
         $before = Get-ChildItem -LiteralPath $project -Force -Recurse | Measure-Object | Select-Object -ExpandProperty Count
         $line = "Install-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '$firstRoot' -Configuration Ex"
-        $installMatches = [Management.Automation.CommandCompletion]::CompleteInput(
-            $line, $line.Length, [hashtable]@{}
-        ).CompletionMatches
+        $installMatches = Get-IsolatedCompletion -Line $line -Directory $script:completionWorkingDirectory
         @($installMatches.CompletionText) | Should -Contain 'Example'
         @($installMatches.CompletionText) | Should -Not -Contain 'Other'
         $missingRoot = Join-Path $caseRoot 'missing'
         $line = "Install-DEConfiguration -ConfigurationRoot '$missingRoot' -Configuration E"
-        $missingMatches = [Management.Automation.CommandCompletion]::CompleteInput(
-            $line, $line.Length, [hashtable]@{}
-        ).CompletionMatches
+        $missingMatches = Get-IsolatedCompletion -Line $line -Directory $script:completionWorkingDirectory
         @($missingMatches) | Should -BeNullOrEmpty
         $after = Get-ChildItem -LiteralPath $project -Force -Recurse | Measure-Object | Select-Object -ExpandProperty Count
         $after | Should -Be $before
@@ -236,14 +247,10 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         Install-DEConfiguration -ProjectPath $project -ConfigurationRoot $firstRoot `
             -Configuration Example -Confirm:$false 6>$null
         $line = "Uninstall-DEConfiguration -ProjectPath '$project' -Configuration Ex"
-        $uninstallMatches = [Management.Automation.CommandCompletion]::CompleteInput(
-            $line, $line.Length, [hashtable]@{}
-        ).CompletionMatches
+        $uninstallMatches = Get-IsolatedCompletion -Line $line -Directory $script:completionWorkingDirectory
         @($uninstallMatches.CompletionText) | Should -Be @('Example')
         $line = "Uninstall-DEConfiguration -ProjectPath '$caseRoot' -Configuration E"
-        $invalidMatches = [Management.Automation.CommandCompletion]::CompleteInput(
-            $line, $line.Length, [hashtable]@{}
-        ).CompletionMatches
+        $invalidMatches = Get-IsolatedCompletion -Line $line -Directory $script:completionWorkingDirectory
         @($invalidMatches) | Should -BeNullOrEmpty
     }
 
@@ -281,12 +288,14 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             })
         }
         function Assert-SyncCompletion {
-            param([string]$Line, [string[]]$Expected = @())
+            param(
+                [string]$Line,
+                [string[]]$Expected = @(),
+                [string]$Directory = $script:completionWorkingDirectory
+            )
 
             $before = Get-CompletionState
-            $completionMatches = [Management.Automation.CommandCompletion]::CompleteInput(
-                $Line, $Line.Length, [hashtable]@{}
-            ).CompletionMatches 2>&1
+            $completionMatches = Get-IsolatedCompletion -Line $Line -Directory $Directory 2>&1
             $completionErrors = @($completionMatches | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
             $completionErrors | Should -BeNullOrEmpty
             @($completionMatches | ForEach-Object CompletionText) |
@@ -301,12 +310,8 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         Assert-SyncCompletion "$context -Configuration Fo"
         Assert-SyncCompletion "Sync-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '$foreignRoot' -Configuration Fo" @('Foreign')
         Assert-SyncCompletion "Sync-DEConfiguration -ProjectPath '$otherProject' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
-        Push-Location $caseRoot
-        try {
-            Assert-SyncCompletion "Sync-DEConfiguration -ProjectPath '.\project' -ConfigurationRoot '.\configurations' -Configuration Ex" @('Example', 'Extra')
-            Assert-SyncCompletion "Sync-DEConfiguration '.\project' '.\configurations' -Configuration Ex" @('Example', 'Extra')
-        }
-        finally { Pop-Location }
+        Assert-SyncCompletion "Sync-DEConfiguration -ProjectPath '.\project' -ConfigurationRoot '.\configurations' -Configuration Ex" @('Example', 'Extra') -Directory $caseRoot
+        Assert-SyncCompletion "Sync-DEConfiguration '.\project' '.\configurations' -Configuration Ex" @('Example', 'Extra') -Directory $caseRoot
 
         foreach ($line in @(
             'Sync-DEConfiguration -Configuration Ex'

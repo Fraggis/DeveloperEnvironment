@@ -1,0 +1,5 @@
+{
+  "name": "OpenSource",
+  "description": "Reusable collaboration and testing conventions",
+  "include": ["**/*"]
+}

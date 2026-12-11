@@ -1,0 +1,5 @@
+{
+  "name": "PowerShell",
+  "description": "PowerShell development instructions and editor snippets",
+  "include": ["**/*"]
+}
