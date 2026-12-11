@@ -1,11 +1,11 @@
 # Installation, receipts, and uninstall safety
 
-Use `Install-Configuration` to install a selected package and its resolved dependencies. Installation establishes ownership and records source, destination, deployed state, and filesystem identity in receipts. It is not a synchronization operation and does not merge later edits.
+Use `Install-DEConfiguration` to install a selected package and its resolved dependencies. Installation establishes ownership and records source, destination, deployed state, and filesystem identity in receipts. It is not a synchronization operation and does not merge later edits.
 
 Preview before execution:
 
 ```powershell
-Install-Configuration `
+Install-DEConfiguration `
     -ProjectPath '<project-directory>' `
     -ConfigurationRoot '<configuration-root>' `
     -Configuration LLVM -WhatIf
@@ -39,7 +39,7 @@ Symbolic links point to source files under the configuration package. The packag
 Uninstall needs only the target worktree and configuration name; the package root and manifest are not required:
 
 ```powershell
-Uninstall-Configuration `
+Uninstall-DEConfiguration `
     -ProjectPath '<project-directory>' `
     -Configuration LLVM -WhatIf
 ```
@@ -47,7 +47,7 @@ Uninstall-Configuration `
 Omit `-Configuration` to uninstall every configuration recorded in that project:
 
 ```powershell
-Uninstall-Configuration -ProjectPath '<project-directory>' -WhatIf
+Uninstall-DEConfiguration -ProjectPath '<project-directory>' -WhatIf
 ```
 
 Before removing anything, the command validates all selected receipts and every present managed object's type, recorded content or link target, and filesystem identity. Missing objects are reported and skipped. Modified/replaced objects, invalid receipts, or unsafe paths stop the operation. Shared destinations are preserved while any remaining receipt claims them. Installer-created directories are removed only if their identities match and they are empty; pre-existing and nonempty directories remain. Omitting the configuration selects all receipts in one transaction; a project with no receipts is a safe no-op.

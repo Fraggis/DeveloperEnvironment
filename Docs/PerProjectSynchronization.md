@@ -1,9 +1,9 @@
 # Per-project synchronization
 
-`Sync-Configuration` synchronizes files owned by one installed configuration between the project and their package sources. It is bidirectional; it has no direction or force parameter. It does not install new files, remove files, stage changes, or commit Git history.
+`Sync-DEConfiguration` synchronizes files owned by one installed configuration between the project and their package sources. It is bidirectional; it has no direction or force parameter. It does not install new files, remove files, stage changes, or commit Git history.
 
 ```powershell
-Sync-Configuration `
+Sync-DEConfiguration `
     -ProjectPath '<project-directory>' `
     -ConfigurationRoot '<configuration-root>' `
     -Configuration LLVM -WhatIf

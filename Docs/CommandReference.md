@@ -1,14 +1,29 @@
 # Command reference
 
-The module exports exactly three commands: `Install-Configuration`, `Sync-Configuration`, and `Uninstall-Configuration`. The imported module is the authoritative public interface; forwarding scripts are not provided.
+The module exports exactly three commands: `Install-DEConfiguration`, `Sync-DEConfiguration`,
+and `Uninstall-DEConfiguration`. The imported module is the authoritative public interface;
+forwarding scripts are not provided.
 
 Run `Get-Help <command> -Full` for complete comment-based help. Each command supports standard `-WhatIf` and `-Confirm` behavior.
+
+## Naming convention
+
+Public commands use PowerShell's `Verb-Noun` form with a specific, singular noun:
+`Verb-DEConfiguration`. `DE` is the concise product-derived prefix for DeveloperEnvironment; it
+distinguishes the otherwise generic `Configuration` noun while keeping command names readable.
+`DevEnv` and the full `DeveloperEnvironment` prefix were considered, but add length without
+improving identification in this module.
+
+`Install`, `Sync`, and `Uninstall` are approved PowerShell verbs. In particular, `Sync` is
+approved in the Data group and accurately describes both the existing bidirectional project
+operation and coordinated global synchronization. The supported PowerShell version's `Get-Verb`
+list is also checked by the module tests.
 
 ## Parameter ordering
 
 Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot` when applicable, then `Configuration`, followed by command-specific options. Global synchronization uses `ConfigurationRoot`, then `ProjectSearchPath`; global-only options are named parameters. Prefer named parameters in scripts.
 
-## Install-Configuration
+## Install-DEConfiguration
 
 | Parameter | Type | Required/default | Requirements |
 |---|---|---|---|
@@ -19,7 +34,7 @@ Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot` wh
 
 Install validates the dependency graph and complete destination plan before changes, then records v4 ownership receipts transactionally.
 
-## Sync-Configuration
+## Sync-DEConfiguration
 
 This command has mutually exclusive `Project` and `Global` parameter sets.
 
@@ -48,11 +63,11 @@ Project scope preserves the existing bidirectional, receipt-owned synchronizatio
 Project-only parameters cannot be combined with global-only parameters. Supplying `ProjectPath` selects project scope; supplying `ProjectSearchPath` selects global scope. Common `-WhatIf` and `-Confirm` options apply to either scope.
 
 ```powershell
-Sync-Configuration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
-Sync-Configuration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
+Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
+Sync-DEConfiguration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
 ```
 
-## Uninstall-Configuration
+## Uninstall-DEConfiguration
 
 | Parameter | Type | Required/default | Position |
 |---|---|---|---|
@@ -62,8 +77,8 @@ Sync-Configuration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath 
 Uninstall uses validated receipt ownership. Shared resources remain while another receipt claims them; an omitted configuration removes every installation in one transaction. Configuration name completion is based on valid project receipts.
 
 ```powershell
-Uninstall-Configuration -ProjectPath '<project>' -Configuration Example -WhatIf
-Uninstall-Configuration -ProjectPath '<project>' -WhatIf
+Uninstall-DEConfiguration -ProjectPath '<project>' -Configuration Example -WhatIf
+Uninstall-DEConfiguration -ProjectPath '<project>' -WhatIf
 ```
 
 ## Requirements and behavior

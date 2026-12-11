@@ -1,15 +1,15 @@
 # Global synchronization
 
-The global parameter set of `Sync-Configuration` discovers installations associated with one configuration root and coordinates their source, destination, and receipt changes in one plan and transaction.
+The global parameter set of `Sync-DEConfiguration` discovers installations associated with one configuration root and coordinates their source, destination, and receipt changes in one plan and transaction.
 
 ```powershell
-Sync-Configuration `
+Sync-DEConfiguration `
     -ConfigurationRoot '<configuration-root>' `
     -ProjectSearchPath '<projects-root>' `
     -Direction ToSource -WhatIf -PassThru
 ```
 
-The operation requires version 4 receipts. Configuration-root identity, not package name, determines participation. A blocking conflict prevents all mutations, regardless of `-WhatIf`. There is no `-Force`. Its global-only parameters cannot be combined with the project parameter set of `Sync-Configuration`.
+The operation requires version 4 receipts. Configuration-root identity, not package name, determines participation. A blocking conflict prevents all mutations, regardless of `-WhatIf`. There is no `-Force`. Its global-only parameters cannot be combined with the project parameter set of `Sync-DEConfiguration`.
 
 ## Discovery
 

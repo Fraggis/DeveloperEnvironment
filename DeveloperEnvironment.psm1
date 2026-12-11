@@ -17,7 +17,7 @@ foreach ($implementationModule in @(
     Import-Module -Name $implementationPath -Scope Local -ErrorAction Stop
 }
 
-function Install-Configuration {
+function Install-DEConfiguration {
     <#
     .SYNOPSIS
     Installs a manifest-driven configuration package into a Git worktree.
@@ -52,12 +52,12 @@ function Install-Configuration {
     replaced.
 
     .EXAMPLE
-    Install-Configuration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
+    Install-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
 
     Previews installation of Example and its dependencies.
 
     .EXAMPLE
-    Install-Configuration '<project>' '<configuration-root>' Example
+    Install-DEConfiguration '<project>' '<configuration-root>' Example
 
     Installs Example using the project's Git worktree root for destinations.
 
@@ -85,7 +85,7 @@ function Install-Configuration {
     Invoke-ConfigurationPlan @parameters
 }
 
-function Sync-Configuration {
+function Sync-DEConfiguration {
     <#
     .SYNOPSIS
     Synchronizes one installation or coordinates synchronization across discovered projects.
@@ -139,12 +139,12 @@ function Sync-Configuration {
     conflicts, notes, failures, and planned/executed counts. Available only in global scope.
 
     .EXAMPLE
-    Sync-Configuration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
+    Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
 
     Previews bidirectional synchronization of one installed configuration.
 
     .EXAMPLE
-    Sync-Configuration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
+    Sync-DEConfiguration -ConfigurationRoot '<configuration-root>' -ProjectSearchPath '<projects-root>' -Direction All -WhatIf -PassThru
 
     Previews coordinated global collection and distribution and returns the structured result.
 
@@ -208,7 +208,7 @@ function Sync-Configuration {
     Invoke-ConfigurationGlobalSync @parameters
 }
 
-function Uninstall-Configuration {
+function Uninstall-DEConfiguration {
     <#
     .SYNOPSIS
     Safely removes one or all receipt-owned configurations from a Git worktree.
@@ -238,12 +238,12 @@ function Uninstall-Configuration {
     transaction; shared resources remain while any receipt still owns them.
 
     .EXAMPLE
-    Uninstall-Configuration -ProjectPath '<project>' -Configuration Example -WhatIf
+    Uninstall-DEConfiguration -ProjectPath '<project>' -Configuration Example -WhatIf
 
     Previews removal of Example while preserving shared resources.
 
     .EXAMPLE
-    Uninstall-Configuration -ProjectPath '<project>' -Confirm:$false
+    Uninstall-DEConfiguration -ProjectPath '<project>' -Confirm:$false
 
     Removes every installed configuration from the project in one transaction.
 
@@ -268,7 +268,7 @@ function Uninstall-Configuration {
     Invoke-ConfigurationUninstall @parameters
 }
 
-Register-ArgumentCompleter -CommandName Install-Configuration -ParameterName Configuration -ScriptBlock {
+Register-ArgumentCompleter -CommandName Install-DEConfiguration -ParameterName Configuration -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
 
     if (-not $fakeBoundParameters.ContainsKey('ConfigurationRoot')) { return }
@@ -293,7 +293,7 @@ Register-ArgumentCompleter -CommandName Install-Configuration -ParameterName Con
     }
 }
 
-Register-ArgumentCompleter -CommandName Uninstall-Configuration -ParameterName Configuration -ScriptBlock {
+Register-ArgumentCompleter -CommandName Uninstall-DEConfiguration -ParameterName Configuration -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
 
     if (-not $fakeBoundParameters.ContainsKey('ProjectPath')) { return }
@@ -331,7 +331,7 @@ Register-ArgumentCompleter -CommandName Uninstall-Configuration -ParameterName C
     }
 }
 
-Register-ArgumentCompleter -CommandName Sync-Configuration -ParameterName Configuration -ScriptBlock {
+Register-ArgumentCompleter -CommandName Sync-DEConfiguration -ParameterName Configuration -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
 
     foreach ($globalParameter in @('ProjectSearchPath', 'ExcludePath', 'Direction', 'PassThru')) {
@@ -384,4 +384,4 @@ Register-ArgumentCompleter -CommandName Sync-Configuration -ParameterName Config
     }
 }
 
-Export-ModuleMember -Function Install-Configuration, Sync-Configuration, Uninstall-Configuration
+Export-ModuleMember -Function Install-DEConfiguration, Sync-DEConfiguration, Uninstall-DEConfiguration

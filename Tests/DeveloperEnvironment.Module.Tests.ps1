@@ -11,9 +11,9 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             -OutputDirectory $script:stageParent
         $script:manifestPath = Join-Path $script:stagedModuleRoot 'DeveloperEnvironment.psd1'
         $script:expectedCommands = @(
-            'Install-Configuration'
-            'Sync-Configuration'
-            'Uninstall-Configuration'
+            'Install-DEConfiguration'
+            'Sync-DEConfiguration'
+            'Uninstall-DEConfiguration'
         )
         $script:previousPSModulePath = $env:PSModulePath
         $env:PSModulePath = $script:stageParent + [IO.Path]::PathSeparator + $env:PSModulePath
@@ -77,7 +77,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         $actual | Should -Be ($expected | Sort-Object)
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Tests') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Build') | Should -BeFalse
-        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Install-Configuration.ps1') |
+        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Install-DEConfiguration.ps1') |
             Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Sync-AllConfigurations.ps1') |
             Should -BeFalse
@@ -116,10 +116,15 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             Should -BeNullOrEmpty
         Get-Command Invoke-ConfigurationGlobalSync -Module DeveloperEnvironment -ErrorAction SilentlyContinue |
             Should -BeNullOrEmpty
-        (Get-Command Sync-Configuration).ParameterSets.Name | Should -Be @('Project', 'Global')
-        $projectSet = (Get-Command Sync-Configuration).ParameterSets |
+        $approvedVerbs = @(Get-Verb | Select-Object -ExpandProperty Verb)
+        foreach ($commandName in $script:expectedCommands) {
+            $verb = $commandName.Split('-', 2)[0]
+            $approvedVerbs | Should -Contain $verb
+        }
+        (Get-Command Sync-DEConfiguration).ParameterSets.Name | Should -Be @('Project', 'Global')
+        $projectSet = (Get-Command Sync-DEConfiguration).ParameterSets |
             Where-Object Name -eq 'Project'
-        $globalSet = (Get-Command Sync-Configuration).ParameterSets |
+        $globalSet = (Get-Command Sync-DEConfiguration).ParameterSets |
             Where-Object Name -eq 'Global'
         ($projectSet.Parameters | Where-Object Name -eq 'ProjectPath').Position | Should -Be 0
         ($projectSet.Parameters | Where-Object Name -eq 'ConfigurationRoot').Position | Should -Be 1
@@ -128,20 +133,20 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         ($globalSet.Parameters | Where-Object Name -eq 'ProjectSearchPath').Position | Should -Be 1
         $projectSet.Parameters.Name | Should -Not -Contain 'Direction'
         $globalSet.Parameters.Name | Should -Not -Contain 'ProjectPath'
-        { Sync-Configuration -ProjectPath '<project>' -ConfigurationRoot '<root>' `
+        { Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<root>' `
                 -Configuration Example -ProjectSearchPath '<search>' } |
             Should -Throw '*parameter set*'
     }
 
     It 'provides help and examples for every exported command' {
         $requiredParameters = @{
-            'Install-Configuration' = @{
+            'Install-DEConfiguration' = @{
                 ProjectPath = 'worktree root'
                 ConfigurationRoot = 'configuration packages'
                 Configuration = 'Tab completion'
                 Force = 'regular file'
             }
-            'Sync-Configuration' = @{
+            'Sync-DEConfiguration' = @{
                 ProjectPath = 'selects project scope'
                 ConfigurationRoot = 'filesystem identity'
                 Configuration = 'bidirectional'
@@ -150,20 +155,20 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
                 Direction = 'ToSource'
                 PassThru = 'structured'
             }
-            'Uninstall-Configuration' = @{
+            'Uninstall-DEConfiguration' = @{
                 ProjectPath = 'worktree root'
                 Configuration = 'Omit this parameter'
             }
         }
         $expectedHelpDetails = @{
-            'Install-Configuration' = @(
+            'Install-DEConfiguration' = @(
                 'dependency graph', 'destination', 'transaction', 'symbolic links', 'schema version 4'
             )
-            'Sync-Configuration' = @(
+            'Sync-DEConfiguration' = @(
                 'Project parameter set', 'Global parameter set', 'bidirectionally',
                 'conflict', 'structured plan/result'
             )
-            'Uninstall-Configuration' = @(
+            'Uninstall-DEConfiguration' = @(
                 'all configurations', 'shared claims', 'transaction', 'package repository is not required'
             )
         }
@@ -186,8 +191,8 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
                     Should -Match ([regex]::Escape($requiredParameters[$commandName][$parameterName]))
             }
         }
-        (Get-Help Sync-Configuration -Full | Out-String) | Should -Not -Match 'Sync-AllConfigurations'
-        ((Get-Help Uninstall-Configuration -Full | Out-String) -replace '\s+', ' ') |
+        (Get-Help Sync-DEConfiguration -Full | Out-String) | Should -Not -Match 'Sync-AllConfigurations'
+        ((Get-Help Uninstall-DEConfiguration -Full | Out-String) -replace '\s+', ' ') |
             Should -Match 'Omit this parameter to uninstall all configurations'
     }
 
@@ -213,14 +218,14 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         [IO.File]::WriteAllText((Join-Path $secondPackage 'manifest.json'), '{"name":"Other","description":"Other"}')
 
         $before = Get-ChildItem -LiteralPath $project -Force -Recurse | Measure-Object | Select-Object -ExpandProperty Count
-        $line = "Install-Configuration -ProjectPath '$project' -ConfigurationRoot '$firstRoot' -Configuration Ex"
+        $line = "Install-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '$firstRoot' -Configuration Ex"
         $installMatches = [Management.Automation.CommandCompletion]::CompleteInput(
             $line, $line.Length, [hashtable]@{}
         ).CompletionMatches
         @($installMatches.CompletionText) | Should -Contain 'Example'
         @($installMatches.CompletionText) | Should -Not -Contain 'Other'
         $missingRoot = Join-Path $caseRoot 'missing'
-        $line = "Install-Configuration -ConfigurationRoot '$missingRoot' -Configuration E"
+        $line = "Install-DEConfiguration -ConfigurationRoot '$missingRoot' -Configuration E"
         $missingMatches = [Management.Automation.CommandCompletion]::CompleteInput(
             $line, $line.Length, [hashtable]@{}
         ).CompletionMatches
@@ -228,14 +233,14 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         $after = Get-ChildItem -LiteralPath $project -Force -Recurse | Measure-Object | Select-Object -ExpandProperty Count
         $after | Should -Be $before
 
-        Install-Configuration -ProjectPath $project -ConfigurationRoot $firstRoot `
+        Install-DEConfiguration -ProjectPath $project -ConfigurationRoot $firstRoot `
             -Configuration Example -Confirm:$false 6>$null
-        $line = "Uninstall-Configuration -ProjectPath '$project' -Configuration Ex"
+        $line = "Uninstall-DEConfiguration -ProjectPath '$project' -Configuration Ex"
         $uninstallMatches = [Management.Automation.CommandCompletion]::CompleteInput(
             $line, $line.Length, [hashtable]@{}
         ).CompletionMatches
         @($uninstallMatches.CompletionText) | Should -Be @('Example')
-        $line = "Uninstall-Configuration -ProjectPath '$caseRoot' -Configuration E"
+        $line = "Uninstall-DEConfiguration -ProjectPath '$caseRoot' -Configuration E"
         $invalidMatches = [Management.Automation.CommandCompletion]::CompleteInput(
             $line, $line.Length, [hashtable]@{}
         ).CompletionMatches
@@ -265,7 +270,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             [IO.File]::WriteAllText((Join-Path $package 'manifest.json'),
                 (@{ name = $name; description = $name } | ConvertTo-Json))
             if ($name -ne 'Available') {
-                Install-Configuration $project $root $name -Confirm:$false 6>$null
+                Install-DEConfiguration $project $root $name -Confirm:$false 6>$null
             }
         }
         function Get-CompletionState {
@@ -289,37 +294,37 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             Get-CompletionState | Should -Be $before
         }
 
-        $context = "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '$configurationRoot'"
+        $context = "Sync-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '$configurationRoot'"
         Assert-SyncCompletion "$context -Configuration Ex" @('Example', 'Extra')
         Assert-SyncCompletion "$context -Configuration exa" @('Example')
         Assert-SyncCompletion "$context -Configuration Av"
         Assert-SyncCompletion "$context -Configuration Fo"
-        Assert-SyncCompletion "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '$foreignRoot' -Configuration Fo" @('Foreign')
-        Assert-SyncCompletion "Sync-Configuration -ProjectPath '$otherProject' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+        Assert-SyncCompletion "Sync-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '$foreignRoot' -Configuration Fo" @('Foreign')
+        Assert-SyncCompletion "Sync-DEConfiguration -ProjectPath '$otherProject' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
         Push-Location $caseRoot
         try {
-            Assert-SyncCompletion "Sync-Configuration -ProjectPath '.\project' -ConfigurationRoot '.\configurations' -Configuration Ex" @('Example', 'Extra')
-            Assert-SyncCompletion "Sync-Configuration '.\project' '.\configurations' -Configuration Ex" @('Example', 'Extra')
+            Assert-SyncCompletion "Sync-DEConfiguration -ProjectPath '.\project' -ConfigurationRoot '.\configurations' -Configuration Ex" @('Example', 'Extra')
+            Assert-SyncCompletion "Sync-DEConfiguration '.\project' '.\configurations' -Configuration Ex" @('Example', 'Extra')
         }
         finally { Pop-Location }
 
         foreach ($line in @(
-            'Sync-Configuration -Configuration Ex'
-            "Sync-Configuration -ProjectPath '$project' -Configuration Ex"
-            "Sync-Configuration -ConfigurationRoot '$configurationRoot' -Configuration Ex"
-            "Sync-Configuration -ProjectPath '$caseRoot' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
-            "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '$caseRoot\missing' -Configuration Ex"
-            "Sync-Configuration -ProjectPath '$caseRoot\missing' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
-            "Sync-Configuration -ProjectPath '' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
-            "Sync-Configuration -ProjectPath '$project' -ConfigurationRoot '' -Configuration Ex"
-            "Sync-Configuration -ConfigurationRoot '$configurationRoot' -ProjectSearchPath '$project' -Configuration Ex"
+            'Sync-DEConfiguration -Configuration Ex'
+            "Sync-DEConfiguration -ProjectPath '$project' -Configuration Ex"
+            "Sync-DEConfiguration -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-DEConfiguration -ProjectPath '$caseRoot' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '$caseRoot\missing' -Configuration Ex"
+            "Sync-DEConfiguration -ProjectPath '$caseRoot\missing' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-DEConfiguration -ProjectPath '' -ConfigurationRoot '$configurationRoot' -Configuration Ex"
+            "Sync-DEConfiguration -ProjectPath '$project' -ConfigurationRoot '' -Configuration Ex"
+            "Sync-DEConfiguration -ConfigurationRoot '$configurationRoot' -ProjectSearchPath '$project' -Configuration Ex"
             "$context -Direction All -Configuration Ex"
             "$context -PassThru -Configuration Ex"
             "$context -ExcludePath '$otherProject' -Configuration Ex"
         )) {
             Assert-SyncCompletion $line
         }
-        (Get-Command Sync-Configuration).ParameterSets |
+        (Get-Command Sync-DEConfiguration).ParameterSets |
             Where-Object Name -eq Global | ForEach-Object { $_.Parameters.Name } |
             Should -Not -Contain 'Configuration'
 
@@ -360,17 +365,17 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         )
         $destination = Join-Path $project 'settings.json'
 
-        Install-Configuration $project $configurationRoot Example -WhatIf -Confirm:$false 6>$null
+        Install-DEConfiguration $project $configurationRoot Example -WhatIf -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeFalse
-        Install-Configuration $project $configurationRoot Example -Confirm:$false 6>$null
+        Install-DEConfiguration $project $configurationRoot Example -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeTrue
-        Sync-Configuration $project $configurationRoot Example -WhatIf -Confirm:$false 6>$null
-        $globalResult = Sync-Configuration -ConfigurationRoot $configurationRoot `
+        Sync-DEConfiguration $project $configurationRoot Example -WhatIf -Confirm:$false 6>$null
+        $globalResult = Sync-DEConfiguration -ConfigurationRoot $configurationRoot `
             -ProjectSearchPath @($project) -WhatIf -PassThru -Confirm:$false 6>$null
         $globalResult.Status | Should -Be 'NoChanges'
-        Uninstall-Configuration -ProjectPath $project -WhatIf -Confirm:$false 6>$null
+        Uninstall-DEConfiguration -ProjectPath $project -WhatIf -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeTrue
-        Uninstall-Configuration -ProjectPath $project -Confirm:$false 6>$null
+        Uninstall-DEConfiguration -ProjectPath $project -Confirm:$false 6>$null
         Test-Path -LiteralPath $destination | Should -BeFalse
     }
 

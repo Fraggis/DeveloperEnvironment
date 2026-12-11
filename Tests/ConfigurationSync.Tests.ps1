@@ -10,8 +10,8 @@ Describe 'Bidirectional configuration synchronization' {
         Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
-        $script:syncScript = 'DeveloperEnvironment\Sync-Configuration'
-        $script:installScript = 'DeveloperEnvironment\Install-Configuration'
+        $script:syncScript = 'DeveloperEnvironment\Sync-DEConfiguration'
+        $script:installScript = 'DeveloperEnvironment\Install-DEConfiguration'
 
         function Initialize-SyncFixture {
             param(

@@ -10,8 +10,8 @@ Describe 'Configuration uninstall' {
         Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
-        $script:installScript = 'DeveloperEnvironment\Install-Configuration'
-        $script:uninstallScript = 'DeveloperEnvironment\Uninstall-Configuration'
+        $script:installScript = 'DeveloperEnvironment\Install-DEConfiguration'
+        $script:uninstallScript = 'DeveloperEnvironment\Uninstall-DEConfiguration'
     }
 
     BeforeEach {
@@ -310,7 +310,7 @@ Describe 'Configuration uninstall' {
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
         foreach ($argument in @('-NoProfile', '-Command',
-                "Import-Module '$modulePath' -ErrorAction Stop; Uninstall-Configuration -ProjectPath '$projectArgument' -Configuration Example -Confirm")) {
+                "Import-Module '$modulePath' -ErrorAction Stop; Uninstall-DEConfiguration -ProjectPath '$projectArgument' -Configuration Example -Confirm")) {
             $start.ArgumentList.Add($argument)
         }
         $process = [Diagnostics.Process]::Start($start)

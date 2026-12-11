@@ -11,9 +11,9 @@ Describe 'Global configuration synchronization' {
         Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
-        $script:globalScript = 'DeveloperEnvironment\Sync-Configuration'
-        $script:syncScript = 'DeveloperEnvironment\Sync-Configuration'
-        $script:installScript = 'DeveloperEnvironment\Install-Configuration'
+        $script:globalScript = 'DeveloperEnvironment\Sync-DEConfiguration'
+        $script:syncScript = 'DeveloperEnvironment\Sync-DEConfiguration'
+        $script:installScript = 'DeveloperEnvironment\Install-DEConfiguration'
         $script:policyDestination = '.github\instructions\policy.md'
         $script:settingsDestination = 'config\settings.json'
 

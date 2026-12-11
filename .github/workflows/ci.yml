@@ -64,9 +64,9 @@ jobs:
               Out-Null
           Import-Module (Join-Path $moduleDirectory 'DeveloperEnvironment.psd1') -Force -ErrorAction Stop
           $expectedCommands = @(
-              'Install-Configuration'
-              'Sync-Configuration'
-              'Uninstall-Configuration'
+              'Install-DEConfiguration'
+              'Sync-DEConfiguration'
+              'Uninstall-DEConfiguration'
           )
           $actualCommands = @(Get-Command -Module DeveloperEnvironment).Name | Sort-Object
           if (Compare-Object ($expectedCommands | Sort-Object) $actualCommands) {

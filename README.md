@@ -20,7 +20,10 @@ Import by module name, independent of the current working directory:
 Import-Module DeveloperEnvironment -ErrorAction Stop
 ```
 
-The module is the only supported public interface. It exports `Install-Configuration`, `Sync-Configuration`, and `Uninstall-Configuration`.
+The module is the only supported public interface. It exports `Install-DEConfiguration`,
+`Sync-DEConfiguration`, and `Uninstall-DEConfiguration`. The `DEConfiguration` noun uses a
+concise prefix derived from DeveloperEnvironment; each command uses an approved PowerShell verb.
+See the [command reference](Docs/CommandReference.md) for the naming rationale.
 
 ## Configuration repository
 
@@ -31,12 +34,12 @@ The module does not include or depend on a private configuration repository. Sup
 Preview and install a package:
 
 ```powershell
-Install-Configuration `
+Install-DEConfiguration `
     -ProjectPath '<project-directory>' `
     -ConfigurationRoot '<configuration-repository-directory>' `
     -Configuration Example -WhatIf
 
-Install-Configuration `
+Install-DEConfiguration `
     -ProjectPath '<project-directory>' `
     -ConfigurationRoot '<configuration-repository-directory>' `
     -Configuration Example
@@ -45,12 +48,12 @@ Install-Configuration `
 Synchronize one installed configuration bidirectionally, or coordinate synchronization across discovered projects:
 
 ```powershell
-Sync-Configuration `
+Sync-DEConfiguration `
     -ProjectPath '<project-directory>' `
     -ConfigurationRoot '<configuration-repository-directory>' `
     -Configuration Example -WhatIf
 
-Sync-Configuration `
+Sync-DEConfiguration `
     -ConfigurationRoot '<configuration-repository-directory>' `
     -ProjectSearchPath '<projects-directory>' `
     -Direction ToSource -WhatIf -PassThru
@@ -59,9 +62,9 @@ Sync-Configuration `
 Uninstall one configuration, or omit `-Configuration` to uninstall all configurations in the project:
 
 ```powershell
-Uninstall-Configuration -ProjectPath '<project-directory>' -Configuration Example -WhatIf
+Uninstall-DEConfiguration -ProjectPath '<project-directory>' -Configuration Example -WhatIf
 
-Uninstall-Configuration -ProjectPath '<project-directory>' -WhatIf
+Uninstall-DEConfiguration -ProjectPath '<project-directory>' -WhatIf
 ```
 
 All commands support `-WhatIf` and `-Confirm`. Review previews and conflicts before applying changes.

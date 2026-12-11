@@ -523,7 +523,7 @@ Describe 'Configuration execution' {
     It 'previews resolved glob actions without modifying the project' {
         Initialize-ExecutionGlobPackage
         $before = Get-Snapshot $repo
-        $output = Install-Configuration `
+        $output = Install-DEConfiguration `
             -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -WhatIf *>&1 | Out-String
         $output | Should -Match 'Install \[Copy\].*copy\.txt'
         $output | Should -Match 'Install \[SymbolicLink\].*link\.txt'
@@ -975,7 +975,7 @@ Describe 'Configuration execution' {
         New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
         [IO.File]::WriteAllText($path, $Contents)
         $before = Get-Snapshot $repo
-        { Install-Configuration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Force -Confirm:$false } |
+        { Install-DEConfiguration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Force -Confirm:$false } |
             Should -Throw '*Invalid receipt*'
         Get-Snapshot $repo | Should -BeExactly $before
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'original'
@@ -995,13 +995,13 @@ Describe 'Configuration execution' {
 
     It 'runs the public module command and keeps WhatIf read-only' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'one.txt' })
-        $preview = Install-Configuration -ProjectPath $repo -ConfigurationRoot $packageRoot `
+        $preview = Install-DEConfiguration -ProjectPath $repo -ConfigurationRoot $packageRoot `
             -Configuration Example -WhatIf *>&1 | Out-String
         $preview | Should -Match 'Install \[Copy\]'
         $preview | Should -Match ([regex]::Escape((Join-Path $repo 'one.txt')))
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $repo 'one.txt') | Should -BeFalse
-        Install-Configuration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Confirm:$false
+        Install-DEConfiguration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Confirm:$false
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeTrue
         [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
     }
