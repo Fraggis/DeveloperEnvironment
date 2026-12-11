@@ -44,7 +44,7 @@ if (Test-Path -LiteralPath $moduleDirectory) {
 }
 
 $null = New-Item -ItemType Directory -Path $moduleDirectory -Force
-foreach ($file in @('DeveloperEnvironment.psd1', 'DeveloperEnvironment.psm1', 'README.md')) {
+foreach ($file in @('DeveloperEnvironment.psd1', 'DeveloperEnvironment.psm1', 'README.md', 'LICENSE')) {
     Copy-Item -LiteralPath (Join-Path $repositoryRoot $file) -Destination $moduleDirectory
 }
 

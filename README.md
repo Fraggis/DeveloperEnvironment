@@ -24,7 +24,7 @@ The module is the only supported public interface. It exports `Install-Configura
 
 ## Configuration repository
 
-Obtain or create a separate configuration repository and make its package directories available locally. Pass the directory containing those packages as `ConfigurationRoot`; it does not need to be beside this module or inside a Git repository. Configuration selection uses the package `name` in its manifest. See the [manifest reference](Docs/ConfigurationManifest.md) for layouts and validation rules.
+The module does not include or depend on a private configuration repository. Supply any configuration repository you control, or create one with a package directory per configuration. For a glob-based package, put a `manifest.json` at the package root and its source files under `Files`; see the [manifest reference](Docs/ConfigurationManifest.md) for layouts and validation rules. Make the repository available locally and pass its root directory as `ConfigurationRoot`. It does not need to be beside this module or itself be a Git repository. The `-Configuration` value selects the package by its manifest `name`.
 
 ## Quick start
 
@@ -82,3 +82,7 @@ Installation receipts use schema version 4 only. Unsupported or malformed receip
 - [Development and packaging](https://github.com/Fraggis/DeveloperEnvironment/blob/main/Docs/Development.md)
 
 Use `Get-Help <command> -Full` for installed command help and examples.
+
+## License
+
+Licensed under the [MIT License](LICENSE).

@@ -32,6 +32,8 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         $manifest.Name | Should -BeExactly 'DeveloperEnvironment'
         $manifest.Version | Should -Be ([version]'1.0.0')
         $manifest.PowerShellVersion | Should -Be ([version]'7.7.1')
+        $manifest.PrivateData.PSData.LicenseUri |
+            Should -BeExactly 'https://github.com/Fraggis/DeveloperEnvironment/blob/main/LICENSE'
         $manifest.ExportedFunctions.Keys | Sort-Object |
             Should -Be ($script:expectedCommands | Sort-Object)
 
@@ -52,6 +54,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             'DeveloperEnvironment.psd1'
             'DeveloperEnvironment.psm1'
             'README.md'
+            'LICENSE'
             'Modules\ConfigurationExecution.psm1'
             'Modules\ConfigurationManifest.psm1'
             'Modules\ConfigurationPlan.psm1'

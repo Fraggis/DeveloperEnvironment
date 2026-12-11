@@ -17,6 +17,7 @@
         PSData = @{
             Tags = @('PowerShell', 'Configuration', 'Development', 'Installer', 'Synchronization')
             ProjectUri = 'https://github.com/Fraggis/DeveloperEnvironment'
+            LicenseUri = 'https://github.com/Fraggis/DeveloperEnvironment/blob/main/LICENSE'
             ReleaseNotes = 'Module-only public commands for installation, project/global synchronization, and receipt-based uninstall.'
         }
     }
