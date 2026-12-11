@@ -1,4 +1,4 @@
-#Requires -Version 7.7.1
+﻿#Requires -Version 7.7.1
 
 Describe 'Global configuration synchronization' {
     BeforeAll {
@@ -843,7 +843,7 @@ Describe 'Global configuration synchronization' {
                 -Direction All -Confirm:$false 6>&1 | Out-String
 
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
-            $report | Should -Match 'Status: Planned'
+            $report | Should -Match 'Status:[ ]+Planned'
             $report | Should -Match 'Contributed: project'
             $report | Should -Match ([regex]::Escape($two))
             $report | Should -Match 'Summary \(planned; not executed\):'
@@ -868,7 +868,7 @@ Describe 'Global configuration synchronization' {
 
             $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
-            $report | Should -Match 'Status: Blocked'
+            $report | Should -Match 'Status:[ ]+Blocked'
             $report | Should -Match 'NotExecuted'
             $report | Should -Match 'Contributed: project'
             $report | Should -Match 'Conflicts:'
@@ -1254,6 +1254,50 @@ Describe 'Global configuration synchronization' {
     }
 
     Context 'Discovery reporting' {
+        It 'formats report sections as aligned trees with final-entry markers' {
+            $project = Initialize-GlobalProject 'project'
+            $otherSearchRoot = Join-Path $caseDirectory 'other projects'
+            New-Item -ItemType Directory -Path $otherSearchRoot -Force | Out-Null
+            Install-GlobalConfiguration $project Example
+
+            $output = & $globalScript -ProjectSearchPath @($projectsRoot, $otherSearchRoot) `
+                -ConfigurationRoot $packageRoot -Direction ToSource -WhatIf -PassThru 6>&1
+            $report = $output | Out-String
+            $lines = @($report -split '\r?\n' | Where-Object { $_ })
+
+            $discoveryIndex = [Array]::FindIndex($lines, [Predicate[string]]{ param($line) $line -like 'Discovery:*' })
+            $collectionIndex = [Array]::FindIndex($lines, [Predicate[string]]{ param($line) $line -like 'Collection (*' })
+            $discoveryRows = @($lines[($discoveryIndex + 1)..($collectionIndex - 1)])
+            $discoveryRows.Count | Should -Be 4
+            $discoveryRows[0] | Should -Match '^  ├─ Search path:'
+            $discoveryRows[1] | Should -Match '^  ├─ Search path:'
+            $discoveryRows[2] | Should -Match '^  ├─ Git worktrees inspected'
+            $discoveryRows[3] | Should -Match '^  └─ Configuration installations found'
+            @($discoveryRows | ForEach-Object {
+                $match = [regex]::Match($_, ':\s*\S')
+                $match.Index + $match.Length - 1
+            } | Sort-Object -Unique) | Should -HaveCount 1
+
+            $metadataRows = @($lines[1..($discoveryIndex - 1)])
+            $metadataRows[-1] | Should -BeExactly '  └─ No updates required by the selected direction.'
+            $metadataRows[0..2] | ForEach-Object { $_ | Should -Match '^  ├─' }
+
+            $collectionRows = @($lines[($collectionIndex + 1)..($lines.Length - 1)] |
+                Where-Object { $_ -match '^  [├└]─' } | Select-Object -First 1)
+            $collectionRows | Should -HaveCount 1
+            $collectionRows[0] | Should -Match '^  └─ Source files requiring no collection update:'
+
+            $summaryIndex = [Array]::IndexOf($lines, 'Summary:')
+            $summaryRows = @($lines[($summaryIndex + 1)..($summaryIndex + 5)])
+            $summaryRows.Count | Should -Be 5
+            @($summaryRows | ForEach-Object {
+                $match = [regex]::Match($_, ':\s*\S')
+                $match.Index + $match.Length - 1
+            } | Sort-Object -Unique) | Should -HaveCount 1
+            $summaryRows[2] | Should -Match '^  ├─ Destination files with receipt baseline/identity updates:'
+            $summaryRows[-1] | Should -Match '^  └─ Conflict records:\s+0$'
+        }
+
         It 'counts worktrees, installations, source files, and destination files separately for a current preview' {
             $one = Initialize-GlobalProject 'project one'
             $two = Initialize-GlobalProject 'project two'
@@ -1271,9 +1315,9 @@ Describe 'Global configuration synchronization' {
             $result.Summary.Installations | Should -Be 2
             $result.Collection.Count | Should -Be 1
             $result.Distribution.Count | Should -Be 2
-            $report | Should -Match 'Status: NoChanges'
-            $report | Should -Match 'Execution mode: WhatIf'
-            $report | Should -Match ([regex]::Escape("Search path: $projectsRoot"))
+            $report | Should -Match 'Status:[ ]+NoChanges'
+            $report | Should -Match 'Execution mode:[ ]+WhatIf'
+            $report | Should -Match "Search path:[ ]+$([regex]::Escape($projectsRoot))"
             $report | Should -Match 'Git worktrees inspected \(including linked worktrees\):\s+3'
             $report | Should -Match 'Configuration installations found:\s+2'
             $report | Should -Match 'Source files requiring no collection update:\s+1'
@@ -1313,7 +1357,7 @@ Describe 'Global configuration synchronization' {
             $planned.Summary.Planned.ReceiptUpdates | Should -Be 2
             $planned.Summary.Executed.DestinationUpdates | Should -Be 0
             $previewReport = $preview | Out-String
-            $previewReport | Should -Match 'Execution mode: WhatIf'
+            $previewReport | Should -Match 'Execution mode:[ ]+WhatIf'
             $previewReport | Should -Match 'Destination files to update:\s+2 proposed'
             $previewReport | Should -Match 'Destination files with receipt baseline/identity updates:\s+2 proposed'
             $previewReport | Should -Match 'Receipt files to update:\s+2 proposed'
@@ -1378,7 +1422,7 @@ Describe 'Global configuration synchronization' {
             $report | Should -Match '\[Planned\].*settings\.json'
             $report | Should -Not -Match '\[AlreadyCurrent\]'
             $report | Should -Match 'Git worktrees inspected'
-            $report | Should -Match 'Status: Planned'
+            $report | Should -Match 'Status:[ ]+Planned'
             $report | Should -Match 'Summary \(planned; not executed\)'
             $report | Should -Match 'Destination files matching source files:\s+2'
             $verbose = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `

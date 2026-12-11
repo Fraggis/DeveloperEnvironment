@@ -62,7 +62,8 @@ source and destination matches: distribution can preserve locally modified desti
 and collection can leave a source-only edit for a later distribution. `Planned` means updates
 have been proposed but not executed; `Completed` means they were applied. A blocked or failed
 operation reports the conflict or failure instead. The result status values remain available to
-scripts through `-PassThru` or the error target object.
+scripts through `-PassThru` or the error target object. Report sections use tree markers, and
+label/value rows align within each section for easier scanning.
 
 Collection groups destinations by source file path. Its count of source files requiring no collection
 update includes sources with no eligible destination contribution, even if a source and

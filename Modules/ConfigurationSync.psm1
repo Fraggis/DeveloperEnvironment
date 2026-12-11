@@ -1,4 +1,4 @@
-#Requires -Version 7.7.1
+﻿#Requires -Version 7.7.1
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
@@ -1864,6 +1864,35 @@ function Get-ConfigurationGlobalSyncPlan {
     }
 }
 
+function Write-GlobalSyncTreeRow {
+    param([Parameter(Mandatory)][object[]]$Rows)
+
+    if ($Rows.Count -eq 0) { return }
+    $labelWidth = 0
+    foreach ($row in $Rows) {
+        if ($row.Contains('Label') -and $null -ne $row['Label']) {
+            $labelWidth = [Math]::Max($labelWidth, ([string]$row['Label']).Length)
+        }
+    }
+    for ($index = 0; $index -lt $Rows.Count; $index++) {
+        $branch = if ($index -eq $Rows.Count - 1) { '└─' } else { '├─' }
+        $prefix = "  $branch "
+        $row = $Rows[$index]
+        if ($row.Contains('Text')) {
+            $message = "$prefix$($row['Text'])"
+        }
+        elseif (-not $row.Contains('Value') -or $null -eq $row['Value']) {
+            $message = "$prefix$($row['Label'])"
+        }
+        else {
+            $label = [string]$row['Label']
+            $padding = ' ' * ($labelWidth - $label.Length)
+            $message = "$prefix${label}:$padding $($row['Value'])"
+        }
+        Write-Information -MessageData $message -InformationAction Continue
+    }
+}
+
 function Write-ConfigurationGlobalSyncReport {
     param([Parameter(Mandatory)]$Result, [bool]$Planned, [bool]$WhatIfMode)
 
@@ -1872,22 +1901,28 @@ function Write-ConfigurationGlobalSyncReport {
     $suffix = if ($Planned) { ' (planned)' } else { '' }
     $describe = { param($Reference) "project '$($Reference.ProjectRoot)': $($Reference.Destination) [$($Reference.Configurations -join ', ')]" }
     & $write "Global configuration synchronization: $($Result.Direction)"
-    & $write "Configuration root: $($Result.ConfigurationRoot)"
-    & $write "Status: $($Result.Status)"
-    if ($WhatIfMode) { & $write 'Execution mode: WhatIf (updates will not be executed).' }
+    $metadata = @(
+        @{ Label = 'Configuration root'; Value = $Result.ConfigurationRoot }
+        @{ Label = 'Status'; Value = $Result.Status }
+    )
+    if ($WhatIfMode) { $metadata += @{ Label = 'Execution mode'; Value = 'WhatIf (updates will not be executed).' } }
     if ($Result.Status -eq 'Blocked') {
-        & $write 'Plan: blocked by conflicts; no files or receipts were changed. Proposed changes are reported as NotExecuted.'
+        $metadata += @{ Label = 'Plan'; Value = 'blocked by conflicts; no files or receipts were changed. Proposed changes are reported as NotExecuted.' }
     }
-    elseif ($Planned) { & $write 'Proposed updates have not been executed.' }
-    elseif ($Result.Status -eq 'NoChanges') { & $write 'No updates required by the selected direction.' }
+    elseif ($Planned) { $metadata += @{ Text = 'Proposed updates have not been executed.' } }
+    elseif ($Result.Status -eq 'NoChanges') { $metadata += @{ Text = 'No updates required by the selected direction.' } }
+    Write-GlobalSyncTreeRow -Rows $metadata
     $discovery = $Result.Discovery
     $scope = if ($discovery.Blocked) { 'blocked by discovery conflicts' }
         elseif ($discovery.Complete) { 'complete' }
         else { "limited; $($discovery.SkippedPaths.Count) directory path(s) were not traversed" }
     & $write "Discovery: $scope"
-    foreach ($path in $discovery.SearchPaths) { & $write "  Search path: $path" }
-    & $write "  Git worktrees inspected (including linked worktrees): $($discovery.RepositoriesInspected)"
-    & $write "  Configuration installations found:                     $($Result.Summary.Installations)"
+    $discoveryRows = @(
+        @($discovery.SearchPaths | ForEach-Object { @{ Label = 'Search path'; Value = $_ } })
+        @{ Label = 'Git worktrees inspected (including linked worktrees)'; Value = $discovery.RepositoriesInspected }
+        @{ Label = 'Configuration installations found'; Value = $Result.Summary.Installations }
+    )
+    Write-GlobalSyncTreeRow -Rows $discoveryRows
     foreach ($skipped in $discovery.SkippedPaths) {
         & $verbose "  Not traversed [$($skipped.Reason)]: $($skipped.Path)"
     }
@@ -1907,7 +1942,7 @@ function Write-ConfigurationGlobalSyncReport {
         foreach ($entry in $Result.Collection) {
             $emit = if ($entry.Outcome -eq 'AlreadyCurrent') { $verbose } else { $write }
             $outcome = if ($entry.Outcome -eq 'AlreadyCurrent') { 'NoCollectionUpdate' } else { $entry.Outcome }
-            & $emit "  [$outcome] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
+            & $emit "  ├─ [$outcome] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
             $sourceState = if ($entry.SourceUpdated) { 'updated' }
                 elseif ($entry.SourceUpdateProposed) { 'update proposed, not executed' }
                 else { 'not updated' }
@@ -1926,25 +1961,30 @@ function Write-ConfigurationGlobalSyncReport {
                 & $emit "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destination files in $($entry.ContributingProjects.Count) Git worktree(s)."
             }
         }
-        & $write "  Source files requiring no collection update: $(@($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count)"
+        Write-GlobalSyncTreeRow -Rows @(
+            @{ Label = 'Source files requiring no collection update'; Value = @($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count }
+        )
     }
     if ($Result.DistributionEvaluated) {
         & $write "Distribution (sources to destinations)$($suffix):"
         foreach ($entry in $Result.Distribution) {
             $sources = @($entry.Sources | ForEach-Object { "$($_.ProviderPackage): $($_.SourceRelativePath)" }) -join ', '
             $emit = if ($entry.Outcome -eq 'AlreadyCurrent') { $verbose } else { $write }
-            & $emit "  [$($entry.Outcome)] $sources -> $(& $describe $entry)"
+            & $emit "  ├─ [$($entry.Outcome)] $sources -> $(& $describe $entry)"
             if ($entry.Message) { & $emit "    $($entry.Message)" }
         }
         $matchingLabel = if ($Result.Direction -eq 'All') {
             'Destination files matching collection-result source content'
         } else { 'Destination files matching source files' }
-        & $write "  ${matchingLabel}: $($Result.Summary.DestinationsAlreadyCurrent)"
-        & $write "  Destination files locally modified (preserved): $($Result.Summary.LocallyModifiedDestinations)"
+        Write-GlobalSyncTreeRow -Rows @(
+            @{ Label = $matchingLabel; Value = $Result.Summary.DestinationsAlreadyCurrent }
+            @{ Label = 'Destination files locally modified (preserved)'; Value = $Result.Summary.LocallyModifiedDestinations }
+        )
     }
     elseif ($Result.Direction -eq 'All' -and $Result.CollectionEvaluated) {
         & $write 'Distribution: not evaluated because collection is blocked by conflicts.'
     }
+    $baselineReports = @()
     foreach ($baseline in $Result.BaselineUpdates) {
         $destinationUpdate = @($Result.Distribution | Where-Object {
             $_.ProjectRoot -eq $baseline.ProjectRoot -and $_.Destination -eq $baseline.Destination -and
@@ -1952,13 +1992,19 @@ function Write-ConfigurationGlobalSyncReport {
         })
         if ($destinationUpdate.Count -eq 0) {
             $label = if ($Result.Status -eq 'Blocked') { 'Baseline update not executed' } else { 'Baseline update' }
-            & $write "  [$label] $(& $describe $baseline)"
+            $baselineReports += "[$label] $(& $describe $baseline)"
         }
+    }
+    for ($index = 0; $index -lt $baselineReports.Count; $index++) {
+        $branch = if ($index -eq $baselineReports.Count - 1) { '└─' } else { '├─' }
+        & $write "  $branch $($baselineReports[$index])"
     }
     if ($Result.Conflicts.Count -gt 0) {
         & $write 'Conflicts:'
-        foreach ($conflict in $Result.Conflicts) {
-            & $write "  [$($conflict.Kind)] $($conflict.Message)"
+        for ($index = 0; $index -lt $Result.Conflicts.Count; $index++) {
+            $conflict = $Result.Conflicts[$index]
+            $branch = if ($index -eq $Result.Conflicts.Count - 1) { '└─' } else { '├─' }
+            & $write "  $branch [$($conflict.Kind)] $($conflict.Message)"
             foreach ($source in $conflict.Sources) {
                 & $write "    Source: $($source.ProviderPackage): $($source.SourceRelativePath) ($($source.SourcePath))"
             }
@@ -1969,28 +2015,45 @@ function Write-ConfigurationGlobalSyncReport {
     }
     if ($Result.NotSynchronized.Count -gt 0) {
         & $write 'Not synchronized:'
-        foreach ($entry in $Result.NotSynchronized) {
-            & $write "  [$($entry.Reason)] $(& $describe $entry) - $($entry.Message)"
+        for ($index = 0; $index -lt $Result.NotSynchronized.Count; $index++) {
+            $entry = $Result.NotSynchronized[$index]
+            $branch = if ($index -eq $Result.NotSynchronized.Count - 1) { '└─' } else { '├─' }
+            & $write "  $branch [$($entry.Reason)] $(& $describe $entry) - $($entry.Message)"
         }
     }
-    foreach ($note in $Result.Notes) { & $write "Note: $note" }
+    for ($index = 0; $index -lt $Result.Notes.Count; $index++) {
+        $branch = if ($index -eq $Result.Notes.Count - 1) { '└─' } else { '├─' }
+        & $write "  $branch Note: $($Result.Notes[$index])"
+    }
     if ($null -ne $Result.Failure) {
         & $write "Failure: $($Result.Failure.Message)"
         $rollback = if ($Result.Failure.RollbackSucceeded) { 'all modified participants were restored' } else { 'INCOMPLETE' }
-        & $write "Rollback: $rollback"
+        $failureEntryCount = 1 + $Result.Failure.Journal.Count + $Result.Failure.Recovery.Count
+        $failureIndex = 0
+        $branch = if ($failureIndex -eq $failureEntryCount - 1) { '└─' } else { '├─' }
+        & $write "  $branch Rollback: $rollback"
+        $failureIndex++
         foreach ($record in $Result.Failure.Journal) {
-            & $write "  [$($record.RollbackStatus)] $($record.Path)"
+            $branch = if ($failureIndex -eq $failureEntryCount - 1) { '└─' } else { '├─' }
+            & $write "  $branch [$($record.RollbackStatus)] $($record.Path)"
             if ($record.RollbackError) { & $write "    $($record.RollbackError)" }
+            $failureIndex++
         }
-        foreach ($instruction in $Result.Failure.Recovery) { & $write "  Recovery: $instruction" }
+        foreach ($instruction in $Result.Failure.Recovery) {
+            $branch = if ($failureIndex -eq $failureEntryCount - 1) { '└─' } else { '├─' }
+            & $write "  $branch Recovery: $instruction"
+            $failureIndex++
+        }
     }
     $summary = if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' }
     & $write $summary
-    & $write "  Source files to update:                          $($Result.Summary.Planned.SourceUpdates) proposed"
-    & $write "  Destination files to update:                     $($Result.Summary.Planned.DestinationUpdates) proposed"
-    & $write "  Destination files with receipt baseline/identity updates: $($Result.Summary.Planned.BaselineUpdates) proposed"
-    & $write "  Receipt files to update:                         $($Result.Summary.Planned.ReceiptUpdates) proposed"
-    & $write "  Conflict records:                                $($Result.Summary.Conflicts)"
+    Write-GlobalSyncTreeRow -Rows @(
+        @{ Label = 'Source files to update'; Value = "$($Result.Summary.Planned.SourceUpdates) proposed" }
+        @{ Label = 'Destination files to update'; Value = "$($Result.Summary.Planned.DestinationUpdates) proposed" }
+        @{ Label = 'Destination files with receipt baseline/identity updates'; Value = "$($Result.Summary.Planned.BaselineUpdates) proposed" }
+        @{ Label = 'Receipt files to update'; Value = "$($Result.Summary.Planned.ReceiptUpdates) proposed" }
+        @{ Label = 'Conflict records'; Value = $Result.Summary.Conflicts }
+    )
 }
 
 function Invoke-ConfigurationGlobalSync {
