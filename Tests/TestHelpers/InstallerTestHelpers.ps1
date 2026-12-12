@@ -104,6 +104,29 @@ function Get-Snapshot {
     return (($items + @("EXCLUDE|$excludeState", "STATUS|$($status -join ';')")) -join "`n")
 }
 
+function Invoke-TestInstallFromPlanContext {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSupportsShouldProcess', '',
+        Justification = 'The test adapter forwards these common parameters to the public command.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Plan,
+        [switch]$WhatIf,
+        [switch]$Confirm
+    )
+
+    # The public command builds a fresh plan from these inputs; it does not execute $Plan.
+    $parameters = @{
+        ProjectPath = $Plan.ProjectRoot
+        ConfigurationRoot = $Plan.ConfigurationRoot
+        Configuration = $Plan.Configuration
+        Force = [bool]$Plan.Force
+    }
+    foreach ($name in $PSBoundParameters.Keys) {
+        if ($name -ne 'Plan') { $parameters[$name] = $PSBoundParameters[$name] }
+    }
+    Install-DEConfiguration @parameters
+}
+
 function Initialize-TestSymbolicLinkFixture {
     param(
         [Parameter(Mandatory)][string]$Path,

@@ -39,7 +39,7 @@ function Get-PlanProvenanceSourcePath {
 }
 
 function New-ConfigurationPlan {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory plan and reads current state; filesystem mutations and ShouldProcess belong to Invoke-ConfigurationPlan.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory plan and reads current state; filesystem mutations and ShouldProcess belong to Install-DEConfiguration.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ProjectPath,

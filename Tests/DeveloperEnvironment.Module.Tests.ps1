@@ -177,7 +177,9 @@ foreach (`$name in @(
     'Get-GitPath', 'Test-PathIsWithinDirectory', 'Get-ExistingItem', 'Assert-SafeDestinationParent',
     'Get-MissingDirectory', 'ConvertTo-GitExcludePattern', 'Get-ManagedGitExcludeMarker',
     'Get-GitExcludeLineRecord', 'Get-ManagedGitExcludePattern', 'Remove-ManagedGitExcludePattern',
-    'Test-BytesEqual', 'Invoke-ConfigurationPlan', 'Invoke-TransactionCheckpoint',
+    'Test-BytesEqual', 'Invoke-ConfigurationTransaction', 'Assert-ConfigurationPlanContract',
+    'Write-InstallConfigurationSummary',
+    'Assert-TransactionIgnored', 'Invoke-TransactionCheckpoint',
     'Read-TransactionStream', 'Assert-TransactionFile', 'Undo-TransactionRecord',
     'Assert-UninstallObject', 'Get-OtherWorktreeExcludePattern'
 )) {

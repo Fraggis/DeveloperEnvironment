@@ -64,7 +64,7 @@ Describe 'Manifest-declared configuration dependencies' {
         @($plan.Entries.SourcePath) | Should -Contain (Join-Path $openSource 'policy.md')
         Get-Snapshot $repo | Should -BeExactly $before
 
-        Invoke-ConfigurationPlan $plan -Confirm:$false
+        Invoke-TestInstallFromPlanContext $plan -Confirm:$false
         [IO.File]::ReadAllText((Join-Path $repo 'llvm.md')) | Should -BeExactly 'llvm settings'
         [IO.File]::ReadAllText((Join-Path $repo '.github\instructions\policy.md')) |
             Should -BeExactly 'shared policy'
@@ -88,9 +88,9 @@ Describe 'Manifest-declared configuration dependencies' {
         ) @(
             @{ package = 'OpenSource'; files = @('policy.md') }
         )
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Clang) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Clang) -Confirm:$false
 
         $catalog = @(Get-ConfigurationReceiptCatalog $repo)
         @($catalog | ForEach-Object { $_.Files | Where-Object Destination -eq '.github\instructions\policy.md' }).Count |
@@ -109,8 +109,8 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'refuses to uninstall a modified shared file' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         [IO.File]::WriteAllText($sharedPath, 'modified by user')
         $before = Get-Snapshot $repo
@@ -122,7 +122,7 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'rejects different package content targeting a dependency-owned destination' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
         [IO.File]::WriteAllText((Join-Path $consumer 'llvm.md'), 'conflicting content')
         Write-DependencyPackage $consumer LLVM @(
             @{ source = 'llvm.md'; destination = '.github/instructions/policy.md' }
@@ -135,13 +135,13 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'updates every shared receipt when a provider source changes' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         [IO.File]::WriteAllText((Join-Path $openSource 'policy.md'), 'updated policy')
 
         $plan = New-ConfigurationPlan $repo $packageRoot OpenSource
         $plan.SharedReceiptUpdates.Count | Should -Be 1
-        Invoke-ConfigurationPlan $plan -Confirm:$false
+        Invoke-TestInstallFromPlanContext $plan -Confirm:$false
 
         [IO.File]::ReadAllText((Join-Path $repo '.github\instructions\policy.md')) |
             Should -BeExactly 'updated policy'
@@ -155,8 +155,8 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'rolls back a file and every receipt if a later shared receipt update fails' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         $openSourceReceipt = Get-ConfigurationReceiptPath $repo OpenSource
         $llvmReceipt = Get-ConfigurationReceiptPath $repo LLVM
         $openSourceReceiptBefore = [IO.File]::ReadAllBytes($openSourceReceipt)
@@ -169,7 +169,7 @@ Describe 'Manifest-declared configuration dependencies' {
                 throw 'injected shared receipt update failure'
             }
         }
-        { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false } |
+        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false } |
             Should -Throw '*injected shared receipt update failure*'
 
         Get-Snapshot $repo | Should -BeExactly $before
@@ -194,8 +194,8 @@ Describe 'Manifest-declared configuration dependencies' {
         ) @(
             @{ package = 'Compiler' }
         )
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         [IO.File]::WriteAllText((Join-Path $openSource 'policy.md'), 'sync from provider')
 
         $syncPlan = Get-ConfigurationSyncPlan $repo $packageRoot LLVM
@@ -214,7 +214,7 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'releases an unshared dependency claim and removes its file on consumer reinstall' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         $consumerReceipt = Get-ConfigurationReceiptPath $repo LLVM
         Write-DependencyPackage $consumer LLVM @(
@@ -226,7 +226,7 @@ Describe 'Manifest-declared configuration dependencies' {
         $plan = New-ConfigurationPlan $repo $packageRoot LLVM
         $plan.DependencyReleases.Count | Should -Be 1
         $plan.DependencyReleases[0].RemoveDestination | Should -BeTrue
-        Invoke-ConfigurationPlan $plan -Confirm:$false
+        Invoke-TestInstallFromPlanContext $plan -Confirm:$false
 
         Test-Path -LiteralPath $sharedPath | Should -BeFalse
         @((Read-ConfigurationReceipt $consumerReceipt LLVM).Files.Destination) |
@@ -242,8 +242,8 @@ Describe 'Manifest-declared configuration dependencies' {
         ) @(
             @{ package = 'OpenSource'; files = @('policy.md') }
         )
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot Clang) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Clang) -Confirm:$false
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         Write-DependencyPackage $consumer LLVM @(
             @{ source = 'llvm.md'; destination = 'llvm.md' }
@@ -254,7 +254,7 @@ Describe 'Manifest-declared configuration dependencies' {
         $plan = New-ConfigurationPlan $repo $packageRoot LLVM
         $plan.DependencyReleases[0].RemoveDestination | Should -BeFalse
         @($plan.DependencyReleases[0].RemainingClaims.Configuration) | Should -Contain 'Clang'
-        Invoke-ConfigurationPlan $plan -Confirm:$false
+        Invoke-TestInstallFromPlanContext $plan -Confirm:$false
 
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
         $catalog = @(Get-ConfigurationReceiptCatalog $repo)
@@ -264,8 +264,8 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'releases a consumer claim but preserves the dependency file independently installed by its provider' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         Write-DependencyPackage $consumer LLVM @(
             @{ source = 'llvm.md'; destination = 'llvm.md' }
@@ -273,7 +273,7 @@ Describe 'Manifest-declared configuration dependencies' {
             @{ package = 'OpenSource'; files = @() }
         )
 
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
         @((Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo OpenSource) OpenSource).Files.Destination) |
             Should -Contain '.github\instructions\policy.md'
@@ -282,7 +282,7 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'restores the dependency destination and old claim when receipt writing fails during release' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         $receiptPath = Get-ConfigurationReceiptPath $repo LLVM
         $receiptBefore = [IO.File]::ReadAllBytes($receiptPath)
@@ -299,7 +299,7 @@ Describe 'Manifest-declared configuration dependencies' {
                 throw 'injected dependency release receipt failure'
             }
         }
-        { Invoke-ConfigurationPlan $plan -Confirm:$false } |
+        { Invoke-TestInstallFromPlanContext $plan -Confirm:$false } |
             Should -Throw '*injected dependency release receipt failure*'
 
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($sharedPath)) |
@@ -310,7 +310,7 @@ Describe 'Manifest-declared configuration dependencies' {
     }
 
     It 'refuses to release a modified dependency destination' {
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -Confirm:$false
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         [IO.File]::WriteAllText($sharedPath, 'user modification')
         $receiptPath = Get-ConfigurationReceiptPath $repo LLVM
@@ -342,7 +342,7 @@ Describe 'Manifest-declared configuration dependencies' {
         )
         $before = Get-Snapshot $repo
 
-        { Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) -WhatIf -Confirm:$false } |
+        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) -WhatIf -Confirm:$false } |
             Should -Throw '*Dependency destination conflict*'
         { Get-ConfigurationSyncPlan $repo $packageRoot LLVM } |
             Should -Throw '*Dependency destination conflict*'
@@ -392,7 +392,7 @@ Describe 'Manifest-declared configuration dependencies' {
         Write-DependencyPackage $otherProvider OtherProvider @(
             @{ source = 'policy.md'; destination = '.github/instructions/policy.md' }
         )
-        Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
+        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot OpenSource) -Confirm:$false
         Write-DependencyPackage $consumer LLVM @(
             @{ source = 'llvm.md'; destination = 'llvm.md' }
         ) @(
@@ -405,7 +405,7 @@ Describe 'Manifest-declared configuration dependencies' {
 
     It 'keeps WhatIf read-only for a combined dependency plan' {
         $before = Get-Snapshot $repo
-        $output = Invoke-ConfigurationPlan (New-ConfigurationPlan $repo $packageRoot LLVM) `
+        $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot LLVM) `
             -WhatIf -Confirm:$false *>&1 | Out-String
         $output | Should -Match 'Install \[Copy\].*policy\.md'
         Get-Snapshot $repo | Should -BeExactly $before

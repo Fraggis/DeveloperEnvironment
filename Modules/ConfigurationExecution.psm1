@@ -519,113 +519,11 @@ function Assert-ConfigurationPlanContract {
     }
 }
 
-function Write-ConfigurationSummary {
-    param($Plan, [bool]$Planned)
-
-    $installed = @($Plan.Entries | Where-Object Action -in @('CreateCopy', 'CreateSymbolicLink')).Count
-    $updated = @($Plan.Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')).Count
-    $adopted = @($Plan.Entries | Where-Object Action -eq 'AdoptCopy').Count
-    $unchanged = @($Plan.Entries | Where-Object Action -eq 'Unchanged').Count
-    $unmanaged = @($Plan.Entries | Where-Object {
-        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and @($_.SharedClaims).Count -eq 0
-    }).Count
-    $managed = $Plan.Entries.Count - $unmanaged
-    $lines = @(
-        $(if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' })
-        "  Installed: $installed"
-        "  Updated:   $updated"
-        "  Adopted:   $adopted"
-        "  Unchanged: $unchanged"
-        "  Managed:   $managed"
-        "  Unmanaged: $unmanaged"
-    )
-    if (@($Plan.Entries | Where-Object {
-        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and
-        @($_.SharedClaims).Count -eq 0 -and $_.InstallMode -eq 'Copy'
-    }).Count -gt 0) {
-        $lines += 'Use -Force to adopt identical existing files.'
-    }
-    Write-Information -MessageData ($lines -join [Environment]::NewLine)
-}
-
-function Invoke-ConfigurationPlan {
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+function Invoke-ConfigurationTransaction {
+    [CmdletBinding()]
     param([Parameter(Mandatory)]$Plan)
 
     $ErrorActionPreference = 'Stop'
-    if (-not $PSBoundParameters.ContainsKey('InformationAction')) {
-        $InformationPreference = 'Continue'
-    }
-    Assert-ConfigurationPlanContract $Plan
-    $current = New-ConfigurationPlan -ProjectPath $Plan.ProjectRoot -ConfigurationRoot $Plan.ConfigurationRoot `
-        -Configuration $Plan.Configuration -Force:$Plan.Force
-    Assert-ConfigurationPlanContract $current
-    if (($Plan | ConvertTo-Json -Depth 20 -Compress) -cne
-        ($current | ConvertTo-Json -Depth 20 -Compress)) {
-        throw 'Configuration plan is stale or has been modified; create a new plan.'
-    }
-    $Plan = $current
-
-    Write-Information -MessageData "Configuration: $($Plan.Configuration)"
-    foreach ($directory in $Plan.Directories) {
-        Write-Information -MessageData "Create directory: $directory"
-    }
-    foreach ($directory in $Plan.ExcludeDirectories) {
-        Write-Information -MessageData "Create Git directory: $directory"
-    }
-    foreach ($entry in $Plan.Entries) {
-        $status = switch ($entry.Action) {
-            { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
-            { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink') } { 'Update' }
-            'AdoptCopy' { 'Adopt' }
-            'Unchanged' { 'Unchanged' }
-            default { throw "Unknown configuration action: $($entry.Action)" }
-        }
-        $mode = $entry.InstallMode
-        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
-            @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
-        elseif ($entry.Action -eq 'Unchanged' -and @($entry.SharedClaims).Count -gt 0) { $mode += ', shared' }
-        Write-Information -MessageData "${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
-    }
-    foreach ($release in $Plan.DependencyReleases) {
-        if ($release.RemoveDestination) {
-            Write-Information -MessageData "Release dependency claim and remove final file: $($release.Entry.Destination)"
-        }
-        else {
-            $owners = @($release.RemainingClaims.Configuration | Sort-Object -Unique) -join ', '
-            Write-Information -MessageData "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))"
-        }
-    }
-    foreach ($exclusion in $Plan.ExclusionOutcomes) {
-        $message = switch ($exclusion.Outcome) {
-            'Add' { "Add Git exclusion: $($exclusion.Pattern) -> $($Plan.ExcludePath)" }
-            'Existing' { "Git exclusion already exists: $($exclusion.Pattern) -> $($Plan.ExcludePath)" }
-            'Covered' { "Git exclusion already covered: $($exclusion.Pattern)" }
-        }
-        Write-Information -MessageData $message
-    }
-    $originChanged = $false
-    if ($null -ne $Plan.Receipt) {
-        $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $Plan.ConfigurationRoot
-        $originChanged = $Plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
-            $Plan.Receipt.ConfigurationRoot.Path -cne $origin.path
-        if ($originChanged) {
-            Write-Information -MessageData "Record configuration root in receipt: $($origin.path)"
-        }
-    }
-    $hasChanges = @($Plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
-        $Plan.DependencyReleases.Count -gt 0 -or $Plan.ExcludeChanged -or
-        $null -eq $Plan.Receipt -or $originChanged
-    if (-not $hasChanges) {
-        Assert-TransactionIgnored $Plan
-        Write-ConfigurationSummary -Plan $Plan -Planned ([bool]$WhatIfPreference)
-        return
-    }
-    if (-not $PSCmdlet.ShouldProcess($Plan.ProjectRoot, "Install configuration $($Plan.Configuration)")) {
-        Write-ConfigurationSummary -Plan $Plan -Planned $true
-        return
-    }
-
     $journal = [Collections.Generic.List[object]]::new()
     try {
         Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot
@@ -967,7 +865,6 @@ function Invoke-ConfigurationPlan {
             Write-Warning "Installation committed, but released dependency cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
         }
     }
-    Write-ConfigurationSummary -Plan $Plan -Planned $false
 }
 
 function Assert-UninstallObject {
@@ -1035,6 +932,7 @@ function Get-OtherWorktreeExcludePattern {
 }
 
 
-Export-ModuleMember -Function Invoke-ConfigurationPlan,
+Export-ModuleMember -Function Invoke-ConfigurationTransaction, Assert-ConfigurationPlanContract,
+    Assert-TransactionIgnored,
     Invoke-TransactionCheckpoint, Read-TransactionStream, Assert-TransactionFile,
     Undo-TransactionRecord, Assert-UninstallObject, Get-OtherWorktreeExcludePattern
