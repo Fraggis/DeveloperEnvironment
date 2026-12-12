@@ -1,6 +1,6 @@
 # Development and testing
 
-The module manifest and root module are at the repository root. Implementation modules remain under `Modules`; `Scripts\InstallerSafety.ps1` is an internal runtime dependency. Tests and documentation are in `Tests` and `Docs`. The public module name is `DeveloperEnvironment`; there are no forwarding command scripts.
+The module manifest and root module are at the repository root. Public commands are defined separately under `Public`; implementation modules remain under `Modules`, and `Scripts\InstallerSafety.ps1` is an internal runtime dependency. The root module imports the implementation modules, dot-sources the public command files, registers argument completers, and exports the public API. Tests and documentation are in `Tests` and `Docs`. The public module name is `DeveloperEnvironment`; there are no forwarding command scripts.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ Test-ModuleManifest '<output-directory>\DeveloperEnvironment\DeveloperEnvironmen
 Import-Module '<output-directory>\DeveloperEnvironment\DeveloperEnvironment.psd1' -Force
 ```
 
-The stage includes the manifest, root module, required implementation modules, the internal safety helper, README, and user-facing documentation. It excludes forwarding scripts, tests, fixtures, Git metadata, the build script, and development-only documentation. The illustrative `Example.Configurations` collection is available in the repository but excluded from the installed package: it is not required for module operation and is intended to be copied and adapted separately. The module packaging tests assert the complete staged file list and exercise the exported module commands from the staged path. Do not publish the package as part of this workflow.
+The stage includes the manifest, root module, public command files, required implementation modules, the internal safety helper, README, and user-facing documentation. It excludes forwarding scripts, tests, fixtures, Git metadata, the build script, and development-only documentation. The illustrative `Example.Configurations` collection is available in the repository but excluded from the installed package: it is not required for module operation and is intended to be copied and adapted separately. The module packaging tests assert the complete staged file list and exercise the exported module commands from the staged path. Do not publish the package as part of this workflow.
 
 ## Static validation
 
@@ -72,7 +72,7 @@ suppressions to hide them.
 Other intentional patterns have function-local analyzer suppressions with
 justifications:
 
-- Public wrappers delegate `ShouldProcess` to their transaction executors and
+- Public commands delegate `ShouldProcess` to their transaction executors and
   forward explicitly bound `WhatIf` and `Confirm`. Adding wrapper checks would
   double-prompt or alter validation and no-op behavior.
 - `New-ConfigurationPlan` constructs an in-memory plan without writing files.

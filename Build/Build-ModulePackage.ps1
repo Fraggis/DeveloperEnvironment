@@ -48,7 +48,7 @@ foreach ($file in @('DeveloperEnvironment.psd1', 'DeveloperEnvironment.psm1', 'R
     Copy-Item -LiteralPath (Join-Path $repositoryRoot $file) -Destination $moduleDirectory
 }
 
-foreach ($directory in @('Modules', 'Scripts')) {
+foreach ($directory in @('Modules', 'Public', 'Scripts')) {
     $destination = Join-Path $moduleDirectory $directory
     $null = New-Item -ItemType Directory -Path $destination
     Get-ChildItem -LiteralPath (Join-Path $repositoryRoot $directory) -File |
