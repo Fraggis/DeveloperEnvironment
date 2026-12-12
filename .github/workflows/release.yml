@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Install PowerShell 7.7.1
+        uses: PSModule/install-powershell@v1
+        with:
+          Version: 7.7.1
+
+      - name: Validate tag and manifest version
+        id: version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+              throw 'Release tags must use canonical vMAJOR.MINOR.PATCH syntax.'
+          }
+          $version = $env:RELEASE_TAG.Substring(1)
+          $manifest = Import-PowerShellDataFile .\DeveloperEnvironment.psd1
+          if ($manifest.ModuleVersion -cne $version) { throw 'Tag and manifest versions differ.' }
+          $tagType = git cat-file -t "refs/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0 -or $tagType -ne 'tag') { throw 'An annotated tag is required.' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install verification modules
+        shell: pwsh
+        run: |
+          if ($PSVersionTable.PSVersion -lt [version]'7.7.1') {
+              throw "PowerShell 7.7.1 or later is required; found $($PSVersionTable.PSVersion)."
+          }
+          Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -Force -ErrorAction Stop
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -ErrorAction Stop
+
+      - name: Verify source and build ZIP
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outputDirectory = Join-Path $env:RUNNER_TEMP 'developer-environment-package'
+          $moduleDirectory = & .\Build\Test-Release.ps1 -OutputDirectory $outputDirectory
+          $zip = Join-Path $env:RUNNER_TEMP "DeveloperEnvironment-$env:RELEASE_VERSION.zip"
+          Compress-Archive -LiteralPath $moduleDirectory -DestinationPath $zip
+          $extracted = Join-Path $env:RUNNER_TEMP 'release-zip-verification'
+          Expand-Archive -LiteralPath $zip -DestinationPath $extracted
+          $expected = @(Get-ChildItem $moduleDirectory -File -Recurse | ForEach-Object {
+              [IO.Path]::GetRelativePath($moduleDirectory, $_.FullName) + ':' + (Get-FileHash $_.FullName).Hash
+          } | Sort-Object)
+          $extractedModule = Join-Path $extracted 'DeveloperEnvironment'
+          $actual = @(Get-ChildItem $extractedModule -File -Recurse | ForEach-Object {
+              [IO.Path]::GetRelativePath($extractedModule, $_.FullName) + ':' + (Get-FileHash $_.FullName).Hash
+          } | Sort-Object)
+          if (Compare-Object $expected $actual) { throw 'ZIP contents differ from the curated package.' }
+          Test-ModuleManifest (Join-Path $extractedModule 'DeveloperEnvironment.psd1') -ErrorAction Stop | Out-Null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: ${{ runner.temp }}\DeveloperEnvironment-${{ steps.version.outputs.version }}.zip
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: package
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          gh release create "$RELEASE_TAG" "package/DeveloperEnvironment-$RELEASE_VERSION.zip" \
+            --verify-tag --generate-notes --title "DeveloperEnvironment $RELEASE_VERSION"

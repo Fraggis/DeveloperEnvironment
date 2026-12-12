@@ -44,7 +44,8 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
     It 'validates the manifest and imports by module name from an unrelated directory' {
         $manifest = Test-ModuleManifest -Path $script:manifestPath -ErrorAction Stop
         $manifest.Name | Should -BeExactly 'DeveloperEnvironment'
-        $manifest.Version | Should -Be ([version]'1.0.0')
+        $manifest.Version | Should -Be ([version](Import-PowerShellDataFile -LiteralPath (
+                    Join-Path $script:sourceRoot 'DeveloperEnvironment.psd1')).ModuleVersion)
         $manifest.PowerShellVersion | Should -Be ([version]'7.7.1')
         $manifest.PrivateData.PSData.LicenseUri |
             Should -BeExactly 'https://github.com/Fraggis/DeveloperEnvironment/blob/main/LICENSE'

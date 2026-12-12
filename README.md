@@ -22,6 +22,13 @@ DeveloperEnvironment manages the files declared by your configurations. It does 
 
 Make the `DeveloperEnvironment` module directory available beneath a directory listed in `$env:PSModulePath`. For a repository checkout, the checkout itself is the module directory. For a curated local package, see [Development and packaging](Docs/Development.md).
 
+Published packages are available as versioned `DeveloperEnvironment-<version>.zip`
+assets on [GitHub Releases](https://github.com/Fraggis/DeveloperEnvironment/releases).
+Extract the ZIP and place its top-level `DeveloperEnvironment` directory beneath
+a directory in `$env:PSModulePath`. Use the release asset, not the source archive.
+See [release preparation and package verification](Docs/Development.md#prepare-and-publish-a-release)
+for maintainer commands, prerequisites, and verification examples.
+
 Import the module by name, independently of your current working directory:
 
 ```powershell
