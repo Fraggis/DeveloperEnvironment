@@ -11,6 +11,35 @@ function Get-SyncHash {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
+function Get-SyncContentSnapshot {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes,
+        [string]$Identity,
+        [string]$Baseline,
+        [string]$IdentityPath
+    )
+
+    # Callers validate paths and object types; identity timing differs between file roles.
+    $hash = Get-SyncHash -Bytes $Bytes
+    if ($IdentityPath) { $Identity = Get-ReceiptObjectIdentity -Path $IdentityPath }
+    return [pscustomobject]@{
+        Bytes = $Bytes
+        Hash = $hash
+        Identity = $Identity
+        Baseline = $Baseline
+    }
+}
+
+function Get-SyncContentRelationship {
+    param([string]$SourceHash, [string]$DestinationHash, [string]$Baseline)
+
+    return [pscustomobject]@{
+        SourceMatchesBaseline = $SourceHash -ceq $Baseline
+        DestinationMatchesBaseline = $DestinationHash -ceq $Baseline
+        SourceMatchesDestination = $SourceHash -ceq $DestinationHash
+    }
+}
+
 function Get-SyncSourcePathState {
     param([Parameter(Mandatory)][string]$PackageRoot, [Parameter(Mandatory)][string]$Path)
 
@@ -301,22 +330,26 @@ function Get-ConfigurationSyncPlan {
 
         $entry.ProjectBytes = [IO.File]::ReadAllBytes($projectFile)
         $entry.SourceBytes = [IO.File]::ReadAllBytes($file.SourcePath)
-        $entry.ProjectHash = Get-SyncHash $entry.ProjectBytes
-        $entry.SourceHash = Get-SyncHash $entry.SourceBytes
-        $entry.SourceIdentity = Get-ReceiptObjectIdentity -Path $file.SourcePath
-        $baseline = $receiptEntry.State
-        if ($entry.SourceHash -ceq $baseline -and $entry.ProjectHash -ceq $baseline) {
+        $projectSnapshot = Get-SyncContentSnapshot -Bytes $entry.ProjectBytes `
+            -Identity $entry.ProjectIdentity -Baseline $receiptEntry.State
+        $entry.ProjectHash = $projectSnapshot.Hash
+        $sourceSnapshot = Get-SyncContentSnapshot -Bytes $entry.SourceBytes -IdentityPath $file.SourcePath
+        $entry.SourceHash = $sourceSnapshot.Hash
+        $entry.SourceIdentity = $sourceSnapshot.Identity
+        $relationship = Get-SyncContentRelationship -SourceHash $sourceSnapshot.Hash `
+            -DestinationHash $projectSnapshot.Hash -Baseline $projectSnapshot.Baseline
+        if ($relationship.SourceMatchesBaseline -and $relationship.DestinationMatchesBaseline) {
             $entry.Action = 'Unchanged'
         }
-        elseif ($entry.SourceHash -cne $baseline -and $entry.ProjectHash -ceq $baseline) {
+        elseif (-not $relationship.SourceMatchesBaseline -and $relationship.DestinationMatchesBaseline) {
             $entry.Action = 'ToProject'
             $entry.PlannedHash = $entry.SourceHash
         }
-        elseif ($entry.SourceHash -ceq $baseline -and $entry.ProjectHash -cne $baseline) {
+        elseif ($relationship.SourceMatchesBaseline -and -not $relationship.DestinationMatchesBaseline) {
             $entry.Action = 'ToSource'
             $entry.PlannedHash = $entry.ProjectHash
         }
-        elseif ($entry.SourceHash -ceq $entry.ProjectHash) {
+        elseif ($relationship.SourceMatchesDestination) {
             $entry.Action = 'Unchanged'
             $entry.BaselineAdvance = $true
             $entry.PlannedHash = $entry.SourceHash
@@ -750,6 +783,16 @@ function Undo-SyncReplacement {
     }
 }
 
+function Get-SyncReceiptEntryValue {
+    param($ReceiptEntry, $Entry)
+
+    $state = if ($null -ne $Entry) { $Entry.PlannedHash } else { $ReceiptEntry.State }
+    $identity = if ($null -ne $Entry) {
+        Get-ReceiptObjectIdentity -Path $Entry.ProjectPath
+    } else { $ReceiptEntry.Identity }
+    return [pscustomobject]@{ State = $state; Identity = $identity }
+}
+
 function Get-UpdatedSyncReceiptContent {
     param($Plan, [Collections.Generic.List[object]]$ChangedEntries)
 
@@ -759,15 +802,12 @@ function Get-UpdatedSyncReceiptContent {
         $entry = if ($changed.ContainsKey($receiptEntry.Destination)) {
             $changed[$receiptEntry.Destination]
         } else { $null }
-        $state = if ($null -ne $entry) { $entry.PlannedHash } else { $receiptEntry.State }
-        $identity = if ($null -ne $entry) {
-            Get-ReceiptObjectIdentity -Path $entry.ProjectPath
-        } else { $receiptEntry.Identity }
+        $values = Get-SyncReceiptEntryValue -ReceiptEntry $receiptEntry -Entry $entry
         $fileData = [ordered]@{
             destination = $receiptEntry.Destination
             type = $receiptEntry.Type
-            state = $state
-            identity = $identity
+            state = $values.State
+            identity = $values.Identity
         }
         $fileData.provenance = @($receiptEntry.Provenance | ForEach-Object {
             [ordered]@{
@@ -803,13 +843,12 @@ function Get-UpdatedSharedSyncReceiptContent {
         $entry = if ($changed.ContainsKey($receiptEntry.Destination)) {
             $changed[$receiptEntry.Destination]
         } else { $null }
+        $values = Get-SyncReceiptEntryValue -ReceiptEntry $receiptEntry -Entry $entry
         [ordered]@{
             destination = $receiptEntry.Destination
             type = $receiptEntry.Type
-            state = if ($null -ne $entry) { $entry.PlannedHash } else { $receiptEntry.State }
-            identity = if ($null -ne $entry) {
-                Get-ReceiptObjectIdentity -Path $entry.ProjectPath
-            } else { $receiptEntry.Identity }
+            state = $values.State
+            identity = $values.Identity
             provenance = @($receiptEntry.Provenance | Where-Object {
                 $null -ne $_.ProviderPackage
             } | ForEach-Object {
@@ -1537,7 +1576,9 @@ function Get-ConfigurationGlobalSyncPlan {
                 continue
             }
             $physical.Bytes = [IO.File]::ReadAllBytes($physical.Path)
-            $physical.Hash = Get-SyncHash $physical.Bytes
+            $snapshot = Get-SyncContentSnapshot -Bytes $physical.Bytes `
+                -Identity $physical.Identity -Baseline $physical.Baseline
+            $physical.Hash = $snapshot.Hash
             $physical.Valid = $true
             if (-not $identityOwners.ContainsKey($physical.Identity)) {
                 $identityOwners.Add($physical.Identity, [Collections.Generic.List[object]]::new())
@@ -1563,8 +1604,9 @@ function Get-ConfigurationGlobalSyncPlan {
                 continue
             }
             $group.Bytes = [IO.File]::ReadAllBytes($group.SourcePath)
-            $group.Hash = Get-SyncHash $group.Bytes
-            $group.Identity = Get-ReceiptObjectIdentity -Path $group.SourcePath
+            $snapshot = Get-SyncContentSnapshot -Bytes $group.Bytes -IdentityPath $group.SourcePath
+            $group.Hash = $snapshot.Hash
+            $group.Identity = $snapshot.Identity
             $group.VirtualBytes = $group.Bytes
             $group.VirtualHash = $group.Hash
             $group.Valid = $true
@@ -1634,8 +1676,10 @@ function Get-ConfigurationGlobalSyncPlan {
             $contributors = [Collections.Generic.List[object]]::new()
             $independent = [Collections.Generic.List[object]]::new()
             foreach ($member in $members) {
-                if ($member.Hash -ceq $member.VirtualBaseline -or $member.Hash -ceq $group.Hash) { continue }
-                if ($group.Hash -ceq $member.VirtualBaseline) { $contributors.Add($member) }
+                $relationship = Get-SyncContentRelationship -SourceHash $group.Hash `
+                    -DestinationHash $member.Hash -Baseline $member.VirtualBaseline
+                if ($relationship.DestinationMatchesBaseline -or $relationship.SourceMatchesDestination) { continue }
+                if ($relationship.SourceMatchesBaseline) { $contributors.Add($member) }
                 else { $independent.Add($member) }
             }
             $proposals = @($contributors | ForEach-Object { $_.Hash } | Sort-Object -Unique)
@@ -1726,24 +1770,28 @@ function Get-ConfigurationGlobalSyncPlan {
             $distribution.Add($entry)
             if (-not (& $testPhysicalUsable $physical)) { continue }
             $sourceHashes = @($sourceGroups | ForEach-Object { $_.VirtualHash } | Sort-Object -Unique)
+            if ($sourceHashes.Count -eq 1) {
+                $relationship = Get-SyncContentRelationship -SourceHash $sourceHashes[0] `
+                    -DestinationHash $physical.Hash -Baseline $physical.VirtualBaseline
+            }
             if ($sourceHashes.Count -gt 1) {
                 $entry.Outcome = 'Conflict'
                 Add-GlobalSyncConflict -Conflicts $conflicts -Kind 'SharedProviderDivergence' -Groups $sourceGroups `
                     -Physicals @($physical) `
                     -Message "Destination '$($physical.Destination)' in project '$($physical.ProjectRoot)' is provided by several provider sources with different contents; none is selected."
             }
-            elseif ($physical.Hash -ceq $sourceHashes[0]) {
+            elseif ($relationship.SourceMatchesDestination) {
                 $entry.Outcome = 'AlreadyCurrent'
                 $physical.VirtualBaseline = $physical.Hash
             }
-            elseif ($physical.Hash -ceq $physical.VirtualBaseline) {
+            elseif ($relationship.DestinationMatchesBaseline) {
                 $entry.Outcome = 'Planned'
                 $entry.UpdateProposed = $true
                 $physical.Write = $true
                 $physical.NewBytes = $sourceGroups[0].VirtualBytes
                 $physical.VirtualBaseline = $sourceHashes[0]
             }
-            elseif ($sourceHashes[0] -ceq $physical.VirtualBaseline) {
+            elseif ($relationship.SourceMatchesBaseline) {
                 $entry.Outcome = 'LocallyModified'
                 $entry.Message = 'The destination changed since its baseline while its source did not; the local change is preserved and nothing is distributed to it. Collect it with -Direction ToSource or All.'
             }

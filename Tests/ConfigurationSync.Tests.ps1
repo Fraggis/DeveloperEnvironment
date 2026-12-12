@@ -188,6 +188,48 @@ Describe 'Bidirectional configuration synchronization' {
         [IO.File]::ReadAllText($projectFile) | Should -BeExactly "baseline:$relative"
     }
 
+    It 'plans the <Case> relationship without changing files or the receipt' -ForEach @(
+        @{ Case = 'unchanged'; SourceText = 'baseline'; ProjectText = 'baseline'; Action = 'Unchanged'; Advance = $false }
+        @{ Case = 'source-only'; SourceText = 'source'; ProjectText = 'baseline'; Action = 'ToProject'; Advance = $false }
+        @{ Case = 'project-only'; SourceText = 'baseline'; ProjectText = 'project'; Action = 'ToSource'; Advance = $false }
+        @{ Case = 'identical edits'; SourceText = 'same'; ProjectText = 'same'; Action = 'Unchanged'; Advance = $true }
+        @{ Case = 'divergent edits'; SourceText = 'source'; ProjectText = 'project'; Action = 'Conflict'; Advance = $false }
+    ) {
+        $baseline = "baseline:$relative"
+        $sourceContent = if ($SourceText -eq 'baseline') { $baseline } else { $SourceText }
+        $projectContent = if ($ProjectText -eq 'baseline') { $baseline } else { $ProjectText }
+        [IO.File]::WriteAllText($source, $sourceContent)
+        [IO.File]::WriteAllText($projectFile, $projectContent)
+        $receiptBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $plan = Get-ConfigurationSyncPlan -ProjectPath $fixture.Project `
+            -ConfigurationRoot $fixture.ConfigurationRoot -Configuration Example
+        $entry = @($plan.Entries)[0]
+        $entry.Action | Should -BeExactly $Action
+        $entry.BaselineAdvance | Should -Be $Advance
+        $entry.SourceHash | Should -BeExactly (Get-FileHash $source -Algorithm SHA256).Hash.ToLowerInvariant()
+        $entry.ProjectHash | Should -BeExactly (Get-FileHash $projectFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        $entry.SourceIdentity | Should -BeExactly (Get-ReceiptObjectIdentity -Path $source)
+        $entry.ProjectIdentity | Should -BeExactly (Get-ReceiptObjectIdentity -Path $projectFile)
+        if ($Action -eq 'Conflict') { $entry.Reason | Should -Match 'Both copies changed differently' }
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $receiptBefore
+        [IO.File]::ReadAllText($source) | Should -BeExactly $sourceContent
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly $projectContent
+    }
+
+    It 'emits the receipt replacement record only after executing a project update' {
+        $unchanged = @(& $syncScript -ProjectPath $fixture.Project -Configuration Example -Confirm:$false 6>$null)
+        $unchanged.Count | Should -Be 0
+        [IO.File]::WriteAllText($source, 'source update')
+        $preview = @(& $syncScript -ProjectPath $fixture.Project -Configuration Example -WhatIf 6>$null)
+        $preview.Count | Should -Be 0
+        $output = @(& $syncScript -ProjectPath $fixture.Project -Configuration Example -Confirm:$false 6>$null)
+        $output.Count | Should -Be 1
+        $output[0].Path | Should -BeExactly $receiptPath
+        $output[0].OriginalIdentity | Should -Not -BeNullOrEmpty
+        $output[0].InstalledIdentity | Should -BeExactly (Get-ReceiptObjectIdentity -Path $receiptPath)
+        Test-Path -LiteralPath $output[0].BackupPath | Should -BeFalse
+    }
+
     It 'reports unchanged files only through the verbose stream' {
         $report = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
             -Configuration Example -WhatIf 6>&1 | Out-String

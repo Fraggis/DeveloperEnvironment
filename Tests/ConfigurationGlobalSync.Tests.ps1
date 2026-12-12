@@ -1192,6 +1192,25 @@ Describe 'Global configuration synchronization' {
             $script:baselineHash = Get-TextHash 'baseline settings'
         }
 
+        It 'plans a local edit according to the <Direction> policy without mutation' -ForEach @(
+            @{ Direction = 'ToSource'; SourceWrites = 1; DestinationWrites = 0; Baselines = 1; Outcome = $null }
+            @{ Direction = 'ToDestinations'; SourceWrites = 0; DestinationWrites = 0; Baselines = 0; Outcome = 'LocallyModified' }
+            @{ Direction = 'All'; SourceWrites = 1; DestinationWrites = 2; Baselines = 3; Outcome = 'AlreadyCurrent' }
+        ) {
+            Write-Text (Join-Path $one $settingsDestination) 'local edit'
+            $before = Get-GlobalState
+            $plan = Get-ConfigurationGlobalSyncPlan -ProjectSearchPath $projectsRoot `
+                -ConfigurationRoot $packageRoot -Direction $Direction
+            $plan.Result.Conflicts.Count | Should -Be 0
+            $plan.SourceWrites.Count | Should -Be $SourceWrites
+            $plan.DestinationWrites.Count | Should -Be $DestinationWrites
+            $plan.BaselineChanges.Count | Should -Be $Baselines
+            if ($null -ne $Outcome) {
+                ($plan.Result.Distribution | Where-Object ProjectRoot -eq $one).Outcome | Should -BeExactly $Outcome
+            }
+            Get-GlobalState | Should -BeExactly $before
+        }
+
         It 'repeats ToSource and ToDestinations idempotently and detects a new edit between them' {
             Write-Text (Join-Path $one $settingsDestination) 'collected'
             (Invoke-GlobalSync).Status | Should -BeExactly 'Completed'
