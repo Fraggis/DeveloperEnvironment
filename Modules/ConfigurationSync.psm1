@@ -1710,12 +1710,22 @@ function Get-ConfigurationGlobalSyncPlan {
             }
             $entry.Destinations = @($members | ForEach-Object {
                 $reference = ConvertTo-GlobalSyncDestinationReference $_
-                $reference | Add-Member -NotePropertyName Modified -NotePropertyValue ($_.Hash -cne $_.VirtualBaseline)
+                $relationship = Get-SyncContentRelationship -SourceHash $group.Hash `
+                    -DestinationHash $_.Hash -Baseline $_.VirtualBaseline
+                $matchesProposedSource = $false
+                if ($entry.SourceUpdateProposed) {
+                    $proposedRelationship = Get-SyncContentRelationship -SourceHash $group.VirtualHash `
+                        -DestinationHash $_.Hash -Baseline $_.VirtualBaseline
+                    $matchesProposedSource = $proposedRelationship.SourceMatchesDestination
+                }
+                $reference | Add-Member -NotePropertyName Modified `
+                    -NotePropertyValue (-not $relationship.DestinationMatchesBaseline)
                 $reference | Add-Member -NotePropertyName Contributed `
                     -NotePropertyValue ($entry.SourceUpdateProposed -and $contributors.Contains($_))
-                $reference | Add-Member -NotePropertyName MatchesSource -NotePropertyValue ($_.Hash -ceq $group.Hash)
+                $reference | Add-Member -NotePropertyName MatchesSource `
+                    -NotePropertyValue $relationship.SourceMatchesDestination
                 $reference | Add-Member -NotePropertyName MatchesProposedSource `
-                    -NotePropertyValue ($entry.SourceUpdateProposed -and $_.Hash -ceq $group.VirtualHash)
+                    -NotePropertyValue $matchesProposedSource
                 $reference
             })
         }
