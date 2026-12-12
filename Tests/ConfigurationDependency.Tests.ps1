@@ -7,6 +7,7 @@ Describe 'Manifest-declared configuration dependencies' {
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationExecution.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationReceipt.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
 
@@ -97,13 +98,13 @@ Describe 'Manifest-declared configuration dependencies' {
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
 
-        Invoke-ConfigurationUninstall -ProjectPath $repo -Configuration LLVM -Confirm:$false
+        Uninstall-DEConfiguration -ProjectPath $repo -Configuration LLVM -Confirm:$false
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo OpenSource) | Should -BeTrue
 
-        Invoke-ConfigurationUninstall -ProjectPath $repo -Configuration OpenSource -Confirm:$false
+        Uninstall-DEConfiguration -ProjectPath $repo -Configuration OpenSource -Confirm:$false
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
-        Invoke-ConfigurationUninstall -ProjectPath $repo -Configuration Clang -Confirm:$false
+        Uninstall-DEConfiguration -ProjectPath $repo -Configuration Clang -Confirm:$false
         Test-Path -LiteralPath $sharedPath | Should -BeFalse
     }
 
@@ -114,7 +115,7 @@ Describe 'Manifest-declared configuration dependencies' {
         [IO.File]::WriteAllText($sharedPath, 'modified by user')
         $before = Get-Snapshot $repo
 
-        { Invoke-ConfigurationUninstall -ProjectPath $repo -Configuration LLVM -Confirm:$false } |
+        { Uninstall-DEConfiguration -ProjectPath $repo -Configuration LLVM -Confirm:$false } |
             Should -Throw '*has changed*'
         Get-Snapshot $repo | Should -BeExactly $before
         (Get-ConfigurationReceiptCatalog $repo).Count | Should -Be 2

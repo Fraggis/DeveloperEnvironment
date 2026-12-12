@@ -157,11 +157,11 @@ Describe 'Configuration uninstall' {
         & $script:installScript -ProjectPath $repo -ConfigurationRoot $packageRoot `
             -Configuration Example -Confirm:$false *>&1 | Out-Null
         $before = Get-Snapshot $repo
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {}
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {
             throw 'injected link rollback failure'
         } -ParameterFilter { $Phase -eq 'BeforeUninstallReceipt' }
-        { Invoke-ConfigurationUninstall -ProjectPath $repo -Configuration Example -Confirm:$false } |
+        { & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false } |
             Should -Throw '*injected link rollback failure*'
         Get-Snapshot $repo | Should -BeExactly $before
         Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt $receiptPath) -ProjectRoot $repo
@@ -169,11 +169,11 @@ Describe 'Configuration uninstall' {
 
     It 'rolls back files and directory identities when a later step fails' {
         $before = Get-Snapshot $repo
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {}
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {
             throw 'injected uninstall failure'
         } -ParameterFilter { $Phase -eq 'BeforeUninstallReceipt' }
-        { Invoke-ConfigurationUninstall -ProjectPath $repo -Configuration Example -Confirm:$false } |
+        { & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false } |
             Should -Throw '*injected uninstall failure*'
         Get-Snapshot $repo | Should -BeExactly $before
         $receipt = Read-ConfigurationReceipt -Path $receiptPath -Configuration Example
@@ -184,14 +184,53 @@ Describe 'Configuration uninstall' {
 
     It 'rolls back when a later file move fails' {
         $before = Get-Snapshot $repo
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {}
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {
             throw 'injected file move failure'
         } -ParameterFilter { $Phase -eq 'AfterUninstallMove' }
-        { Invoke-ConfigurationUninstall -ProjectPath $repo -Configuration Example -Confirm:$false } |
+        { & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false } |
             Should -Throw '*injected file move failure*'
         Get-Snapshot $repo | Should -BeExactly $before
         Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt $receiptPath) -ProjectRoot $repo
+    }
+
+    It 'reports an uninstall failure and preserves recovery data when rollback fails' {
+        $identity = Get-ReceiptObjectIdentity -Path $one
+        $excludePath = Get-TestExclude $repo
+        $excludeBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath))
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {}
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {
+            throw 'injected uninstall failure'
+        } -ParameterFilter { $Phase -eq 'AfterUninstallMove' -and $Path -eq $one }
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+            throw 'injected rollback failure'
+        } -ParameterFilter { $Phase -eq 'BeforeRollback' -and $Path -eq $one }
+
+        $caught = $null
+        try { & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false 6>$null }
+        catch { $caught = $_ }
+
+        $caught | Should -Not -BeNullOrEmpty
+        $caught.Exception.Message | Should -Match 'Uninstall failed: injected uninstall failure'
+        $caught.Exception.Message | Should -Match 'Rollback failed:'
+        $caught.Exception.Message | Should -Match ([regex]::Escape($one))
+        $caught.Exception.Message | Should -Match 'injected rollback failure'
+        Should -Invoke -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint -Times 1 -Exactly `
+            -ParameterFilter { $Phase -eq 'AfterUninstallMove' -and $Path -eq $one }
+        Should -Invoke -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint -Times 1 -Exactly `
+            -ParameterFilter { $Phase -eq 'BeforeRollback' -and $Path -eq $one }
+        Test-Path -LiteralPath $one | Should -BeFalse
+        [IO.File]::ReadAllText($two) | Should -BeExactly 'two'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) |
+            Should -BeExactly ([Convert]::ToBase64String($receiptBytes))
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath)) | Should -BeExactly $excludeBefore
+        $stages = @(Get-ChildItem -LiteralPath $repo -Directory -Force -Filter '.developer-environment-uninstall-*')
+        $stages.Count | Should -Be 1
+        $backups = @(Get-ChildItem -LiteralPath $stages[0].FullName -File -Force)
+        $backups.Count | Should -Be 1
+        [IO.File]::ReadAllText($backups[0].FullName) | Should -BeExactly 'one'
+        Get-ReceiptObjectIdentity -Path $backups[0].FullName | Should -BeExactly $identity
     }
 
     It 'requires an existing receipt' {
@@ -199,6 +238,14 @@ Describe 'Configuration uninstall' {
         { & $script:uninstallScript -ProjectPath $repo -Configuration Example -Confirm:$false } |
             Should -Throw '*Expected one receipt*'
         Test-Path -LiteralPath $one | Should -BeTrue
+    }
+
+    It 'rejects an explicitly blank configuration without changing the installation' {
+        $before = Get-Snapshot $repo
+        { & $script:uninstallScript -ProjectPath $repo -Configuration ' ' -Confirm:$false } |
+            Should -Throw '*Configuration name must not be blank*'
+        Get-Snapshot $repo | Should -BeExactly $before
+        Test-Path -LiteralPath $receiptPath | Should -BeTrue
     }
 
     It 'does not modify files or receipt for WhatIf' {
@@ -211,6 +258,46 @@ Describe 'Configuration uninstall' {
             Should -BeExactly ([Convert]::ToBase64String($receiptBytes))
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath)) |
             Should -BeExactly ([Convert]::ToBase64String($excludeBytes))
+    }
+
+    It 'honors explicitly disabled WhatIf and Confirm over caller preferences' {
+        $oldWhatIf = $WhatIfPreference
+        $oldConfirm = $ConfirmPreference
+        try {
+            $WhatIfPreference = $true
+            $ConfirmPreference = 'High'
+            & $script:uninstallScript -ProjectPath $repo -Configuration Example `
+                -WhatIf:$false -Confirm:$false 6>$null
+        }
+        finally {
+            $WhatIfPreference = $oldWhatIf
+            $ConfirmPreference = $oldConfirm
+        }
+        Test-Path -LiteralPath $one | Should -BeFalse
+        Test-Path -LiteralPath $receiptPath | Should -BeFalse
+    }
+
+    It 'reports to the information stream without success output, including with Verbose enabled' {
+        $records = @(& $script:uninstallScript -ProjectPath $repo -Configuration Example `
+            -Confirm:$false -Verbose -InformationAction SilentlyContinue 6>&1 4>&1)
+        @($records | Where-Object { $_ -is [Management.Automation.InformationRecord] } |
+            ForEach-Object MessageData) -join "`n" | Should -Match 'Uninstall completed successfully'
+        @($records | Where-Object {
+            $_ -isnot [Management.Automation.InformationRecord] -and
+            $_ -isnot [Management.Automation.VerboseRecord]
+        }).Count | Should -Be 0
+        Test-Path -LiteralPath $receiptPath | Should -BeFalse
+    }
+
+    It 'reports post-commit cleanup failures as warnings without undoing the uninstall' {
+        Mock -ModuleName DeveloperEnvironment Undo-TransactionRecord { throw 'injected staging cleanup failure' }
+        $warnings = @()
+        $output = @(& $script:uninstallScript -ProjectPath $repo -Configuration Example `
+            -Confirm:$false -WarningAction SilentlyContinue -WarningVariable warnings 6>$null)
+        $output.Count | Should -Be 0
+        ($warnings -join "`n") | Should -Match 'Uninstall committed.*injected staging cleanup failure'
+        Test-Path -LiteralPath $one | Should -BeFalse
+        Test-Path -LiteralPath $receiptPath | Should -BeFalse
     }
 
     It 'removes duplicate owned exclude blocks but preserves unrelated user entries' {
@@ -261,8 +348,8 @@ Describe 'Configuration uninstall' {
     It 'restores the exclude file when uninstall fails after destination moves' {
         $excludePath = Get-TestExclude $repo
         $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath))
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
-        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {}
+        Mock -ModuleName DeveloperEnvironment Invoke-TransactionCheckpoint {
             throw 'injected exclude cleanup failure'
         } -ParameterFilter { $Phase -eq 'AfterUninstallExclude' }
 
@@ -292,7 +379,8 @@ Describe 'Configuration uninstall' {
         @(Get-ConfigurationReceiptCatalog -ProjectRoot $repo) | Should -BeNullOrEmpty
         [IO.File]::ReadAllText($excludePath) | Should -Not -Match 'DeveloperEnvironment managed exclusion'
         $afterFirstUninstall = [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath))
-        & $script:uninstallScript -ProjectPath $repo -Confirm:$false *>&1 | Out-Null
+        $noOp = @(& $script:uninstallScript -ProjectPath $repo -Confirm:$false 6>&1)
+        ($noOp | ForEach-Object MessageData) -join "`n" | Should -Match 'nothing to uninstall'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($excludePath)) |
             Should -BeExactly $afterFirstUninstall
     }

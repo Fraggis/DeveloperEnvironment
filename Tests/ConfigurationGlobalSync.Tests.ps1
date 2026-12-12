@@ -726,9 +726,9 @@ Describe 'Global configuration synchronization' {
             Get-ReceiptState $one LLVM $policyDestination | Should -BeExactly $newHash
             @(Get-ConfigurationReceiptCatalog $one).Count | Should -Be 3
 
-            Invoke-ConfigurationUninstall -ProjectPath $one -Configuration LLVM -Confirm:$false 6>$null
+            DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $one -Configuration LLVM -Confirm:$false 6>$null
             Test-Path -LiteralPath $sharedPath | Should -BeTrue
-            Invoke-ConfigurationUninstall -ProjectPath $one -Configuration OpenSource -Confirm:$false 6>$null
+            DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $one -Configuration OpenSource -Confirm:$false 6>$null
             Test-Path -LiteralPath $sharedPath | Should -BeFalse
         }
     }

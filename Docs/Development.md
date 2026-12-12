@@ -72,7 +72,7 @@ suppressions to hide them.
 Other intentional patterns have function-local analyzer suppressions with
 justifications:
 
-- Public commands delegate `ShouldProcess` to their transaction executors and
+- Install and Sync delegate `ShouldProcess` to their transaction executors and
   forward explicitly bound `WhatIf` and `Confirm`. Adding wrapper checks would
   double-prompt or alter validation and no-op behavior.
 - `New-ConfigurationPlan` constructs an in-memory plan without writing files.

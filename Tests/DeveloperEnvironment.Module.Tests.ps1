@@ -134,6 +134,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             Should -BeNullOrEmpty
         Get-Command Invoke-ConfigurationGlobalSync -Module DeveloperEnvironment -ErrorAction SilentlyContinue |
             Should -BeNullOrEmpty
+        Get-Command Invoke-ConfigurationUninstall -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         $approvedVerbs = @(Get-Verb | Select-Object -ExpandProperty Verb)
         foreach ($commandName in $script:expectedCommands) {
             $verb = $commandName.Split('-', 2)[0]
@@ -158,6 +159,39 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         { Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<root>' `
                 -Configuration Example -ProjectSearchPath '<search>' } |
             Should -Throw '*parameter set*'
+    }
+
+    It 'keeps internal helpers invisible to consumers in a fresh process' {
+        $quotedManifest = $script:manifestPath.Replace("'", "''")
+        $command = @"
+`$ErrorActionPreference = 'Stop'
+Import-Module '$quotedManifest' -ErrorAction Stop
+`$PSModuleAutoLoadingPreference = 'None'
+foreach (`$name in @('Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration')) {
+    `$resolved = Get-Command -Name `$name -ErrorAction SilentlyContinue
+    if (`$null -eq `$resolved -or `$resolved.ModuleName -ne 'DeveloperEnvironment') {
+        throw "Public command not available from DeveloperEnvironment: `$name"
+    }
+}
+foreach (`$name in @(
+    'Get-GitPath', 'Test-PathIsWithinDirectory', 'Get-ExistingItem', 'Assert-SafeDestinationParent',
+    'Get-MissingDirectory', 'ConvertTo-GitExcludePattern', 'Get-ManagedGitExcludeMarker',
+    'Get-GitExcludeLineRecord', 'Get-ManagedGitExcludePattern', 'Remove-ManagedGitExcludePattern',
+    'Test-BytesEqual', 'Invoke-ConfigurationPlan', 'Invoke-TransactionCheckpoint',
+    'Read-TransactionStream', 'Assert-TransactionFile', 'Undo-TransactionRecord',
+    'Assert-UninstallObject', 'Get-OtherWorktreeExcludePattern'
+)) {
+    if (Get-Command -Name `$name -ErrorAction SilentlyContinue) {
+        throw "Internal helper is visible to the consumer: `$name"
+    }
+}
+'Visibility verified'
+"@
+        $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        $display = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -OutputFormat Text `
+            -EncodedCommand $encodedCommand 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0 -Because $display
+        $display.Trim() | Should -BeExactly 'Visibility verified'
     }
 
     It 'provides help and examples for every exported command' {
