@@ -14,6 +14,11 @@ copy-managed files owned by the selected receipt are eligible. Existing unmanage
 adopted. Missing files and claims no longer selected by the current manifest are deletion/remapping
 conflicts; the command does not recreate or delete them.
 
+The heading's `bidirectional` value is magenta on colour-capable hosts when
+`$PSStyle.OutputRendering` permits ANSI output. The heading text and information-stream
+behaviour are unchanged; see [global synchronization](GlobalSynchronization.md#directions)
+for plain-text fallback and capture details.
+
 ## Baseline decisions
 
 The receipt's per-file SHA-256 state is the common baseline. For baseline `B`, source `S`, and project copy `P`:

@@ -230,6 +230,46 @@ Describe 'Bidirectional configuration synchronization' {
         Test-Path -LiteralPath $output[0].BackupPath | Should -BeFalse
     }
 
+    It 'keeps project reporting and preferences unchanged when colouring the heading' {
+        $rendering = $PSStyle.OutputRendering
+        $beforeReceipt = (Get-FileHash $receiptPath).Hash
+        $beforeSource = [IO.File]::ReadAllText($source)
+        $beforeProject = [IO.File]::ReadAllText($projectFile)
+        try {
+            & (Get-Module ConfigurationSync) {
+                $script:Host = [pscustomobject]@{ UI = [pscustomobject]@{ SupportsVirtualTerminal = $true } }
+            }
+            $PSStyle.OutputRendering = 'PlainText'
+            $plain = @(& $syncScript -ProjectPath $fixture.Project -Configuration Example `
+                -WhatIf -Confirm:$false -Verbose -Debug -InformationAction Ignore *>&1)
+            $PSStyle.OutputRendering = 'ANSI'
+            $coloured = @(& $syncScript -ProjectPath $fixture.Project -Configuration Example `
+                -WhatIf -Confirm:$false -Verbose -Debug -InformationAction SilentlyContinue *>&1)
+            $plainText = @($plain | ForEach-Object { $_.ToString() })
+            @($coloured | ForEach-Object { [regex]::Replace($_.ToString(), '\x1b\[[0-9;]*m', '') }) |
+                Should -BeExactly $plainText
+            $records = @($coloured | Where-Object { $_ -is [Management.Automation.InformationRecord] })
+            $records[0].MessageData | Should -BeExactly (
+                "Project configuration synchronization: $($PSStyle.Foreground.Magenta)bidirectional`e[39m")
+            @($records | Select-Object -Skip 1 | Where-Object { $_.MessageData.Contains([char]27) }) |
+                Should -HaveCount 0
+            @($coloured | Where-Object {
+                $_ -isnot [Management.Automation.InformationRecord] -and
+                $_ -isnot [Management.Automation.VerboseRecord] -and
+                $_ -isnot [Management.Automation.DebugRecord]
+            }) | Should -HaveCount 0
+            & $syncScript -ProjectPath $fixture.Project -Configuration Example `
+                -WhatIf -Confirm:$false -InformationAction Stop 6>$null | Should -BeNullOrEmpty
+        }
+        finally {
+            $PSStyle.OutputRendering = $rendering
+            & (Get-Module ConfigurationSync) { Remove-Variable Host -Scope Script }
+        }
+        (Get-FileHash $receiptPath).Hash | Should -BeExactly $beforeReceipt
+        [IO.File]::ReadAllText($source) | Should -BeExactly $beforeSource
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly $beforeProject
+    }
+
     It 'reports unchanged files only through the verbose stream' {
         $report = & $syncScript -ProjectPath $fixture.Project -ConfigurationRoot $fixture.ConfigurationRoot `
             -Configuration Example -WhatIf 6>&1 | Out-String
@@ -740,5 +780,59 @@ Describe 'Bidirectional configuration synchronization' {
         [IO.File]::ReadAllText((Join-Path $worktree $relative)) | Should -BeExactly 'linked update'
         (Read-ConfigurationReceipt -Path $linkedReceiptPath -Configuration Example).Files[0].State |
             Should -BeExactly (Get-FileHash (Join-Path $worktree $relative) -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+
+Describe 'Synchronization heading presentation' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationSync.psm1') -Force
+    }
+
+    BeforeEach { $script:originalRendering = $PSStyle.OutputRendering }
+    AfterEach {
+        $PSStyle.OutputRendering = $script:originalRendering
+        & (Get-Module ConfigurationSync) { Remove-Variable Host -Scope Script -ErrorAction SilentlyContinue }
+    }
+
+    It 'colours only <Direction> in <Rendering> rendering' -ForEach @(
+        foreach ($rendering in 'Host', 'ANSI') {
+            @{ Direction = 'ToSource'; Colour = 'Cyan'; Rendering = $rendering }
+            @{ Direction = 'ToDestinations'; Colour = 'Green'; Rendering = $rendering }
+            @{ Direction = 'All'; Colour = 'Magenta'; Rendering = $rendering }
+            @{ Direction = 'bidirectional'; Colour = 'Magenta'; Rendering = $rendering }
+        }
+    ) {
+        $PSStyle.OutputRendering = $Rendering
+        $records = @(& (Get-Module ConfigurationSync) {
+            param($Direction)
+            $script:Host = [pscustomobject]@{ UI = [pscustomobject]@{ SupportsVirtualTerminal = $true } }
+            Write-ConfigurationSyncHeading -Heading 'Synchronization' -Direction $Direction `
+                -InformationAction Ignore
+        } $Direction 6>&1)
+        $records | Should -HaveCount 1
+        $records[0] | Should -BeOfType ([Management.Automation.InformationRecord])
+        $records[0].MessageData | Should -BeOfType ([string])
+        $records[0].MessageData | Should -BeExactly (
+            "Synchronization: $($PSStyle.Foreground.$Colour)$Direction`e[39m")
+        $records[0].Tags | Should -HaveCount 0
+    }
+
+    It 'uses plain text for <Direction> with host support <Supported> and <Rendering> rendering' -ForEach @(
+        foreach ($direction in 'ToSource', 'ToDestinations', 'All', 'bidirectional', 'FutureDirection') {
+            @{ Direction = $direction; Supported = $true; Rendering = 'PlainText' }
+            @{ Direction = $direction; Supported = $false; Rendering = 'Host' }
+            @{ Direction = $direction; Supported = $false; Rendering = 'ANSI' }
+        }
+        @{ Direction = 'FutureDirection'; Supported = $true; Rendering = 'Host' }
+        @{ Direction = 'FutureDirection'; Supported = $true; Rendering = 'ANSI' }
+    ) {
+        $PSStyle.OutputRendering = $Rendering
+        $records = @(& (Get-Module ConfigurationSync) {
+            param($Direction, $Supported)
+            $script:Host = [pscustomobject]@{ UI = [pscustomobject]@{ SupportsVirtualTerminal = $Supported } }
+            Write-ConfigurationSyncHeading -Heading 'Synchronization' -Direction $Direction
+        } $Direction $Supported 6>&1)
+        $records | Should -HaveCount 1
+        $records[0].MessageData | Should -BeExactly "Synchronization: $Direction"
     }
 }

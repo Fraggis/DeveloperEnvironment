@@ -1,3 +1,26 @@
+function Write-ConfigurationSyncHeading {
+    param(
+        [Parameter(Mandatory)][string]$Heading,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Direction
+    )
+
+    $value = $Direction
+    if ($Host.UI.SupportsVirtualTerminal -and $PSStyle.OutputRendering -ne 'PlainText') {
+        $colour = switch ($Direction) {
+            'ToSource' { $PSStyle.Foreground.Cyan }
+            'ToDestinations' { $PSStyle.Foreground.Green }
+            'All' { $PSStyle.Foreground.Magenta }
+            'bidirectional' { $PSStyle.Foreground.Magenta }
+        }
+        if ($colour) {
+            # Reset only the foreground; PSStyle.Reset would also clear other terminal styles.
+            $foregroundReset = "`e[39m"
+            $value = "$colour$Direction$foregroundReset"
+        }
+    }
+    Write-Information -MessageData "${Heading}: $value" -InformationAction Continue
+}
+
 function Write-ConfigurationTreeRow {
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows, [switch]$ForceInformation)
 

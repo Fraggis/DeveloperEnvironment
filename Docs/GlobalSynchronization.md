@@ -50,6 +50,15 @@ See [receipt compatibility](ReceiptCompatibility.md) for supported versions and 
 
 For all directions, shared physical destinations are written once and claims are updated together. Logical source paths include the provider package and source-relative path. Files are compared by hash, not timestamp. Sources from providers that would diverge cause a conflict.
 
+The heading colours only the direction: `ToSource` is cyan, `ToDestinations` is green,
+and `All` is magenta. Colour requires a host supporting virtual-terminal output and
+`$PSStyle.OutputRendering` set to `Host` or `ANSI`; `PlainText` and unsupported hosts
+produce plain messages. Reporting still uses the information stream with explicit
+`InformationAction Continue`, so caller information preferences do not suppress it.
+Stream 6 can be redirected as before; raw captured `MessageData` may contain ANSI
+sequences when colour is enabled. Direction names, visible text, and structured
+`-PassThru` results are unchanged.
+
 ## Conflicts and result
 
 Examples of blocking conflicts include invalid or unsupported receipts, unverified or foreign roots, unresolved packages, ambiguous worktree paths, discovery errors, stale/remapped claims, missing or unsafe sources, modified/replaced destinations, divergent changes, and duplicate filesystem identities. Symbolic-link-managed files and selected-but-not-installed destinations are reported as not synchronized.

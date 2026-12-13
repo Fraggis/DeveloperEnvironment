@@ -1273,6 +1273,54 @@ Describe 'Global configuration synchronization' {
     }
 
     Context 'Discovery reporting' {
+        It 'keeps global reporting, results, and preferences unchanged when colouring <Direction>' -ForEach @(
+            @{ Direction = 'ToSource'; Colour = 'Cyan' }
+            @{ Direction = 'ToDestinations'; Colour = 'Green' }
+            @{ Direction = 'All'; Colour = 'Magenta' }
+        ) {
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Example
+            $before = Get-GlobalState
+            $rendering = $PSStyle.OutputRendering
+            try {
+                & (Get-Module ConfigurationSync) {
+                    $script:Host = [pscustomobject]@{ UI = [pscustomobject]@{ SupportsVirtualTerminal = $true } }
+                }
+                $PSStyle.OutputRendering = 'PlainText'
+                $plain = @(& $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                    -Direction $Direction -WhatIf -Confirm:$false -PassThru -Verbose -Debug `
+                    -InformationAction Ignore *>&1)
+                $PSStyle.OutputRendering = 'ANSI'
+                $coloured = @(& $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                    -Direction $Direction -WhatIf -Confirm:$false -PassThru -Verbose -Debug `
+                    -InformationAction SilentlyContinue *>&1)
+                $plainRecords = @($plain | Where-Object { $_ -is [Management.Automation.InformationRecord] })
+                $records = @($coloured | Where-Object { $_ -is [Management.Automation.InformationRecord] })
+                @($records | ForEach-Object { [regex]::Replace($_.MessageData, '\x1b\[[0-9;]*m', '') }) |
+                    Should -BeExactly @($plainRecords | ForEach-Object { $_.MessageData })
+                $records[0].MessageData | Should -BeExactly (
+                    "Global configuration synchronization: $($PSStyle.Foreground.$Colour)$Direction`e[39m")
+                @($records | Select-Object -Skip 1 | Where-Object { $_.MessageData.Contains([char]27) }) |
+                    Should -HaveCount 0
+                foreach ($type in [Management.Automation.VerboseRecord], [Management.Automation.DebugRecord]) {
+                    @($coloured | Where-Object { $_ -is $type } | ForEach-Object { $_.ToString() }) |
+                        Should -BeExactly @($plain | Where-Object { $_ -is $type } | ForEach-Object { $_.ToString() })
+                }
+                $plainResult = @($plain | Where-Object { $_.PSObject.Properties['Discovery'] })
+                $result = @($coloured | Where-Object { $_.PSObject.Properties['Discovery'] })
+                $result | Should -HaveCount 1
+                ($result | ConvertTo-Json -Depth 30) | Should -BeExactly ($plainResult | ConvertTo-Json -Depth 30)
+                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                    -Direction $Direction -WhatIf -Confirm:$false -InformationAction Stop 6>$null |
+                    Should -BeNullOrEmpty
+            }
+            finally {
+                $PSStyle.OutputRendering = $rendering
+                & (Get-Module ConfigurationSync) { Remove-Variable Host -Scope Script }
+            }
+            Get-GlobalState | Should -BeExactly $before
+        }
+
         It 'formats report sections as aligned trees with final-entry markers' {
             $project = Initialize-GlobalProject 'project'
             $otherSearchRoot = Join-Path $caseDirectory 'other projects'

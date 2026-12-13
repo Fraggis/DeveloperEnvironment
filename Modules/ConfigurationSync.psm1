@@ -501,7 +501,7 @@ function Write-ConfigurationSyncReport {
     param($Plan, [bool]$Planned, [bool]$WhatIfMode)
 
     $suffix = if ($Planned) { ' (planned)' } else { '' }
-    Write-Information -MessageData 'Project configuration synchronization: bidirectional' -InformationAction Continue
+    Write-ConfigurationSyncHeading -Heading 'Project configuration synchronization' -Direction 'bidirectional'
     Write-Information -MessageData "Configuration root: $($Plan.ConfigurationRoot)" -InformationAction Continue
     Write-Information -MessageData "Configuration: $($Plan.Configuration)" -InformationAction Continue
     $status = if (@($Plan.Entries | Where-Object Action -in @('Conflict', 'Unsupported')).Count -gt 0) {
@@ -1930,7 +1930,7 @@ function Write-ConfigurationGlobalSyncReport {
     $verbose = { param([string]$Message) Write-Verbose $Message }
     $suffix = if ($Planned) { ' (planned)' } else { '' }
     $describe = { param($Reference) "project '$($Reference.ProjectRoot)': $($Reference.Destination) [$($Reference.Configurations -join ', ')]" }
-    & $write "Global configuration synchronization: $($Result.Direction)"
+    Write-ConfigurationSyncHeading -Heading 'Global configuration synchronization' -Direction $Result.Direction
     $metadata = @(
         @{ Label = 'Configuration root'; Value = $Result.ConfigurationRoot }
         @{ Label = 'Status'; Value = $Result.Status }
