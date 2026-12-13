@@ -4,13 +4,13 @@
 
 Please do not report security vulnerabilities through public GitHub issues, discussions, or pull requests.
 
-Use GitHub's **Private vulnerability reporting** feature on this repository:
+Once maintainers have enabled GitHub's **Private vulnerability reporting** feature for this public repository, use it to submit a report:
 
 1. Open the repository's **Security** tab.
 2. Select **Report a vulnerability**.
 3. Provide a description of the issue, its potential impact, and steps to reproduce it.
 
-Private vulnerability reporting will be enabled for this repository when it is publicly available.
+Maintainers must enable this feature under **Settings → Advanced Security** after the repository becomes public; it is not enabled automatically by adding this file.
 
 If private vulnerability reporting is unavailable, contact the repository maintainer privately through their GitHub profile. Please do not disclose the issue publicly before a fix or coordinated disclosure has been agreed.
 
