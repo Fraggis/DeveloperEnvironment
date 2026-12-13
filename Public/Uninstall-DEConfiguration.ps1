@@ -200,23 +200,32 @@ function Uninstall-DEConfiguration {
     } else { "Uninstall all $($selectedReceipts.Count) configurations" }
     if ($selectedPatterns.Count -gt 0) {
         Write-Information -MessageData 'Git exclusions (proposed):' -InformationAction Continue
-        $patternRows = @(
-            foreach ($pattern in $selectedPatterns) {
-                $status = if ($pattern -in $patternsToRemove) { 'Remove managed exclusion if present' }
-                    else { 'Preserve shared exclusion' }
-                @{ Text = "${status}: $pattern" }
-            }
+        Write-ConfigurationTreeRow -ForceInformation -Rows @(
+            @{ Label = 'Managed exclusions to remove if present'; Value = $patternsToRemove.Count }
+            @{ Label = 'Shared exclusions to preserve'; Value = $selectedPatterns.Count - $patternsToRemove.Count }
         )
-        Write-ConfigurationTreeRow -Rows $patternRows -ForceInformation
+        Write-Verbose "Git exclude file: $excludePath"
+        foreach ($pattern in $selectedPatterns) {
+            $description = if ($pattern -in $patternsToRemove) {
+                'Remove managed exclusion if present'
+            }
+            else {
+                'Preserve exclusion still owned by another configuration or worktree'
+            }
+            Write-Verbose "$description '$pattern'"
+        }
     }
     if (-not $PSCmdlet.ShouldProcess($root, $scopeDescription)) {
+        $filesPlannedForRemoval = @($filesToRemove.Values | Where-Object {
+            $null -ne (Get-ExistingItem (Join-Path $root $_.Destination))
+        }).Count
         Write-Information -MessageData 'Summary (planned; not executed):' -InformationAction Continue
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
-            @{ Label = 'Configurations selected'; Value = $selectedReceipts.Count }
-            @{ Label = 'File destinations considered for removal'; Value = $filesToRemove.Count }
+            @{ Label = 'Configurations to uninstall'; Value = $selectedReceipts.Count }
+            @{ Label = 'Files to remove'; Value = $filesPlannedForRemoval }
             @{ Label = 'Shared destinations retained'; Value = $sharedDestinations.Count }
-            @{ Label = 'Directory receipt entries considered for removal if empty'; Value = $directoriesToConsider.Count }
         )
+        Write-Verbose "Directory receipt entries considered for removal if empty: $($directoriesToConsider.Count)"
         return
     }
 

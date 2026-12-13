@@ -98,10 +98,19 @@ Describe 'Manifest-declared configuration dependencies' {
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
 
-        $removal = Uninstall-DEConfiguration -ProjectPath $repo -Configuration LLVM -Confirm:$false 6>&1 | Out-String
+        $records = @(Uninstall-DEConfiguration -ProjectPath $repo -Configuration LLVM `
+            -Confirm:$false -Verbose 4>&1 6>&1)
+        $removal = @($records | Where-Object { $_ -is [Management.Automation.InformationRecord] } |
+            ForEach-Object MessageData) -join "`n"
+        $verbose = @($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } |
+            ForEach-Object Message) -join "`n"
         $removal | Should -Match 'Preserve shared destination: policy\.md'
         $removal | Should -Match 'Shared destinations retained:\s+1'
-        $removal | Should -Match 'Preserve shared exclusion'
+        $removal | Should -Match 'Managed exclusions to remove if present:\s+1'
+        $removal | Should -Match 'Shared exclusions to preserve:\s+1'
+        $removal | Should -Not -Match '/\.github/instructions/policy\.md|/llvm\.md'
+        $verbose | Should -Match "Preserve exclusion still owned by another configuration or worktree '/\.github/instructions/policy\.md'"
+        $verbose | Should -Match "Remove managed exclusion if present '/llvm\.md'"
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo OpenSource) | Should -BeTrue
 

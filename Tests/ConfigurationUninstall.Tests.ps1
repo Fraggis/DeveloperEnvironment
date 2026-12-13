@@ -63,22 +63,30 @@ Describe 'Configuration uninstall' {
             ForEach-Object { [string]$_.MessageData })
         $text = $info -join "`n"
         $text | Should -Match 'Execution mode:\s+WhatIf'
-        $text | Should -Match '(?m)^  ├─ nested\r?\n  │  └─ Already missing \[Copy\]: one\.txt'
-        $text | Should -Match '(?m)^  └─ nested\\deep\r?\n     └─ Remove \[Copy\]: two\.txt'
+        $text | Should -Match '(?m)^  \u251C\u2500 nested\r?\n  \u2502  \u2514\u2500 Already missing \[Copy\]: one\.txt'
+        $text | Should -Match '(?m)^  \u2514\u2500 nested\\deep\r?\n     \u2514\u2500 Remove \[Copy\]: two\.txt'
         $text | Should -Match 'Summary \(planned; not executed\):'
-        $text | Should -Match 'File destinations considered for removal:\s+2'
+        $text | Should -Match 'Files to remove:\s+1'
+        $text | Should -Match 'Managed exclusions to remove if present:\s+2'
+        $text | Should -Match 'Shared exclusions to preserve:\s+0'
         $text | Should -Not -Match 'Files removed:'
+        $text | Should -Not -Match 'Directory receipt entries considered'
+        $text | Should -Not -Match '/nested/one\.txt|/nested/deep/two\.txt'
         ($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
             Should -Match ([regex]::Escape($two))
+        ($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
+            Should -Match "Remove managed exclusion if present '/nested/one\.txt'"
         Get-Snapshot $repo | Should -BeExactly $before
 
         $output = @(& $script:uninstallScript $repo Example -Confirm:$false -InformationAction SilentlyContinue 6>&1)
         $completed = ($output | ForEach-Object MessageData) -join "`n"
         $completed | Should -Match 'Preserve nonempty directory'
-        $completed | Should -Match '(?m)^  ├─ Files removed:\s+1\r?$'
-        $completed | Should -Match '(?m)^  └─ Directories removed:\s+0\r?$'
+        $completed | Should -Match 'Managed exclusions to remove if present:\s+2'
+        $completed | Should -Not -Match '/nested/one\.txt|/nested/deep/two\.txt'
+        $completed | Should -Match '(?m)^  \u251C\u2500 Files removed:\s+1\r?$'
+        $completed | Should -Match '(?m)^  \u2514\u2500 Directories removed:\s+0\r?$'
         $summaryRows = @($output | ForEach-Object { [string]$_.MessageData } |
-            Where-Object { $_ -match '^  [├└]─ (Configurations uninstalled|Files removed|Shared destinations retained|Directories removed):' })
+            Where-Object { $_ -match '^  [\u251C\u2514]\u2500 (Configurations uninstalled|Files removed|Shared destinations retained|Directories removed):' })
         @($summaryRows | ForEach-Object { [regex]::Match($_, '\d+$').Index } | Sort-Object -Unique).Count |
             Should -Be 1
         $completed | Should -Not -Match 'Summary \(planned'

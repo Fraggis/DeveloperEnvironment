@@ -105,15 +105,18 @@ function Install-DEConfiguration {
     $plan = $current
 
     Write-Information -MessageData 'Configuration installation:'
+    $configurationRootName = Split-Path -Leaf $plan.ConfigurationRoot
+    if ([string]::IsNullOrEmpty($configurationRootName)) { $configurationRootName = $plan.ConfigurationRoot }
     $metadata = @(
         @{ Label = 'Configuration'; Value = $plan.Configuration }
-        @{ Label = 'Configuration root'; Value = $plan.ConfigurationRoot }
+        @{ Label = 'Configuration root'; Value = "$configurationRootName (full path in -Verbose)" }
         @{ Label = 'Project root'; Value = $plan.ProjectRoot }
     )
     if ($WhatIfPreference) {
         $metadata += @{ Label = 'Execution mode'; Value = 'WhatIf (updates will not be executed).' }
     }
     Write-ConfigurationTreeRow -Rows $metadata
+    Write-Verbose "Configuration root: $($plan.ConfigurationRoot)"
     $directoryRows = @(
         foreach ($directory in $plan.Directories) {
             @{ Text = "Create directory: $([IO.Path]::GetRelativePath($plan.ProjectRoot, $directory))" }
@@ -166,20 +169,28 @@ function Install-DEConfiguration {
         Write-Information -MessageData 'Dependency releases (proposed):'
         Write-ConfigurationTreeRow -Rows $releaseRows
     }
-    $exclusionRows = @(
-        foreach ($exclusion in $plan.ExclusionOutcomes) {
-            $message = switch ($exclusion.Outcome) {
-                'Add' { "Add Git exclusion: $($exclusion.Pattern)" }
-                'Existing' { "Git exclusion already exists: $($exclusion.Pattern)" }
-                'Covered' { "Git exclusion already covered: $($exclusion.Pattern)" }
-            }
-            @{ Text = $message }
+    if ($plan.ExclusionOutcomes.Count -gt 0) {
+        $exclusionCounts = @{
+            Add = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Add').Count
+            Existing = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Existing').Count
+            Covered = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Covered').Count
         }
-    )
-    if ($exclusionRows.Count -gt 0) {
         Write-Information -MessageData 'Git exclusions (proposed):'
-        Write-ConfigurationTreeRow -Rows $exclusionRows
+        Write-ConfigurationTreeRow -Rows @(
+            @{ Label = 'To add'; Value = $exclusionCounts.Add }
+            @{ Label = 'Already present'; Value = $exclusionCounts.Existing }
+            @{ Label = 'Already covered'; Value = $exclusionCounts.Covered }
+        )
         Write-Verbose "Git exclude file: $($plan.ExcludePath)"
+        foreach ($exclusion in $plan.ExclusionOutcomes) {
+            $description = switch ($exclusion.Outcome) {
+                'Add' { 'Add managed exclusion' }
+                'Existing' { 'Already present in Git exclude' }
+                'Covered' { 'Already covered by another Git ignore rule' }
+                default { throw "Unknown Git exclusion outcome: $($exclusion.Outcome)" }
+            }
+            Write-Verbose "$description '$($exclusion.Pattern)'"
+        }
     }
     $originChanged = $false
     if ($null -ne $plan.Receipt) {

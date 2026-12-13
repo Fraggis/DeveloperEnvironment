@@ -75,8 +75,9 @@ Describe 'Configuration execution' {
     It 'installs multiple files and exclusions and is idempotent' {
         $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
         $firstOutput = Invoke-TestInstallFromPlanContext $plan -Confirm:$false *>&1 | Out-String
-        $firstOutput | Should -Match 'Add Git exclusion: /existing\.txt'
-        $firstOutput | Should -Match 'Add Git exclusion: /nested/deep/two\.txt'
+        $firstOutput | Should -Match 'Git exclusions \(proposed\):'
+        $firstOutput | Should -Match 'To add:\s+2'
+        $firstOutput | Should -Not -Match '/existing\.txt|/nested/deep/two\.txt'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
         [IO.File]::ReadAllText((Join-Path $repo 'nested\deep\two.txt')) | Should -BeExactly 'new two'
         [IO.File]::ReadAllText((Join-Path $repo 'unrelated.txt')) | Should -BeExactly 'leave alone'
@@ -85,9 +86,8 @@ Describe 'Configuration execution' {
         $before = Get-Snapshot $repo
         $secondOutput = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
             -Confirm:$false *>&1 | Out-String
-        $secondOutput | Should -Match 'Git exclusion already exists: /existing\.txt'
-        $secondOutput | Should -Match 'Git exclusion already exists: /nested/deep/two\.txt'
-        $secondOutput | Should -Not -Match 'Add Git exclusion:'
+        $secondOutput | Should -Match 'Already present:\s+2'
+        $secondOutput | Should -Not -Match 'To add:\s+[1-9]'
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
@@ -115,23 +115,26 @@ Describe 'Configuration execution' {
         $text = $info -join "`n"
         $text | Should -Match 'Execution mode:\s+WhatIf'
         $text | Should -Match '(?m)^Files \(proposed\):\r?$'
-        $text | Should -Match '(?m)^  ├─ \.\r?\n  │  └─ Update \[Copy\]: existing\.txt'
-        $text | Should -Match '(?m)^  └─ nested\\deep\r?\n     ├─ Install \[Copy\]: (two|other)\.txt\r?\n     └─ Install \[Copy\]: (two|other)\.txt'
+        $text | Should -Match '(?m)^  \u251C\u2500 \.\r?\n  \u2502  \u2514\u2500 Update \[Copy\]: existing\.txt'
+        $text | Should -Match '(?m)^  \u2514\u2500 nested\\deep\r?\n     \u251C\u2500 Install \[Copy\]: (two|other)\.txt\r?\n     \u2514\u2500 Install \[Copy\]: (two|other)\.txt'
         $text | Should -Match 'Summary \(planned; not executed\):'
-        $text | Should -Match '(?m)^  ├─ Installed:\s+2\r?$'
-        $text | Should -Match '(?m)^  └─ Unmanaged:\s+0\r?$'
-        $summaryRows = @($info | Where-Object { $_ -match '^  [├└]─ (Installed|Updated|Adopted|Unchanged|Managed|Unmanaged):' })
+        $text | Should -Match '(?m)^  \u251C\u2500 Installed:\s+2\r?$'
+        $text | Should -Match '(?m)^  \u2514\u2500 Unmanaged:\s+0\r?$'
+        $text | Should -Match 'Configuration root:\s+packages \(full path in -Verbose\)'
+        $summaryRows = @($info | Where-Object { $_ -match '^  [\u251C\u2514]\u2500 (Installed|Updated|Adopted|Unchanged|Managed|Unmanaged):' })
         @($summaryRows | ForEach-Object { [regex]::Match($_, '\d+$').Index } | Sort-Object -Unique).Count |
             Should -Be 1
         $text | Should -Not -Match ([regex]::Escape((Join-Path $package 'one.txt')))
         ($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
             Should -Match ('Proposed Update \[Copy\]: ' + [regex]::Escape((Join-Path $package 'one.txt')))
+        ($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
+            Should -Match ('Configuration root: ' + [regex]::Escape($packageRoot))
         Get-Snapshot $repo | Should -BeExactly $before
 
         $output = @(Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false 6>&1)
         $completed = ($output | ForEach-Object MessageData) -join "`n"
         $completed | Should -Match '(?m)^Summary:\r?$'
-        $completed | Should -Match '(?m)^  ├─ Updated:\s+1\r?$'
+        $completed | Should -Match '(?m)^  \u251C\u2500 Updated:\s+1\r?$'
         $completed | Should -Not -Match 'Summary \(planned'
         [IO.File]::ReadAllText((Join-Path $repo 'nested\deep\two.txt')) | Should -BeExactly 'new two'
         @($output | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }) |
@@ -144,10 +147,10 @@ Describe 'Configuration execution' {
         [IO.File]::WriteAllText((Join-Path $emptyPackage 'manifest.json'),
             '{"name":"Empty","description":"Empty"}')
         $install = Install-DEConfiguration $repo $packageRoot Empty -Confirm:$false 6>&1 | Out-String
-        $install | Should -Match '(?m)^Files \(proposed\):\r?\n  └─ \(none\)'
+        $install | Should -Match '(?m)^Files \(proposed\):\r?\n  \u2514\u2500 \(none\)'
         $install | Should -Not -Match '(?m)^Git exclusions'
         $uninstall = Uninstall-DEConfiguration $repo Empty -Confirm:$false 6>&1 | Out-String
-        $uninstall | Should -Match '(?m)^Files \(proposed\):\r?\n  └─ \(none\)'
+        $uninstall | Should -Match '(?m)^Files \(proposed\):\r?\n  \u2514\u2500 \(none\)'
         $uninstall | Should -Match 'Files removed:\s+0'
         $uninstall | Should -Not -Match '(?m)^Git exclusions'
     }
@@ -161,12 +164,19 @@ Describe 'Configuration execution' {
         )
         $exclude = Get-TestExclude $repo
         [IO.File]::AppendAllText($exclude, "`n/exact.txt`n/covered/`n")
-        $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
-            -Confirm:$false *>&1 | Out-String
-        $output | Should -Match 'Git exclusion already exists: /exact\.txt'
-        $output | Should -Match 'Git exclusion already covered: /covered/sub/file\.txt'
-        $output | Should -Match 'Add Git exclusion: /new\.txt'
-        $output | Should -Not -Match 'Git exclusion.*opt-out\.txt'
+        $records = @(Install-DEConfiguration $repo $packageRoot Example -Confirm:$false -Verbose 4>&1 6>&1)
+        $information = @($records | Where-Object { $_ -is [Management.Automation.InformationRecord] } |
+            ForEach-Object MessageData) -join "`n"
+        $verbose = @($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } |
+            ForEach-Object Message) -join "`n"
+        $information | Should -Match 'To add:\s+1'
+        $information | Should -Match 'Already present:\s+1'
+        $information | Should -Match 'Already covered:\s+1'
+        $information | Should -Not -Match '/exact\.txt|/covered/sub/file\.txt|/new\.txt'
+        $verbose | Should -Match "Add managed exclusion '/new\.txt'"
+        $verbose | Should -Match "Already present in Git exclude '/exact\.txt'"
+        $verbose | Should -Match "Already covered by another Git ignore rule '/covered/sub/file\.txt'"
+        $verbose | Should -Match ('Git exclude file: ' + [regex]::Escape($exclude))
         $lines = @(Get-Content -LiteralPath $exclude)
         @($lines | Where-Object { $_ -ceq '/exact.txt' }).Count | Should -Be 1
         $lines | Should -Not -Contain '/covered/sub/file.txt'
@@ -183,9 +193,9 @@ Describe 'Configuration execution' {
         [IO.File]::AppendAllText($exclude, "`n*.tmp`n!new.tmp`n")
         $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
             -Confirm:$false *>&1 | Out-String
-        $output | Should -Match 'Git exclusion already covered: /kept\.tmp'
-        $output | Should -Match 'Git exclusion already covered: /nested/other\.tmp'
-        $output | Should -Match 'Add Git exclusion: /new\.tmp'
+        $output | Should -Match 'Already covered:\s+2'
+        $output | Should -Match 'To add:\s+1'
+        $output | Should -Not -Match '/kept\.tmp|/nested/other\.tmp|/new\.tmp'
         $lines = @(Get-Content -LiteralPath $exclude)
         $lines | Should -Not -Contain '/kept.tmp'
         $lines | Should -Not -Contain '/nested/other.tmp'
@@ -199,7 +209,8 @@ Describe 'Configuration execution' {
         $before = [IO.File]::ReadAllBytes($exclude)
         $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
             -Confirm:$false *>&1 | Out-String
-        $output | Should -Match 'Git exclusion already covered: /covered\.txt'
+        $output | Should -Match 'Already covered:\s+1'
+        $output | Should -Not -Match '/covered\.txt'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($exclude)) |
             Should -BeExactly ([Convert]::ToBase64String($before))
     }
@@ -214,9 +225,10 @@ Describe 'Configuration execution' {
         $plan = New-ConfigurationPlan $repo $packageRoot Example
         $before = Get-Snapshot $repo
         $output = Invoke-TestInstallFromPlanContext $plan -WhatIf *>&1 | Out-String
-        $output | Should -Match 'Git exclusion already exists: /exact\.txt'
-        $output | Should -Match 'Git exclusion already covered: /covered/file\.txt'
-        $output | Should -Match 'Add Git exclusion: /new\.txt'
+        $output | Should -Match 'Already present:\s+1'
+        $output | Should -Match 'Already covered:\s+1'
+        $output | Should -Match 'To add:\s+1'
+        $output | Should -Not -Match '/exact\.txt|/covered/file\.txt|/new\.txt'
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
@@ -876,7 +888,8 @@ Describe 'Configuration execution' {
         $preview | Should -Match 'Summary \(planned; not executed\)'
         $preview | Should -Match 'Adopted:\s+1'
         $preview | Should -Match 'Managed:\s+1'
-        $preview | Should -Match 'Git exclusion already exists: /identical\.txt'
+        $preview | Should -Match 'Already present:\s+1'
+        $preview | Should -Not -Match '/identical\.txt'
         $plain = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -WhatIf *>&1 | Out-String
         $plain | Should -Match 'Unchanged \[Copy, unmanaged\]'
         $plain | Should -Match 'Summary \(planned; not executed\)'
@@ -910,14 +923,14 @@ Describe 'Configuration execution' {
         $preview | Should -Match 'Summary \(planned; not executed\)'
         $output = Invoke-TestInstallFromPlanContext $plan -Confirm:$false *>&1 | Out-String
         foreach ($text in @($preview, $output)) {
-            @($text -split "`r?`n" | Where-Object { $_ -match '^\s*[│ ]\s*[├└]─ (Install|Update|Adopt|Unchanged) \[' }).Count | Should -Be 6
+            @($text -split "`r?`n" | Where-Object { $_ -match '^\s*[\u2502 ]\s*[\u251C\u2514]\u2500 (Install|Update|Adopt|Unchanged) \[' }).Count | Should -Be 6
             $text | Should -Match 'Installed:\s+1'
             $text | Should -Match 'Updated:\s+2'
             $text | Should -Match 'Adopted:\s+2'
             $text | Should -Match 'Unchanged:\s+1'
             $text | Should -Match 'Managed:\s+6'
             $text | Should -Match 'Unmanaged:\s+0'
-            $text | Should -Match 'Add Git exclusion: /identical\.txt'
+            $text | Should -Match 'To add:\s+[1-9]'
         }
         $output | Should -Not -Match 'Summary \(planned'
         $repeat = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false *>&1 | Out-String

@@ -31,7 +31,9 @@ separate from installation information messages.
 Install and uninstall group destination files beneath project-relative directories.
 Their proposed-operation sections describe the plan before confirmation; summaries
 distinguish plans that were not executed from completed transactions. Use
-`-Verbose` to see full file paths (including installation sources). Uninstall
+`-Verbose` to see full file paths (including installation sources), the full
+configuration-root path, and individual Git exclusion patterns with their
+outcomes. Normal Git exclusion output reports counts by outcome. Uninstall
 continues to display its information messages even when `-InformationAction
 SilentlyContinue` is supplied; stream 6 can still be redirected or discarded.
 
