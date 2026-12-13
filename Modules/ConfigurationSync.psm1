@@ -24,8 +24,8 @@ function Get-SyncContentSnapshot {
     $hash = Get-SyncHash -Bytes $Bytes
     if ($IdentityPath) { $Identity = Get-ReceiptObjectIdentity -Path $IdentityPath }
     return [pscustomobject]@{
-        Bytes = $Bytes
-        Hash = $hash
+        Bytes    = $Bytes
+        Hash     = $hash
         Identity = $Identity
         Baseline = $Baseline
     }
@@ -35,9 +35,9 @@ function Get-SyncContentRelationship {
     param([string]$SourceHash, [string]$DestinationHash, [string]$Baseline)
 
     return [pscustomobject]@{
-        SourceMatchesBaseline = $SourceHash -ceq $Baseline
+        SourceMatchesBaseline      = $SourceHash -ceq $Baseline
         DestinationMatchesBaseline = $DestinationHash -ceq $Baseline
-        SourceMatchesDestination = $SourceHash -ceq $DestinationHash
+        SourceMatchesDestination   = $SourceHash -ceq $DestinationHash
     }
 }
 
@@ -80,8 +80,8 @@ function Get-SyncProvenanceSourcePath {
         $closure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
             -Configuration $Provenance.ProviderPackage -AllowMissingSources
         $provider = @($closure.ResolvedPackages | Where-Object {
-            [string]::Equals($_.Name, $Provenance.ProviderPackage, [StringComparison]::OrdinalIgnoreCase)
-        })
+                [string]::Equals($_.Name, $Provenance.ProviderPackage, [StringComparison]::OrdinalIgnoreCase)
+            })
         if ($provider.Count -ne 1) {
             throw "Provider package '$($Provenance.ProviderPackage)' could not be resolved uniquely."
         }
@@ -89,8 +89,8 @@ function Get-SyncProvenanceSourcePath {
     }
     $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     $sourceMatches = @($PackageCache[$Provenance.ProviderPackage].Files | Where-Object {
-        [string]::Equals($_.SourceRelativePath, $Provenance.SourceRelativePath, $comparison)
-    })
+            [string]::Equals($_.SourceRelativePath, $Provenance.SourceRelativePath, $comparison)
+        })
     if ($sourceMatches.Count -ne 1) {
         throw "Provider '$($Provenance.ProviderPackage)' no longer declares source '$($Provenance.SourceRelativePath)'."
     }
@@ -190,9 +190,9 @@ function Get-ConfigurationSyncPlan {
         }
         else {
             $syncFiles.Add($file.Destination, [pscustomobject]@{
-                File = $file
-                Files = [Collections.Generic.List[object]]::new()
-            })
+                    File  = $file
+                    Files = [Collections.Generic.List[object]]::new()
+                })
             $syncDestinations.Add($file.Destination)
             $syncFiles[$file.Destination].Files.Add($file)
         }
@@ -226,33 +226,33 @@ function Get-ConfigurationSyncPlan {
         $owned = $null -ne $receipt -and $receiptFiles.ContainsKey($relative)
         $receiptEntry = if ($owned) { $receiptFiles[$relative] } else { $null }
         $entry = [pscustomobject]@{
-            RelativePath = $relative
-            SourcePath = $file.SourcePath
+            RelativePath        = $relative
+            SourcePath          = $file.SourcePath
             ProviderPackageRoot = $providerRoot
-            ProviderPackage = $file.ProviderPackage
-            SourceRelativePath = $file.SourceRelativePath
-            DependencyChains = @($file.DependencyChains)
-            Provenance = @($syncFile.Files | ForEach-Object {
-                [pscustomobject]@{
-                    ProviderPackage = $_.ProviderPackage
-                    SourceRelativePath = $_.SourceRelativePath
-                    DependencyChains = @($_.DependencyChains)
-                    SourcePath = $_.SourcePath
-                }
-            })
-            ProjectPath = $projectFile
-            ReceiptEntry = $receiptEntry
-            Action = 'Conflict'
-            Reason = $null
-            SourceBytes = $null
-            ProjectBytes = $null
-            SourceIdentity = $null
-            ProjectIdentity = $null
-            SourceHash = $null
-            ProjectHash = $null
-            PlannedHash = $null
-            BaselineAdvance = $false
-            SharedClaims = @()
+            ProviderPackage     = $file.ProviderPackage
+            SourceRelativePath  = $file.SourceRelativePath
+            DependencyChains    = @($file.DependencyChains)
+            Provenance          = @($syncFile.Files | ForEach-Object {
+                    [pscustomobject]@{
+                        ProviderPackage    = $_.ProviderPackage
+                        SourceRelativePath = $_.SourceRelativePath
+                        DependencyChains   = @($_.DependencyChains)
+                        SourcePath         = $_.SourcePath
+                    }
+                })
+            ProjectPath         = $projectFile
+            ReceiptEntry        = $receiptEntry
+            Action              = 'Conflict'
+            Reason              = $null
+            SourceBytes         = $null
+            ProjectBytes        = $null
+            SourceIdentity      = $null
+            ProjectIdentity     = $null
+            SourceHash          = $null
+            ProjectHash         = $null
+            PlannedHash         = $null
+            BaselineAdvance     = $false
+            SharedClaims        = @()
         }
         if (-not $owned) {
             $entry.Reason = 'The project file is not owned by this configuration receipt; install it first.'
@@ -260,14 +260,14 @@ function Get-ConfigurationSyncPlan {
             continue
         }
         $missingProvenance = @($entry.Provenance | Where-Object {
-            $current = $_
-            -not @($receiptEntry.Provenance | Where-Object {
-                [string]::Equals($_.ProviderPackage, $current.ProviderPackage,
-                    [StringComparison]::OrdinalIgnoreCase) -and
-                [string]::Equals($_.SourceRelativePath, $current.SourceRelativePath,
-                    [StringComparison]::OrdinalIgnoreCase)
-            }).Count
-        })
+                $current = $_
+                -not @($receiptEntry.Provenance | Where-Object {
+                        [string]::Equals($_.ProviderPackage, $current.ProviderPackage,
+                            [StringComparison]::OrdinalIgnoreCase) -and
+                        [string]::Equals($_.SourceRelativePath, $current.SourceRelativePath,
+                            [StringComparison]::OrdinalIgnoreCase)
+                    }).Count
+            })
         if ($missingProvenance.Count -gt 0) {
             $entry.Reason = 'The receipt provenance does not match the current provider mapping; reinstall before synchronization.'
             $entries.Add($entry)
@@ -360,10 +360,10 @@ function Get-ConfigurationSyncPlan {
             $entry.Reason = 'Both copies changed differently since the receipt baseline.'
         }
         $plannedBytes = if ($entry.Action -eq 'ToProject') { $entry.SourceBytes }
-            elseif ($entry.Action -eq 'ToSource') { $entry.ProjectBytes }
-            elseif ($entry.BaselineAdvance) { $entry.SourceBytes }
-            elseif ($entry.Action -eq 'Unchanged') { $entry.SourceBytes }
-            else { $null }
+        elseif ($entry.Action -eq 'ToSource') { $entry.ProjectBytes }
+        elseif ($entry.BaselineAdvance) { $entry.SourceBytes }
+        elseif ($entry.Action -eq 'Unchanged') { $entry.SourceBytes }
+        else { $null }
         foreach ($mapping in $entry.Provenance) {
             if ([string]::Equals([IO.Path]::GetFullPath($mapping.SourcePath),
                     [IO.Path]::GetFullPath($file.SourcePath), [StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -399,10 +399,10 @@ function Get-ConfigurationSyncPlan {
                     continue
                 }
                 $plannedBytes = if ($entry.Action -eq 'ToProject') { $entry.SourceBytes }
-                    elseif ($entry.Action -eq 'ToSource') { $entry.ProjectBytes }
-                    elseif ($entry.BaselineAdvance) { $entry.SourceBytes }
-                    elseif ($entry.Action -eq 'Unchanged') { $entry.SourceBytes }
-                    else { $null }
+                elseif ($entry.Action -eq 'ToSource') { $entry.ProjectBytes }
+                elseif ($entry.BaselineAdvance) { $entry.SourceBytes }
+                elseif ($entry.Action -eq 'Unchanged') { $entry.SourceBytes }
+                else { $null }
                 foreach ($otherProvenance in $candidateFile.Provenance) {
                     $otherSource = Get-SyncProvenanceSourcePath -ConfigurationRoot $ConfigurationRoot `
                         -Provenance $otherProvenance -PackageCache $providerCache
@@ -418,9 +418,9 @@ function Get-ConfigurationSyncPlan {
                     }
                 }
                 $sharedClaims.Add([pscustomobject]@{
-                    Receipt = $candidateReceipt
-                    File = $candidateFile
-                })
+                        Receipt = $candidateReceipt
+                        File    = $candidateFile
+                    })
             }
         }
         $entry.SharedClaims = $sharedClaims.ToArray()
@@ -433,19 +433,19 @@ function Get-ConfigurationSyncPlan {
             $projectFile = [IO.Path]::GetFullPath((Join-Path $projectRoot $receiptEntry.Destination))
             Assert-SafeDestinationParent -RepositoryRoot $projectRoot -Path $projectFile
             $entry = [pscustomobject]@{
-                RelativePath = $receiptEntry.Destination
-                SourcePath = $null
-                ProjectPath = $projectFile
-                ReceiptEntry = $receiptEntry
-                Action = 'Conflict'
-                Reason = 'The source file is missing or no longer selected by the package manifest (deletion conflict); its source mapping is unavailable and the project copy was preserved.'
-                SourceBytes = $null
-                ProjectBytes = $null
-                SourceIdentity = $null
+                RelativePath    = $receiptEntry.Destination
+                SourcePath      = $null
+                ProjectPath     = $projectFile
+                ReceiptEntry    = $receiptEntry
+                Action          = 'Conflict'
+                Reason          = 'The source file is missing or no longer selected by the package manifest (deletion conflict); its source mapping is unavailable and the project copy was preserved.'
+                SourceBytes     = $null
+                ProjectBytes    = $null
+                SourceIdentity  = $null
                 ProjectIdentity = $null
-                SourceHash = $null
-                ProjectHash = $null
-                PlannedHash = $null
+                SourceHash      = $null
+                ProjectHash     = $null
+                PlannedHash     = $null
                 BaselineAdvance = $false
             }
             $projectItem = Get-ExistingItem $projectFile
@@ -469,30 +469,30 @@ function Get-ConfigurationSyncPlan {
 
     $sharedUpdates = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $entries | Where-Object {
-        $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
-    }) {
+            $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
+        }) {
         foreach ($claim in $entry.SharedClaims) {
             $claimReceipt = $claim.Receipt
             if (-not $sharedUpdates.ContainsKey($claimReceipt.Path)) {
                 $sharedUpdates.Add($claimReceipt.Path, [pscustomobject]@{
-                    Receipt = $claimReceipt
-                    Entries = [Collections.Generic.List[object]]::new()
-                })
+                        Receipt = $claimReceipt
+                        Entries = [Collections.Generic.List[object]]::new()
+                    })
             }
             $sharedUpdates[$claimReceipt.Path].Entries.Add($entry)
         }
     }
 
     return [pscustomobject]@{
-        Configuration = $manifest.Name
-        ConfigurationRoot = [IO.Path]::GetFullPath($ConfigurationRoot)
-        ProjectRoot = $projectRoot
-        PackageRoot = $manifest.PackagePath
-        Receipt = $receipt
-        ReceiptPath = $receiptPath
-        ReceiptRoot = $receiptRoot
-        ReceiptIdentity = $receiptIdentity
-        Entries = $entries.ToArray()
+        Configuration        = $manifest.Name
+        ConfigurationRoot    = [IO.Path]::GetFullPath($ConfigurationRoot)
+        ProjectRoot          = $projectRoot
+        PackageRoot          = $manifest.PackagePath
+        Receipt              = $receipt
+        ReceiptPath          = $receiptPath
+        ReceiptRoot          = $receiptRoot
+        ReceiptIdentity      = $receiptIdentity
+        Entries              = $entries.ToArray()
         SharedReceiptUpdates = @($sharedUpdates.Values | Sort-Object { $_.Receipt.Configuration })
     }
 }
@@ -506,17 +506,18 @@ function Write-ConfigurationSyncReport {
     Write-Information -MessageData "Configuration: $($Plan.Configuration)" -InformationAction Continue
     $status = if (@($Plan.Entries | Where-Object Action -in @('Conflict', 'Unsupported')).Count -gt 0) {
         'Conflicts or unsupported files'
-    } elseif ($Planned) { 'Planned' } else { 'No changes required' }
+    }
+    elseif ($Planned) { 'Planned' } else { 'No changes required' }
     Write-Information -MessageData "Status: $status" -InformationAction Continue
     if ($WhatIfMode) { Write-Information -MessageData 'Execution mode: WhatIf (updates will not be executed).' -InformationAction Continue }
     if ($Planned) { Write-Information -MessageData 'Proposed updates have not been executed.' -InformationAction Continue }
     foreach ($group in @(
-        @{ Action = 'ToProject'; Label = 'Source to destination files' }
-        @{ Action = 'ToSource'; Label = 'Destination to source files' }
-        @{ Action = 'Unchanged'; Label = 'Unchanged' }
-        @{ Action = 'Conflict'; Label = 'Conflicts' }
-        @{ Action = 'Unsupported'; Label = 'Unsupported' }
-    )) {
+            @{ Action = 'ToProject'; Label = 'Source to destination files' }
+            @{ Action = 'ToSource'; Label = 'Destination to source files' }
+            @{ Action = 'Unchanged'; Label = 'Unchanged' }
+            @{ Action = 'Conflict'; Label = 'Conflicts' }
+            @{ Action = 'Unsupported'; Label = 'Unsupported' }
+        )) {
         $entries = @($Plan.Entries | Where-Object Action -eq $group.Action)
         if ($group.Action -ne 'Unchanged' -and $entries.Count -gt 0) {
             $groupSuffix = if ($group.Action -in @('ToProject', 'ToSource')) { $suffix } else { '' }
@@ -572,9 +573,9 @@ function Test-SyncSameFileObject {
 
     $objectIdentityPrefixLength = 24
     return $ActualIdentity.Length -ge $objectIdentityPrefixLength -and
-        $OriginalIdentity.Length -ge $objectIdentityPrefixLength -and
-        $ActualIdentity.Substring(0, $objectIdentityPrefixLength) -ceq
-        $OriginalIdentity.Substring(0, $objectIdentityPrefixLength)
+    $OriginalIdentity.Length -ge $objectIdentityPrefixLength -and
+    $ActualIdentity.Substring(0, $objectIdentityPrefixLength) -ceq
+    $OriginalIdentity.Substring(0, $objectIdentityPrefixLength)
 }
 
 function Test-SyncReplacementIdentity {
@@ -643,15 +644,15 @@ function Invoke-SyncReplacement {
         '.developer-environment-sync-' + [guid]::NewGuid().ToString('N') + '.backup'
     )
     $record = [pscustomobject]@{
-        Path = $Path
-        Root = $Root
-        StagePath = $stage
-        BackupPath = $backup
-        OriginalBytes = $OriginalBytes
-        OriginalIdentity = $OriginalIdentity
-        ReplacementBytes = $ReplacementBytes
-        StageIdentity = $null
-        BackupIdentity = $OriginalIdentity
+        Path              = $Path
+        Root              = $Root
+        StagePath         = $stage
+        BackupPath        = $backup
+        OriginalBytes     = $OriginalBytes
+        OriginalIdentity  = $OriginalIdentity
+        ReplacementBytes  = $ReplacementBytes
+        StageIdentity     = $null
+        BackupIdentity    = $OriginalIdentity
         InstalledIdentity = $null
     }
     $Journal.Add($record)
@@ -790,7 +791,8 @@ function Get-SyncReceiptEntryValue {
     $state = if ($null -ne $Entry) { $Entry.PlannedHash } else { $ReceiptEntry.State }
     $identity = if ($null -ne $Entry) {
         Get-ReceiptObjectIdentity -Path $Entry.ProjectPath
-    } else { $ReceiptEntry.Identity }
+    }
+    else { $ReceiptEntry.Identity }
     return [pscustomobject]@{ State = $state; Identity = $identity }
 }
 
@@ -802,37 +804,38 @@ function Get-UpdatedSyncReceiptContent {
     $files = foreach ($receiptEntry in $Plan.Receipt.Files) {
         $entry = if ($changed.ContainsKey($receiptEntry.Destination)) {
             $changed[$receiptEntry.Destination]
-        } else { $null }
+        }
+        else { $null }
         $values = Get-SyncReceiptEntryValue -ReceiptEntry $receiptEntry -Entry $entry
         $fileData = [ordered]@{
             destination = $receiptEntry.Destination
-            type = $receiptEntry.Type
-            state = $values.State
-            identity = $values.Identity
+            type        = $receiptEntry.Type
+            state       = $values.State
+            identity    = $values.Identity
         }
         $fileData.provenance = @($receiptEntry.Provenance | ForEach-Object {
-            [ordered]@{
-                provider = $_.ProviderPackage
-                source = $_.SourceRelativePath
-                dependencyChains = @($_.DependencyChains)
-            }
-        })
+                [ordered]@{
+                    provider         = $_.ProviderPackage
+                    source           = $_.SourceRelativePath
+                    dependencyChains = @($_.DependencyChains)
+                }
+            })
         $fileData
     }
     $directories = foreach ($directory in $Plan.Receipt.Directories) {
         [ordered]@{ destination = $directory.Destination; identity = $directory.Identity }
     }
     $data = [ordered]@{
-        schemaVersion = 4
-        configuration = $Plan.Receipt.Configuration
-        installationId = $Plan.Receipt.InstallationId
-        updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
-        files = @($files | Sort-Object { $_.destination })
-        directories = @($directories | Sort-Object { $_.destination })
+        schemaVersion   = 4
+        configuration   = $Plan.Receipt.Configuration
+        installationId  = $Plan.Receipt.InstallationId
+        updatedUtc      = [DateTimeOffset]::UtcNow.ToString('O')
+        files           = @($files | Sort-Object { $_.destination })
+        directories     = @($directories | Sort-Object { $_.destination })
         excludePatterns = @($Plan.Receipt.ExcludePatterns)
     }
     Add-ConfigurationRootOrigin -Data $data -Receipt $Plan.Receipt
-    return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
+    return , [Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
 }
 
 function Get-UpdatedSharedSyncReceiptContent {
@@ -843,38 +846,39 @@ function Get-UpdatedSharedSyncReceiptContent {
     $files = foreach ($receiptEntry in $Update.Receipt.Files) {
         $entry = if ($changed.ContainsKey($receiptEntry.Destination)) {
             $changed[$receiptEntry.Destination]
-        } else { $null }
+        }
+        else { $null }
         $values = Get-SyncReceiptEntryValue -ReceiptEntry $receiptEntry -Entry $entry
         [ordered]@{
             destination = $receiptEntry.Destination
-            type = $receiptEntry.Type
-            state = $values.State
-            identity = $values.Identity
-            provenance = @($receiptEntry.Provenance | Where-Object {
-                $null -ne $_.ProviderPackage
-            } | ForEach-Object {
-                [ordered]@{
-                    provider = $_.ProviderPackage
-                    source = $_.SourceRelativePath
-                    dependencyChains = @($_.DependencyChains)
-                }
-            })
+            type        = $receiptEntry.Type
+            state       = $values.State
+            identity    = $values.Identity
+            provenance  = @($receiptEntry.Provenance | Where-Object {
+                    $null -ne $_.ProviderPackage
+                } | ForEach-Object {
+                    [ordered]@{
+                        provider         = $_.ProviderPackage
+                        source           = $_.SourceRelativePath
+                        dependencyChains = @($_.DependencyChains)
+                    }
+                })
         }
     }
     $directories = foreach ($directory in $Update.Receipt.Directories) {
         [ordered]@{ destination = $directory.Destination; identity = $directory.Identity }
     }
     $data = [ordered]@{
-        schemaVersion = 4
-        configuration = $Update.Receipt.Configuration
-        installationId = $Update.Receipt.InstallationId
-        updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
-        files = @($files | Sort-Object { $_.destination })
-        directories = @($directories | Sort-Object { $_.destination })
+        schemaVersion   = 4
+        configuration   = $Update.Receipt.Configuration
+        installationId  = $Update.Receipt.InstallationId
+        updatedUtc      = [DateTimeOffset]::UtcNow.ToString('O')
+        files           = @($files | Sort-Object { $_.destination })
+        directories     = @($directories | Sort-Object { $_.destination })
         excludePatterns = @($Update.Receipt.ExcludePatterns)
     }
     Add-ConfigurationRootOrigin -Data $data -Receipt $Update.Receipt
-    return ,[Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
+    return , [Text.UTF8Encoding]::new($false, $true).GetBytes(($data | ConvertTo-Json -Depth 10))
 }
 
 function Invoke-ConfigurationSync {
@@ -907,8 +911,8 @@ function Invoke-ConfigurationSync {
     $plan = Get-ConfigurationSyncPlan -ProjectPath $ProjectPath `
         -ConfigurationRoot $origin.path -Configuration $Configuration
     $changes = @($plan.Entries | Where-Object {
-        $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
-    })
+            $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
+        })
     $planned = $changes.Count -gt 0
     Write-ConfigurationSyncReport -Plan $plan -Planned $planned -WhatIfMode ([bool]$WhatIfPreference)
     if ($changes.Count -eq 0) { return }
@@ -977,8 +981,8 @@ function Invoke-ConfigurationSync {
         }
         foreach ($entry in $changedEntries) {
             $recorded = @($writtenReceipt.Files | Where-Object {
-                [string]::Equals($_.Destination, $entry.RelativePath, [StringComparison]::OrdinalIgnoreCase)
-            })
+                    [string]::Equals($_.Destination, $entry.RelativePath, [StringComparison]::OrdinalIgnoreCase)
+                })
             if ($recorded.Count -ne 1 -or $recorded[0].State -cne $entry.PlannedHash) {
                 throw "Synchronized receipt baseline verification failed: $($entry.RelativePath)"
             }
@@ -1077,10 +1081,10 @@ function Add-GlobalSyncWorktree {
     $State.GitDirectories.Add($gitDirectory, $root)
     $null = $State.CommonDirectories.Add($commonDirectory)
     $State.Worktrees.Add($root, [pscustomobject]@{
-        Root = $root
-        GitDirectory = $gitDirectory
-        CommonDirectory = $commonDirectory
-    })
+            Root            = $root
+            GitDirectory    = $gitDirectory
+            CommonDirectory = $commonDirectory
+        })
 }
 
 function Find-GlobalSyncInstallation {
@@ -1092,17 +1096,17 @@ function Find-GlobalSyncInstallation {
     $comparer = [StringComparer]::OrdinalIgnoreCase
     $comparison = [StringComparison]::OrdinalIgnoreCase
     $state = [pscustomobject]@{
-        Errors = [Collections.Generic.List[object]]::new()
-        Notes = [Collections.Generic.List[string]]::new()
-        Worktrees = [Collections.Generic.Dictionary[string, object]]::new($comparer)
-        Identities = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
-        GitDirectories = [Collections.Generic.Dictionary[string, string]]::new($comparer)
-        CommonDirectories = [Collections.Generic.HashSet[string]]::new($comparer)
-        Manifests = [Collections.Generic.Dictionary[string, object]]::new($comparer)
-        Projects = [Collections.Generic.List[object]]::new()
-        SearchPaths = [Collections.Generic.List[string]]::new()
-        ExcludedPaths = [Collections.Generic.List[string]]::new()
-        SkippedPaths = [Collections.Generic.List[object]]::new()
+        Errors                           = [Collections.Generic.List[object]]::new()
+        Notes                            = [Collections.Generic.List[string]]::new()
+        Worktrees                        = [Collections.Generic.Dictionary[string, object]]::new($comparer)
+        Identities                       = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+        GitDirectories                   = [Collections.Generic.Dictionary[string, string]]::new($comparer)
+        CommonDirectories                = [Collections.Generic.HashSet[string]]::new($comparer)
+        Manifests                        = [Collections.Generic.Dictionary[string, object]]::new($comparer)
+        Projects                         = [Collections.Generic.List[object]]::new()
+        SearchPaths                      = [Collections.Generic.List[string]]::new()
+        ExcludedPaths                    = [Collections.Generic.List[string]]::new()
+        SkippedPaths                     = [Collections.Generic.List[object]]::new()
         RepositoriesWithoutInstallations = [Collections.Generic.List[string]]::new()
     }
     $excluded = [Collections.Generic.HashSet[string]]::new($comparer)
@@ -1164,16 +1168,16 @@ function Find-GlobalSyncInstallation {
                 if ($child.Name -ieq '.git') { continue }
                 if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                     $state.SkippedPaths.Add([pscustomobject]@{
-                        Path = $child.FullName; Reason = 'ReparsePoint'
-                        Message = 'Symbolic links, junctions, and other reparse points are not traversed.'
-                    })
+                            Path = $child.FullName; Reason = 'ReparsePoint'
+                            Message = 'Symbolic links, junctions, and other reparse points are not traversed.'
+                        })
                     continue
                 }
                 if ($excluded.Contains($child.FullName)) {
                     $state.SkippedPaths.Add([pscustomobject]@{
-                        Path = $child.FullName; Reason = 'Excluded'
-                        Message = 'Excluded by -ExcludePath.'
-                    })
+                            Path = $child.FullName; Reason = 'Excluded'
+                            Message = 'Excluded by -ExcludePath.'
+                        })
                     continue
                 }
                 $pending.Push($child.FullName)
@@ -1184,8 +1188,8 @@ function Find-GlobalSyncInstallation {
 
     foreach ($commonDirectory in @($state.CommonDirectories)) {
         $anchor = @($state.Worktrees.Values | Where-Object {
-            [string]::Equals($_.CommonDirectory, $commonDirectory, $comparison)
-        })[0]
+                [string]::Equals($_.CommonDirectory, $commonDirectory, $comparison)
+            })[0]
         $list = Invoke-GlobalSyncGit $anchor.Root @('worktree', 'list', '--porcelain')
         if (-not $list.Succeeded) {
             Add-GlobalSyncDiscoveryIssue $state 'Discovery' "Cannot list the worktrees of '$($anchor.Root)': $($list.Lines -join ' ')" @($anchor.Root)
@@ -1264,10 +1268,10 @@ function Find-GlobalSyncInstallation {
             $receipts.Add($receipt)
         }
         $state.Projects.Add([pscustomobject]@{
-            Root = $projectRoot
-            GitDirectory = $worktree.GitDirectory
-            Receipts = $receipts.ToArray()
-        })
+                Root         = $projectRoot
+                GitDirectory = $worktree.GitDirectory
+                Receipts     = $receipts.ToArray()
+            })
     }
     return $state
 }
@@ -1330,10 +1334,10 @@ function ConvertTo-GlobalSyncDestinationReference {
     param([Parameter(Mandatory)]$Physical)
 
     return [pscustomobject]@{
-        ProjectRoot = $Physical.ProjectRoot
-        Destination = $Physical.Destination
+        ProjectRoot     = $Physical.ProjectRoot
+        Destination     = $Physical.Destination
         DestinationPath = $Physical.Path
-        Configurations = @($Physical.Claims | ForEach-Object { $_.Configuration } | Sort-Object -Unique)
+        Configurations  = @($Physical.Claims | ForEach-Object { $_.Configuration } | Sort-Object -Unique)
     }
 }
 
@@ -1341,9 +1345,9 @@ function ConvertTo-GlobalSyncSourceReference {
     param([Parameter(Mandatory)]$Group)
 
     return [pscustomobject]@{
-        ProviderPackage = $Group.ProviderPackage
+        ProviderPackage    = $Group.ProviderPackage
         SourceRelativePath = $Group.SourceRelativePath
-        SourcePath = $Group.SourcePath
+        SourcePath         = $Group.SourcePath
     }
 }
 
@@ -1361,12 +1365,12 @@ function Add-GlobalSyncConflict {
     $projectRoots = @(@($Projects) + @($destinations | ForEach-Object { $_.ProjectRoot }) |
         Where-Object { $_ } | Sort-Object -Unique)
     $Conflicts.Add([pscustomobject]@{
-        Kind = $Kind
-        Message = $Message
-        Sources = @($Groups | ForEach-Object { ConvertTo-GlobalSyncSourceReference $_ })
-        Destinations = $destinations
-        Projects = $projectRoots
-    })
+            Kind         = $Kind
+            Message      = $Message
+            Sources      = @($Groups | ForEach-Object { ConvertTo-GlobalSyncSourceReference $_ })
+            Destinations = $destinations
+            Projects     = $projectRoots
+        })
     foreach ($group in $Groups) { $group.Blocked = $true }
     foreach ($physical in $Physicals) { $physical.Blocked = $true }
 }
@@ -1425,34 +1429,34 @@ function Get-ConfigurationGlobalSyncPlan {
                     $key = "$($project.Root)|$($file.Destination)"
                     if (-not $physicals.ContainsKey($key)) {
                         $physicals.Add($key, [pscustomobject]@{
-                            Key = $key
-                            ProjectRoot = $project.Root
-                            ReceiptRoot = $project.GitDirectory
-                            Destination = $file.Destination
-                            Path = [IO.Path]::GetFullPath((Join-Path $project.Root $file.Destination))
-                            Claims = [Collections.Generic.List[object]]::new()
-                            SourceKeys = [Collections.Generic.List[string]]::new()
-                            Type = $file.Type
-                            Baseline = $file.State
-                            RecordedIdentity = $file.Identity
-                            Bytes = $null
-                            Hash = $null
-                            Identity = $null
-                            Valid = $false
-                            Blocked = $false
-                            Linked = $false
-                            VirtualBaseline = $file.State
-                            NewBytes = $null
-                            Write = $false
-                            InstalledIdentity = $null
-                        })
+                                Key               = $key
+                                ProjectRoot       = $project.Root
+                                ReceiptRoot       = $project.GitDirectory
+                                Destination       = $file.Destination
+                                Path              = [IO.Path]::GetFullPath((Join-Path $project.Root $file.Destination))
+                                Claims            = [Collections.Generic.List[object]]::new()
+                                SourceKeys        = [Collections.Generic.List[string]]::new()
+                                Type              = $file.Type
+                                Baseline          = $file.State
+                                RecordedIdentity  = $file.Identity
+                                Bytes             = $null
+                                Hash              = $null
+                                Identity          = $null
+                                Valid             = $false
+                                Blocked           = $false
+                                Linked            = $false
+                                VirtualBaseline   = $file.State
+                                NewBytes          = $null
+                                Write             = $false
+                                InstalledIdentity = $null
+                            })
                     }
                     $physical = $physicals[$key]
                     $physical.Claims.Add([pscustomobject]@{
-                        Configuration = $receipt.Configuration
-                        Receipt = $receipt
-                        File = $file
-                    })
+                            Configuration = $receipt.Configuration
+                            Receipt       = $receipt
+                            File          = $file
+                        })
                     $claimLabel = "Configuration '$($receipt.Configuration)' in project '$($project.Root)'"
                     if (-not $resolved.ContainsKey($file.Destination)) {
                         Add-GlobalSyncConflict -Conflicts $conflicts -Kind 'StaleClaim' -Physicals @($physical) `
@@ -1467,11 +1471,11 @@ function Get-ConfigurationGlobalSyncPlan {
                         continue
                     }
                     $recordedKeys = @($file.Provenance | Where-Object { $_.ProviderPackage } | ForEach-Object {
-                        "$($_.ProviderPackage)|$($_.SourceRelativePath)".ToUpperInvariant()
-                    } | Sort-Object -Unique)
+                            "$($_.ProviderPackage)|$($_.SourceRelativePath)".ToUpperInvariant()
+                        } | Sort-Object -Unique)
                     $resolvedKeys = @($mapped | ForEach-Object {
-                        "$($_.ProviderPackage)|$($_.SourceRelativePath)".ToUpperInvariant()
-                    } | Sort-Object -Unique)
+                            "$($_.ProviderPackage)|$($_.SourceRelativePath)".ToUpperInvariant()
+                        } | Sort-Object -Unique)
                     if (($recordedKeys -join "`n") -cne ($resolvedKeys -join "`n")) {
                         $recordedText = if ($recordedKeys.Count -gt 0) { $recordedKeys -join ', ' } else { 'none' }
                         Add-GlobalSyncConflict -Conflicts $conflicts -Kind 'ProviderMapping' -Physicals @($physical) `
@@ -1482,21 +1486,21 @@ function Get-ConfigurationGlobalSyncPlan {
                         $groupKey = [IO.Path]::GetFullPath($mapping.SourcePath)
                         if (-not $groups.ContainsKey($groupKey)) {
                             $groups.Add($groupKey, [pscustomobject]@{
-                                Key = $groupKey
-                                ProviderPackage = $mapping.ProviderPackage
-                                SourceRelativePath = $mapping.SourceRelativePath
-                                SourcePath = $groupKey
-                                ProviderRoot = $providerRoots[$mapping.ProviderPackage]
-                                DestinationKeys = [Collections.Generic.List[string]]::new()
-                                Bytes = $null
-                                Hash = $null
-                                Identity = $null
-                                Valid = $false
-                                Blocked = $false
-                                VirtualBytes = $null
-                                VirtualHash = $null
-                                InstalledIdentity = $null
-                            })
+                                    Key                = $groupKey
+                                    ProviderPackage    = $mapping.ProviderPackage
+                                    SourceRelativePath = $mapping.SourceRelativePath
+                                    SourcePath         = $groupKey
+                                    ProviderRoot       = $providerRoots[$mapping.ProviderPackage]
+                                    DestinationKeys    = [Collections.Generic.List[string]]::new()
+                                    Bytes              = $null
+                                    Hash               = $null
+                                    Identity           = $null
+                                    Valid              = $false
+                                    Blocked            = $false
+                                    VirtualBytes       = $null
+                                    VirtualHash        = $null
+                                    InstalledIdentity  = $null
+                                })
                         }
                         $group = $groups[$groupKey]
                         if (-not $group.DestinationKeys.Contains($key)) { $group.DestinationKeys.Add($key) }
@@ -1506,12 +1510,12 @@ function Get-ConfigurationGlobalSyncPlan {
                 foreach ($destination in $resolved.Keys) {
                     if ($claimed.Contains($destination)) { continue }
                     $notSynchronized.Add([pscustomobject]@{
-                        ProjectRoot = $project.Root
-                        Destination = $destination
-                        Configurations = @($receipt.Configuration)
-                        Reason = 'NotInstalled'
-                        Message = 'The current manifest selects this destination, but the installation does not own it; install the configuration to deploy it.'
-                    })
+                            ProjectRoot    = $project.Root
+                            Destination    = $destination
+                            Configurations = @($receipt.Configuration)
+                            Reason         = 'NotInstalled'
+                            Message        = 'The current manifest selects this destination, but the installation does not own it; install the configuration to deploy it.'
+                        })
                 }
             }
         }
@@ -1539,20 +1543,20 @@ function Get-ConfigurationGlobalSyncPlan {
             if ($physical.Type -ceq 'SymbolicLink') {
                 $physical.Linked = $true
                 $linkIntact = $null -ne $item -and $item.LinkType -eq 'SymbolicLink' -and
-                    [string]$item.Target -ceq $physical.Baseline -and
-                    (Get-ReceiptObjectIdentity -Path $physical.Path) -ceq $physical.RecordedIdentity
+                [string]$item.Target -ceq $physical.Baseline -and
+                (Get-ReceiptObjectIdentity -Path $physical.Path) -ceq $physical.RecordedIdentity
                 if (-not $linkIntact) {
                     Add-GlobalSyncConflict -Conflicts $conflicts -Kind 'ModifiedDestination' -Physicals @($physical) `
                         -Message "$label is a managed symbolic link that is missing, retargeted, or replaced."
                     continue
                 }
                 $notSynchronized.Add([pscustomobject]@{
-                    ProjectRoot = $physical.ProjectRoot
-                    Destination = $physical.Destination
-                    Configurations = @($physical.Claims | ForEach-Object { $_.Configuration } | Sort-Object -Unique)
-                    Reason = 'SymbolicLink'
-                    Message = 'Symbolic-link-managed destinations reference their source directly and are not copied.'
-                })
+                        ProjectRoot    = $physical.ProjectRoot
+                        Destination    = $physical.Destination
+                        Configurations = @($physical.Claims | ForEach-Object { $_.Configuration } | Sort-Object -Unique)
+                        Reason         = 'SymbolicLink'
+                        Message        = 'Symbolic-link-managed destinations reference their source directly and are not copied.'
+                    })
                 continue
             }
             if ($null -eq $item) {
@@ -1591,7 +1595,8 @@ function Get-ConfigurationGlobalSyncPlan {
             $label = "Source '$($group.SourceRelativePath)' of provider '$($group.ProviderPackage)'"
             $pathState = try {
                 Get-SyncSourcePathState -PackageRoot $group.ProviderRoot -Path $group.SourcePath
-            } catch { 'Unsupported' }
+            }
+            catch { 'Unsupported' }
             $item = if ($pathState -eq 'Safe') { Get-ExistingItem $group.SourcePath } else { $null }
             if ($pathState -eq 'Missing' -or ($pathState -eq 'Safe' -and $null -eq $item)) {
                 Add-GlobalSyncConflict -Conflicts $conflicts -Kind 'MissingSource' -Groups @($group) -Physicals $members `
@@ -1648,15 +1653,15 @@ function Get-ConfigurationGlobalSyncPlan {
             $members = @($group.DestinationKeys | ForEach-Object { $physicals[$_] } |
                 Where-Object { -not $_.Linked } | Sort-Object ProjectRoot, Destination)
             $entry = [pscustomobject]@{
-                ProviderPackage = $group.ProviderPackage
-                SourceRelativePath = $group.SourceRelativePath
-                SourcePath = $group.SourcePath
-                Outcome = 'AlreadyCurrent'
-                SourceUpdateProposed = $false
-                SourceUpdated = $false
+                ProviderPackage        = $group.ProviderPackage
+                SourceRelativePath     = $group.SourceRelativePath
+                SourcePath             = $group.SourcePath
+                Outcome                = 'AlreadyCurrent'
+                SourceUpdateProposed   = $false
+                SourceUpdated          = $false
                 IdenticalContributions = $false
-                ContributingProjects = @()
-                Destinations = @()
+                ContributingProjects   = @()
+                Destinations           = @()
             }
             $collection.Add($entry)
             $collectionEntries.Add($group.Key, $entry)
@@ -1665,13 +1670,13 @@ function Get-ConfigurationGlobalSyncPlan {
             if (-not $usable) {
                 $entry.Outcome = 'Blocked'
                 $entry.Destinations = @($members | ForEach-Object {
-                    $reference = ConvertTo-GlobalSyncDestinationReference $_
-                    $reference | Add-Member -NotePropertyName Modified -NotePropertyValue $null
-                    $reference | Add-Member -NotePropertyName Contributed -NotePropertyValue $false
-                    $reference | Add-Member -NotePropertyName MatchesSource -NotePropertyValue $null
-                    $reference | Add-Member -NotePropertyName MatchesProposedSource -NotePropertyValue $false
-                    $reference
-                })
+                        $reference = ConvertTo-GlobalSyncDestinationReference $_
+                        $reference | Add-Member -NotePropertyName Modified -NotePropertyValue $null
+                        $reference | Add-Member -NotePropertyName Contributed -NotePropertyValue $false
+                        $reference | Add-Member -NotePropertyName MatchesSource -NotePropertyValue $null
+                        $reference | Add-Member -NotePropertyName MatchesProposedSource -NotePropertyValue $false
+                        $reference
+                    })
                 continue
             }
             $contributors = [Collections.Generic.List[object]]::new()
@@ -1687,8 +1692,8 @@ function Get-ConfigurationGlobalSyncPlan {
             # A destination that already holds the single proposed content agrees with the collected change,
             # even when its older baseline differs from the current source.
             $independentChanges = @($independent | Where-Object {
-                $proposals.Count -ne 1 -or $_.Hash -cne $proposals[0]
-            })
+                    $proposals.Count -ne 1 -or $_.Hash -cne $proposals[0]
+                })
             if ($independentChanges.Count -gt 0) {
                 $entry.Outcome = 'Conflict'
                 Add-GlobalSyncConflict -Conflicts $conflicts -Kind 'SourceAndDestinationChanged' -Groups @($group) `
@@ -1710,25 +1715,25 @@ function Get-ConfigurationGlobalSyncPlan {
                 $entry.ContributingProjects = @($contributors | ForEach-Object { $_.ProjectRoot } | Sort-Object -Unique)
             }
             $entry.Destinations = @($members | ForEach-Object {
-                $reference = ConvertTo-GlobalSyncDestinationReference $_
-                $relationship = Get-SyncContentRelationship -SourceHash $group.Hash `
-                    -DestinationHash $_.Hash -Baseline $_.VirtualBaseline
-                $matchesProposedSource = $false
-                if ($entry.SourceUpdateProposed) {
-                    $proposedRelationship = Get-SyncContentRelationship -SourceHash $group.VirtualHash `
+                    $reference = ConvertTo-GlobalSyncDestinationReference $_
+                    $relationship = Get-SyncContentRelationship -SourceHash $group.Hash `
                         -DestinationHash $_.Hash -Baseline $_.VirtualBaseline
-                    $matchesProposedSource = $proposedRelationship.SourceMatchesDestination
-                }
-                $reference | Add-Member -NotePropertyName Modified `
-                    -NotePropertyValue (-not $relationship.DestinationMatchesBaseline)
-                $reference | Add-Member -NotePropertyName Contributed `
-                    -NotePropertyValue ($entry.SourceUpdateProposed -and $contributors.Contains($_))
-                $reference | Add-Member -NotePropertyName MatchesSource `
-                    -NotePropertyValue $relationship.SourceMatchesDestination
-                $reference | Add-Member -NotePropertyName MatchesProposedSource `
-                    -NotePropertyValue $matchesProposedSource
-                $reference
-            })
+                    $matchesProposedSource = $false
+                    if ($entry.SourceUpdateProposed) {
+                        $proposedRelationship = Get-SyncContentRelationship -SourceHash $group.VirtualHash `
+                            -DestinationHash $_.Hash -Baseline $_.VirtualBaseline
+                        $matchesProposedSource = $proposedRelationship.SourceMatchesDestination
+                    }
+                    $reference | Add-Member -NotePropertyName Modified `
+                        -NotePropertyValue (-not $relationship.DestinationMatchesBaseline)
+                    $reference | Add-Member -NotePropertyName Contributed `
+                        -NotePropertyValue ($entry.SourceUpdateProposed -and $contributors.Contains($_))
+                    $reference | Add-Member -NotePropertyName MatchesSource `
+                        -NotePropertyValue $relationship.SourceMatchesDestination
+                    $reference | Add-Member -NotePropertyName MatchesProposedSource `
+                        -NotePropertyValue $matchesProposedSource
+                    $reference
+                })
         }
         foreach ($physical in $orderedPhysicals) {
             if ($physical.Linked -or $physical.SourceKeys.Count -lt 2 -or -not (& $testPhysicalUsable $physical)) { continue }
@@ -1818,25 +1823,25 @@ function Get-ConfigurationGlobalSyncPlan {
     $sourceWrites = @($orderedGroups | Where-Object { $_.Valid -and $_.VirtualHash -cne $_.Hash })
     $destinationWrites = @($orderedPhysicals | Where-Object { $_.Write })
     $baselineChanges = @($orderedPhysicals | Where-Object {
-        $_.Valid -and -not $_.Linked -and ($_.Write -or $_.VirtualBaseline -cne $_.Baseline)
-    })
+            $_.Valid -and -not $_.Linked -and ($_.Write -or $_.VirtualBaseline -cne $_.Baseline)
+        })
     $receiptUpdates = [Collections.Generic.Dictionary[string, object]]::new($comparer)
     foreach ($physical in $baselineChanges) {
         foreach ($claim in $physical.Claims) {
             $path = $claim.Receipt.Path
             if (-not $receiptUpdates.ContainsKey($path)) {
                 $receiptUpdates.Add($path, [pscustomobject]@{
-                    Receipt = $claim.Receipt
-                    ProjectRoot = $physical.ProjectRoot
-                    ReceiptRoot = $physical.ReceiptRoot
-                    Entries = [Collections.Generic.List[object]]::new()
-                })
+                        Receipt     = $claim.Receipt
+                        ProjectRoot = $physical.ProjectRoot
+                        ReceiptRoot = $physical.ReceiptRoot
+                        Entries     = [Collections.Generic.List[object]]::new()
+                    })
             }
             $receiptUpdates[$path].Entries.Add([pscustomobject]@{
-                RelativePath = $claim.File.Destination
-                PlannedHash = $physical.VirtualBaseline
-                ProjectPath = $physical.Path
-            })
+                    RelativePath = $claim.File.Destination
+                    PlannedHash  = $physical.VirtualBaseline
+                    ProjectPath  = $physical.Path
+                })
         }
     }
     $changeCount = $sourceWrites.Count + $destinationWrites.Count + $receiptUpdates.Count
@@ -1847,79 +1852,79 @@ function Get-ConfigurationGlobalSyncPlan {
         }
     }
     $projects = @($discovery.Projects | ForEach-Object {
-        [pscustomobject]@{
-            ProjectRoot = $_.Root
-            Configurations = @($_.Receipts | ForEach-Object {
-                [pscustomobject]@{
-                    Configuration = $_.Configuration
-                    SchemaVersion = $_.SchemaVersion
-                    InstallationId = $_.InstallationId
-                    ReceiptPath = $_.Path
-                }
-            })
-        }
-    })
+            [pscustomobject]@{
+                ProjectRoot    = $_.Root
+                Configurations = @($_.Receipts | ForEach-Object {
+                        [pscustomobject]@{
+                            Configuration  = $_.Configuration
+                            SchemaVersion  = $_.SchemaVersion
+                            InstallationId = $_.InstallationId
+                            ReceiptPath    = $_.Path
+                        }
+                    })
+            }
+        })
     $newCounts = {
         param([int]$SourceUpdates, [int]$DestinationUpdates, [int]$BaselineUpdates, [int]$ReceiptUpdates)
         [pscustomobject]@{
-            SourceUpdates = $SourceUpdates
+            SourceUpdates      = $SourceUpdates
             DestinationUpdates = $DestinationUpdates
-            BaselineUpdates = $BaselineUpdates
-            ReceiptUpdates = $ReceiptUpdates
+            BaselineUpdates    = $BaselineUpdates
+            ReceiptUpdates     = $ReceiptUpdates
         }
     }
     $result = [pscustomobject]@{
-        Direction = $Direction
-        ConfigurationRoot = $configurationRootPath
-        ProjectSearchPaths = $discovery.SearchPaths.ToArray()
-        Status = $status
-        Executed = $false
-        Discovery = [pscustomobject]@{
-            SearchPaths = $discovery.SearchPaths.ToArray()
-            ExcludedPaths = $discovery.ExcludedPaths.ToArray()
-            Complete = $discovery.Errors.Count -eq 0 -and $discovery.SkippedPaths.Count -eq 0
-            Blocked = $discovery.Errors.Count -gt 0
-            RepositoriesInspected = $discovery.Worktrees.Count
+        Direction             = $Direction
+        ConfigurationRoot     = $configurationRootPath
+        ProjectSearchPaths    = $discovery.SearchPaths.ToArray()
+        Status                = $status
+        Executed              = $false
+        Discovery             = [pscustomobject]@{
+            SearchPaths                      = $discovery.SearchPaths.ToArray()
+            ExcludedPaths                    = $discovery.ExcludedPaths.ToArray()
+            Complete                         = $discovery.Errors.Count -eq 0 -and $discovery.SkippedPaths.Count -eq 0
+            Blocked                          = $discovery.Errors.Count -gt 0
+            RepositoriesInspected            = $discovery.Worktrees.Count
             RepositoriesWithoutInstallations = @($discovery.RepositoriesWithoutInstallations | Sort-Object)
-            SkippedPaths = @($discovery.SkippedPaths | Sort-Object Path)
+            SkippedPaths                     = @($discovery.SkippedPaths | Sort-Object Path)
         }
-        Projects = $projects
-        CollectionEvaluated = $collectionEvaluated
-        Collection = $collection.ToArray()
+        Projects              = $projects
+        CollectionEvaluated   = $collectionEvaluated
+        Collection            = $collection.ToArray()
         DistributionEvaluated = $distributionEvaluated
-        Distribution = $distribution.ToArray()
-        BaselineUpdates = @($baselineChanges | ForEach-Object {
-            $reference = ConvertTo-GlobalSyncDestinationReference $_
-            $reference | Add-Member -NotePropertyName PreviousState -NotePropertyValue $_.Baseline
-            $reference | Add-Member -NotePropertyName NewState -NotePropertyValue $_.VirtualBaseline
-            $reference
-        })
-        Conflicts = $conflicts.ToArray()
-        NotSynchronized = @($notSynchronized | Sort-Object ProjectRoot, Destination)
-        Notes = $discovery.Notes.ToArray()
-        Failure = $null
-        Summary = [pscustomobject]@{
-            Projects = $projects.Count
-            Installations = @($projects | ForEach-Object { $_.Configurations }).Count
-            DestinationsAlreadyCurrent = @($distribution | Where-Object Outcome -eq 'AlreadyCurrent').Count
+        Distribution          = $distribution.ToArray()
+        BaselineUpdates       = @($baselineChanges | ForEach-Object {
+                $reference = ConvertTo-GlobalSyncDestinationReference $_
+                $reference | Add-Member -NotePropertyName PreviousState -NotePropertyValue $_.Baseline
+                $reference | Add-Member -NotePropertyName NewState -NotePropertyValue $_.VirtualBaseline
+                $reference
+            })
+        Conflicts             = $conflicts.ToArray()
+        NotSynchronized       = @($notSynchronized | Sort-Object ProjectRoot, Destination)
+        Notes                 = $discovery.Notes.ToArray()
+        Failure               = $null
+        Summary               = [pscustomobject]@{
+            Projects                    = $projects.Count
+            Installations               = @($projects | ForEach-Object { $_.Configurations }).Count
+            DestinationsAlreadyCurrent  = @($distribution | Where-Object Outcome -eq 'AlreadyCurrent').Count
             LocallyModifiedDestinations = @($distribution | Where-Object Outcome -eq 'LocallyModified').Count
-            Conflicts = $conflicts.Count
-            Planned = & $newCounts $sourceWrites.Count $destinationWrites.Count $baselineChanges.Count $receiptUpdates.Count
-            Executed = & $newCounts 0 0 0 0
+            Conflicts                   = $conflicts.Count
+            Planned                     = & $newCounts $sourceWrites.Count $destinationWrites.Count $baselineChanges.Count $receiptUpdates.Count
+            Executed                    = & $newCounts 0 0 0 0
         }
     }
     return [pscustomobject]@{
-        Result = $result
-        SourceWrites = $sourceWrites
+        Result            = $result
+        SourceWrites      = $sourceWrites
         DestinationWrites = $destinationWrites
-        BaselineChanges = $baselineChanges
-        SourcesToVerify = @($orderedGroups | Where-Object {
-            $group = $_
-            $_.Valid -and ($_.VirtualHash -cne $_.Hash -or @($baselineChanges | Where-Object {
-                $_.SourceKeys.Contains($group.Key)
-            }).Count -gt 0)
-        })
-        ReceiptUpdates = @($receiptUpdates.Values | Sort-Object { $_.Receipt.Path })
+        BaselineChanges   = $baselineChanges
+        SourcesToVerify   = @($orderedGroups | Where-Object {
+                $group = $_
+                $_.Valid -and ($_.VirtualHash -cne $_.Hash -or @($baselineChanges | Where-Object {
+                            $_.SourceKeys.Contains($group.Key)
+                        }).Count -gt 0)
+            })
+        ReceiptUpdates    = @($receiptUpdates.Values | Sort-Object { $_.Receipt.Path })
     }
 }
 
@@ -1944,8 +1949,8 @@ function Write-ConfigurationGlobalSyncReport {
     Write-ConfigurationTreeRow -Rows $metadata -ForceInformation
     $discovery = $Result.Discovery
     $scope = if ($discovery.Blocked) { 'blocked by discovery conflicts' }
-        elseif ($discovery.Complete) { 'complete' }
-        else { "limited; $($discovery.SkippedPaths.Count) directory path(s) were not traversed" }
+    elseif ($discovery.Complete) { 'complete' }
+    else { "limited; $($discovery.SkippedPaths.Count) directory path(s) were not traversed" }
     & $write "Discovery: $scope"
     $discoveryRows = @(
         @($discovery.SearchPaths | ForEach-Object { @{ Label = 'Search path'; Value = $_ } })
@@ -1974,16 +1979,16 @@ function Write-ConfigurationGlobalSyncReport {
             $outcome = if ($entry.Outcome -eq 'AlreadyCurrent') { 'NoCollectionUpdate' } else { $entry.Outcome }
             & $emit "  ├─ [$outcome] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
             $sourceState = if ($entry.SourceUpdated) { 'updated' }
-                elseif ($entry.SourceUpdateProposed) { 'update proposed, not executed' }
-                else { 'not updated' }
+            elseif ($entry.SourceUpdateProposed) { 'update proposed, not executed' }
+            else { 'not updated' }
             & $emit "    Source ($sourceState): $($entry.SourcePath)"
             foreach ($destination in $entry.Destinations) {
                 $label = if ($destination.Contributed) { 'Contributed' }
-                    elseif ($null -eq $destination.Modified) { 'Not evaluated' }
-                    elseif ($destination.Modified -and $destination.MatchesProposedSource) { 'Modified (already matches collected change)' }
-                    elseif ($destination.Modified -and $destination.MatchesSource) { 'Modified (already matches source)' }
-                    elseif ($destination.Modified) { 'Modified' }
-                    else { 'Unchanged' }
+                elseif ($null -eq $destination.Modified) { 'Not evaluated' }
+                elseif ($destination.Modified -and $destination.MatchesProposedSource) { 'Modified (already matches collected change)' }
+                elseif ($destination.Modified -and $destination.MatchesSource) { 'Modified (already matches source)' }
+                elseif ($destination.Modified) { 'Modified' }
+                else { 'Unchanged' }
                 $destinationEmit = if ($label -eq 'Unchanged') { $verbose } else { $emit }
                 & $destinationEmit "    $($label): $(& $describe $destination)"
             }
@@ -2005,7 +2010,8 @@ function Write-ConfigurationGlobalSyncReport {
         }
         $matchingLabel = if ($Result.Direction -eq 'All') {
             'Destination files matching collection-result source content'
-        } else { 'Destination files matching source files' }
+        }
+        else { 'Destination files matching source files' }
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
             @{ Label = $matchingLabel; Value = $Result.Summary.DestinationsAlreadyCurrent }
             @{ Label = 'Destination files locally modified (preserved)'; Value = $Result.Summary.LocallyModifiedDestinations }
@@ -2017,9 +2023,9 @@ function Write-ConfigurationGlobalSyncReport {
     $baselineReports = @()
     foreach ($baseline in $Result.BaselineUpdates) {
         $destinationUpdate = @($Result.Distribution | Where-Object {
-            $_.ProjectRoot -eq $baseline.ProjectRoot -and $_.Destination -eq $baseline.Destination -and
+                $_.ProjectRoot -eq $baseline.ProjectRoot -and $_.Destination -eq $baseline.Destination -and
                 $_.UpdateProposed
-        })
+            })
         if ($destinationUpdate.Count -eq 0) {
             $label = if ($Result.Status -eq 'Blocked') { 'Baseline update not executed' } else { 'Baseline update' }
             $baselineReports += "[$label] $(& $describe $baseline)"
@@ -2111,14 +2117,15 @@ function Invoke-ConfigurationGlobalSync {
             "Global synchronization is blocked by $($result.Conflicts.Count) conflict(s); no files or receipts were changed."
         )
         $PSCmdlet.ThrowTerminatingError([Management.Automation.ErrorRecord]::new(
-            $exception, 'GlobalSynchronizationBlocked', [Management.Automation.ErrorCategory]::InvalidOperation, $result
-        ))
+                $exception, 'GlobalSynchronizationBlocked', [Management.Automation.ErrorCategory]::InvalidOperation, $result
+            ))
     }
     if (-not $hasChanges) {
         if ($PassThru) { $result }
         return
     }
-    if (-not $PSCmdlet.ShouldProcess($result.ConfigurationRoot,
+    if ($WhatIfPreference -or
+        -not $PSCmdlet.ShouldProcess($result.ConfigurationRoot,
             "Synchronize $($result.Summary.Installations) configuration installation(s) ($Direction)")) {
         if ($PassThru) { $result }
         return
@@ -2180,8 +2187,8 @@ function Invoke-ConfigurationGlobalSync {
             }
             foreach ($entry in $update.Entries) {
                 $recorded = @($written.Files | Where-Object {
-                    [string]::Equals($_.Destination, $entry.RelativePath, [StringComparison]::OrdinalIgnoreCase)
-                })
+                        [string]::Equals($_.Destination, $entry.RelativePath, [StringComparison]::OrdinalIgnoreCase)
+                    })
                 if ($recorded.Count -ne 1 -or $recorded[0].State -cne $entry.PlannedHash -or
                     $recorded[0].Identity -cne (Get-ReceiptObjectIdentity -Path $entry.ProjectPath)) {
                     throw "Synchronized receipt baseline verification failed: $($entry.RelativePath) in $($update.Receipt.Path)"
@@ -2198,13 +2205,13 @@ function Invoke-ConfigurationGlobalSync {
         for ($index = $journal.Count - 1; $index -ge 0; $index--) {
             $record = $journal[$index]
             $report = [pscustomobject]@{
-                Path = $record.Path
-                BackupPath = $record.BackupPath
-                StagePath = $record.StagePath
+                Path           = $record.Path
+                BackupPath     = $record.BackupPath
+                StagePath      = $record.StagePath
                 RollbackStatus = 'Unchanged'
-                RollbackError = $null
-                BackupPresent = $false
-                StagePresent = $false
+                RollbackError  = $null
+                BackupPresent  = $false
+                StagePresent   = $false
             }
             try {
                 if ($null -ne (Get-ExistingItem $record.BackupPath)) { $report.RollbackStatus = 'Restored' }
@@ -2223,28 +2230,28 @@ function Invoke-ConfigurationGlobalSync {
             $records.Insert(0, $report)
         }
         $recovery = @($records | Where-Object RollbackStatus -eq 'Failed' | ForEach-Object {
-            if ($_.BackupPresent) {
-                "The original content of '$($_.Path)' is preserved at '$($_.BackupPath)'. Inspect '$($_.Path)', then restore the backup manually."
-            }
-            else {
-                "Inspect '$($_.Path)' manually; no synchronization backup remains at '$($_.BackupPath)'."
-            }
-        })
+                if ($_.BackupPresent) {
+                    "The original content of '$($_.Path)' is preserved at '$($_.BackupPath)'. Inspect '$($_.Path)', then restore the backup manually."
+                }
+                else {
+                    "Inspect '$($_.Path)' manually; no synchronization backup remains at '$($_.BackupPath)'."
+                }
+            })
         $recovery += @($records | Where-Object StagePresent | ForEach-Object {
-            "Remove the leftover staging file '$($_.StagePath)' after inspection."
-        })
+                "Remove the leftover staging file '$($_.StagePath)' after inspection."
+            })
         foreach ($entry in @($result.Collection) + @($result.Distribution)) {
             if ($entry.Outcome -eq 'Planned') { $entry.Outcome = 'NotExecuted' }
         }
         $result.Status = if ($rollbackErrors.Count -gt 0) { 'RollbackFailed' } else { 'RolledBack' }
         $result.Failure = [pscustomobject]@{
-            Message = $failure.Exception.Message
-            Error = $failure
+            Message           = $failure.Exception.Message
+            Error             = $failure
             RollbackSucceeded = $rollbackErrors.Count -eq 0
-            RollbackErrors = $rollbackErrors.ToArray()
-            AffectedPaths = @($records | ForEach-Object { $_.Path })
-            Journal = $records.ToArray()
-            Recovery = $recovery
+            RollbackErrors    = $rollbackErrors.ToArray()
+            AffectedPaths     = @($records | ForEach-Object { $_.Path })
+            Journal           = $records.ToArray()
+            Recovery          = $recovery
         }
         Write-ConfigurationGlobalSyncReport -Result $result -Planned $false
         $message = if ($rollbackErrors.Count -gt 0) {
@@ -2255,9 +2262,9 @@ function Invoke-ConfigurationGlobalSync {
         }
         $errorId = if ($rollbackErrors.Count -gt 0) { 'GlobalSynchronizationRollbackFailed' } else { 'GlobalSynchronizationFailed' }
         $PSCmdlet.ThrowTerminatingError([Management.Automation.ErrorRecord]::new(
-            [InvalidOperationException]::new($message, $failure.Exception), $errorId,
-            [Management.Automation.ErrorCategory]::WriteError, $result
-        ))
+                [InvalidOperationException]::new($message, $failure.Exception), $errorId,
+                [Management.Automation.ErrorCategory]::WriteError, $result
+            ))
     }
 
     foreach ($record in $journal) {
@@ -2286,10 +2293,10 @@ function Invoke-ConfigurationGlobalSync {
     }
     $planned = $result.Summary.Planned
     $result.Summary.Executed = [pscustomobject]@{
-        SourceUpdates = $planned.SourceUpdates
+        SourceUpdates      = $planned.SourceUpdates
         DestinationUpdates = $planned.DestinationUpdates
-        BaselineUpdates = $planned.BaselineUpdates
-        ReceiptUpdates = $planned.ReceiptUpdates
+        BaselineUpdates    = $planned.BaselineUpdates
+        ReceiptUpdates     = $planned.ReceiptUpdates
     }
     $result.Status = 'Completed'
     $result.Executed = $true
