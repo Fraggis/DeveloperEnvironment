@@ -56,8 +56,8 @@ and `All` is magenta. Colour requires a host supporting virtual-terminal output 
 produce plain messages. Reporting still uses the information stream with explicit
 `InformationAction Continue`, so caller information preferences do not suppress it.
 Stream 6 can be redirected as before; raw captured `MessageData` may contain ANSI
-sequences when colour is enabled. Direction names, visible text, and structured
-`-PassThru` results are unchanged.
+sequences when colour is enabled. Direction names and structured `-PassThru` results are
+unchanged.
 
 ## Conflicts and result
 
@@ -73,6 +73,15 @@ have been proposed but not executed; `Completed` means they were applied. A bloc
 operation reports the conflict or failure instead. The result status values remain available to
 scripts through `-PassThru` or the error target object. Report sections use tree markers, and
 label/value rows align within each section for easier scanning.
+Evaluated Collection and Distribution sections show their direction in the heading and, when
+updates are planned, a separate `Status: Planned` row. The report is printed before execution,
+including for operations that subsequently succeed; the completion message reports executed
+updates. No section status row is added for a no-change or blocked plan.
+Actionable files appear under `Files (proposed)`, grouped by project name and destination
+directory. Collection entries identify contributions and source-update outcomes; distribution
+entries distinguish updates, preserved local edits, and conflicts. Projects with identical names
+are numbered in the report. Full project and source-to-destination paths are available with
+`-Verbose`; already-current entries remain verbose-only.
 
 Collection groups destinations by source file path. Its count of source files requiring no collection
 update includes sources with no eligible destination contribution, even if a source and

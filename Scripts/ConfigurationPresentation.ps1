@@ -24,6 +24,23 @@ function Write-ConfigurationSyncHeading {
 function Write-ConfigurationTreeRow {
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows, [switch]$ForceInformation)
 
+    $writeChildren = {
+        param([object[]]$Children, [string]$Prefix)
+
+        for ($childIndex = 0; $childIndex -lt $Children.Count; $childIndex++) {
+            $child = $Children[$childIndex]
+            $childLast = $childIndex -eq $Children.Count - 1
+            $childBranch = if ($childLast) { '└─' } else { '├─' }
+            $text = if ($child -is [System.Collections.IDictionary]) { $child.Text } else { $child }
+            $message = "$Prefix$childBranch $text"
+            if ($ForceInformation) { Write-Information -MessageData $message -InformationAction Continue }
+            else { Write-Information -MessageData $message }
+            if ($child -is [System.Collections.IDictionary] -and $child.Contains('Children')) {
+                $continuation = if ($childLast) { '   ' } else { '│  ' }
+                & $writeChildren @($child.Children) "$Prefix$continuation"
+            }
+        }
+    }
     $labelWidth = 0
     foreach ($row in $Rows) {
         if ($row.Contains('Label') -and $null -ne $row['Label']) {
@@ -49,14 +66,8 @@ function Write-ConfigurationTreeRow {
         if ($ForceInformation) { Write-Information -MessageData $message -InformationAction Continue }
         else { Write-Information -MessageData $message }
         if ($row.Contains('Children')) {
-            $children = @($row['Children'])
-            for ($childIndex = 0; $childIndex -lt $children.Count; $childIndex++) {
-                $continuation = if ($last) { ' ' } else { '│' }
-                $childBranch = if ($childIndex -eq $children.Count - 1) { '└─' } else { '├─' }
-                $message = "  $continuation  $childBranch $($children[$childIndex])"
-                if ($ForceInformation) { Write-Information -MessageData $message -InformationAction Continue }
-                else { Write-Information -MessageData $message }
-            }
+            $continuation = if ($last) { ' ' } else { '│' }
+            & $writeChildren @($row['Children']) "  $continuation  "
         }
     }
 }
@@ -64,14 +75,33 @@ function Write-ConfigurationTreeRow {
 function Write-ConfigurationFileTree {
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Files,
+        [switch]$GroupByProject,
         [switch]$ForceInformation
     )
 
-    $rows = @(
-        foreach ($group in @($Files | Group-Object Directory | Sort-Object Name)) {
+    $directoryRows = {
+        param([object[]]$ProjectFiles)
+        foreach ($group in @($ProjectFiles | Group-Object Directory | Sort-Object Name)) {
             @{ Text = $group.Name; Children = @($group.Group | ForEach-Object { $_.Text }) }
         }
-    )
+    }
+    $rows = @(if ($GroupByProject) {
+        $projects = @($Files | Group-Object ProjectRoot | Sort-Object Name)
+        $names = @($projects | ForEach-Object {
+                [IO.Path]::GetFileName([IO.Path]::TrimEndingDirectorySeparator($_.Name))
+            })
+        for ($index = 0; $index -lt $projects.Count; $index++) {
+            $name = $names[$index]
+            if ([string]::IsNullOrEmpty($name)) { $name = $projects[$index].Name }
+            if (@($names | Where-Object { $_ -eq $name }).Count -gt 1) {
+                $name += " [$($index + 1)]"
+            }
+            Write-Verbose "Project ${name}: $($projects[$index].Name)"
+            @{ Text = $name; Children = @(& $directoryRows $projects[$index].Group) }
+        }
+    }
+    else { & $directoryRows $Files })
     if ($rows.Count -eq 0) { $rows = @(@{ Text = '(none)' }) }
+    if ($GroupByProject) { $rows = @(@{ Text = 'Files (proposed):'; Children = @($rows) }) }
     Write-ConfigurationTreeRow -Rows $rows -ForceInformation:$ForceInformation
 }

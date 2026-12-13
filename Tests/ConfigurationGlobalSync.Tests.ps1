@@ -829,9 +829,9 @@ Describe 'Global configuration synchronization' {
 
             $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction All -WhatIf 6>&1 | Out-String
-            $report | Should -Match 'Contributed: project'
+            $report | Should -Match 'settings\.json \(Contributed\)'
             $report | Should -Match 'Destination files matching collection-result source content:\s+4'
-            $report | Should -Match ([regex]::Escape($two))
+            $report | Should -Match 'project two'
             $report | Should -Match 'planned; not executed'
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
             $report | Should -Not -Match 'completed successfully'
@@ -844,8 +844,8 @@ Describe 'Global configuration synchronization' {
 
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
             $report | Should -Match 'Status:[ ]+Planned'
-            $report | Should -Match 'Contributed: project'
-            $report | Should -Match ([regex]::Escape($two))
+            $report | Should -Match 'settings\.json \(Contributed\)'
+            $report | Should -Match 'project two'
             $report | Should -Match 'Summary \(planned; not executed\):'
             $report | Should -Match 'completed successfully; the planned changes were executed'
             $report | Should -Match 'Executed updates: 2 source files, 2 destination files,'
@@ -870,9 +870,13 @@ Describe 'Global configuration synchronization' {
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
             $report | Should -Match 'Status:[ ]+Blocked'
             $report | Should -Match 'NotExecuted'
-            $report | Should -Match 'Contributed: project'
+            $report | Should -Match 'settings\.json \(Contributed\)'
             $report | Should -Match 'Conflicts:'
             $report | Should -Match 'Summary:'
+            $collection = [regex]::Match($report, '(?ms)^Collection \(destinations to sources\):\r?\n(.*?)(?=^Distribution:)')
+            $collection.Success | Should -BeTrue
+            $collection.Value | Should -Not -Match '(?m)^  .*Status:'
+            $report | Should -Match '(?m)^Distribution: not evaluated because collection is blocked by conflicts\.\r?$'
             $captured.Exception.Message | Should -Match 'blocked by .* conflict'
             $report | Should -Not -Match 'completed successfully'
             Get-GlobalState | Should -BeExactly $before
@@ -1389,8 +1393,171 @@ Describe 'Global configuration synchronization' {
             $report | Should -Match 'Configuration installations found:\s+2'
             $report | Should -Match 'Source files requiring no collection update:\s+1'
             $report | Should -Match 'Destination files matching collection-result source content:\s+2'
+            $report | Should -Match '(?m)^Collection \(destinations to sources\):\s*$'
+            $report | Should -Match '(?m)^Distribution \(sources to destinations\):\s*$'
+            $sections = [regex]::Match($report, '(?ms)^Collection \(destinations to sources\):\r?\n(.*?)(?=^Summary:)')
+            $sections.Success | Should -BeTrue
+            $sections.Value | Should -Not -Match '(?m)^  .*Status:'
             $report | Should -Not -Match 'Projects:|planned; not executed|Proposed updates have not been executed'
             Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'reports planned section status before and after executing an All synchronization' {
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'project two'
+            Install-GlobalConfiguration $one Example
+            Install-GlobalConfiguration $two Example
+            Write-Text (Join-Path $one $settingsDestination) 'collected change'
+            $before = Get-GlobalState
+
+            foreach ($preview in $true, $false) {
+                $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                    -Direction All -WhatIf:$preview -Confirm:$false -PassThru 6>&1
+                $result = @($output | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
+                $report = $output | Out-String
+                $collection = [regex]::Match($report, '(?ms)^Collection \(destinations to sources\):\r?\n(.*?)(?=^Distribution \(sources to destinations\):)')
+                $distribution = [regex]::Match($report, '(?ms)^Distribution \(sources to destinations\):\r?\n(.*?)(?=^Summary)')
+                $collection.Success | Should -BeTrue
+                $distribution.Success | Should -BeTrue
+                foreach ($section in @(
+                        @{ Match = $collection; Summaries = @('Source files requiring no collection update') }
+                        @{ Match = $distribution; Summaries = @(
+                                'Destination files matching collection-result source content'
+                                'Destination files locally modified (preserved)'
+                            ) }
+                    )) {
+                    $text = $section.Match.Value
+                    $lines = @($text -split '\r?\n')
+                    $lines[1] | Should -Match 'Status:\s+Planned\s*$'
+                    $entries = [regex]::Matches($text, 'Update \[Copy\] \[Planned\]: settings\.json')
+                    $entries.Count | Should -BeGreaterThan 0
+                    $statusIndex = $text.IndexOf('Status:')
+                    $statusIndex | Should -BeGreaterThan 0
+                    $entries[0].Index | Should -BeGreaterThan $statusIndex
+                    foreach ($summary in $section.Summaries) {
+                        $text.IndexOf($summary) | Should -BeGreaterThan $entries[$entries.Count - 1].Index
+                    }
+                    $text | Should -Not -Match 'Status:\s+Executed'
+                }
+                if ($preview) {
+                    $result.Status | Should -BeExactly 'Planned'
+                    $result.Executed | Should -BeFalse
+                    $report | Should -Not -Match 'completed successfully'
+                    Get-GlobalState | Should -BeExactly $before
+                }
+                else {
+                    $result.Status | Should -BeExactly 'Completed'
+                    $result.Executed | Should -BeTrue
+                    $report | Should -Match 'completed successfully; the planned changes were executed'
+                    Read-Text $settingsSource | Should -BeExactly 'collected change'
+                    Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'collected change'
+                }
+            }
+        }
+
+        It 'groups actionable files by project and directory for collection and distribution previews' {
+            $package = Write-GlobalPackage Grouped @(
+                @{ source = 'alpha.txt'; destination = 'config/alpha.txt' }
+                @{ source = 'beta.txt'; destination = 'config/beta.txt' }
+                @{ source = 'local.txt'; destination = 'config/local.txt' }
+            )
+            foreach ($name in 'alpha.txt', 'beta.txt', 'local.txt') {
+                Write-Text (Join-Path $package $name) "baseline $name"
+            }
+            $one = Initialize-GlobalProject 'project one'
+            $two = Initialize-GlobalProject 'project two'
+            foreach ($project in $one, $two) { Install-GlobalConfiguration $project Grouped }
+            Write-Text (Join-Path $one 'config\alpha.txt') 'collected alpha'
+            Write-Text (Join-Path $one 'config\beta.txt') 'collected beta'
+            Write-Text (Join-Path $two 'config\alpha.txt') 'collected alpha'
+            $before = Get-GlobalState
+
+            $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToSource -WhatIf -PassThru -Verbose 4>&1 6>&1
+            $information = @($output | Where-Object { $_ -is [Management.Automation.InformationRecord] })
+            $report = $information | Out-String
+            $collection = [regex]::Match($report, '(?ms)^Collection \(destinations to sources\):\r?\n(.*?)(?=^Summary)')
+            $collection.Success | Should -BeTrue
+            $text = $collection.Value
+            ($text -split '\r?\n')[1] | Should -Match 'Status:\s+Planned\s*$'
+            $text.IndexOf('Files (proposed):') | Should -BeGreaterThan $text.IndexOf('Status:')
+            $text.IndexOf('project one') | Should -BeGreaterThan $text.IndexOf('Files (proposed):')
+            $text.IndexOf('alpha.txt') | Should -BeGreaterThan $text.IndexOf('project one')
+            $text.IndexOf('beta.txt') | Should -BeGreaterThan $text.IndexOf('alpha.txt')
+            $text.IndexOf('project two') | Should -BeGreaterThan $text.IndexOf('beta.txt')
+            ([regex]::Matches($text, 'Update \[Copy\] \[Planned\]: .* \(Contributed\)')).Count | Should -Be 3
+            ([regex]::Matches($text, '(?m)^.*\bconfig\r?$')).Count | Should -Be 2
+            $text.Substring($text.IndexOf('project one'), $text.IndexOf('project two') - $text.IndexOf('project one')) |
+                Should -Match '(?s)config.*alpha\.txt.*beta\.txt'
+            $text.Substring($text.IndexOf('project two')) | Should -Match '(?s)config.*alpha\.txt'
+            $text | Should -Match 'Source files requiring no collection update:\s+1'
+            $fileTree = $text.Substring($text.IndexOf('Files (proposed):'),
+                $text.IndexOf('Source files requiring no collection update:') - $text.IndexOf('Files (proposed):'))
+            $fileTree | Should -Not -Match ([regex]::Escape($projectsRoot))
+            $verbose = $output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String
+            $verbose | Should -Match ([regex]::Escape((Join-Path $package 'alpha.txt')))
+            $verbose | Should -Match ([regex]::Escape((Join-Path $one 'config\alpha.txt')))
+            Get-GlobalState | Should -BeExactly $before
+
+            foreach ($project in $one, $two) {
+                foreach ($name in 'alpha.txt', 'beta.txt') {
+                    Write-Text (Join-Path $project "config\$name") "baseline $name"
+                }
+            }
+            Write-Text (Join-Path $package 'alpha.txt') 'updated alpha'
+            Write-Text (Join-Path $package 'beta.txt') 'updated beta'
+            Write-Text (Join-Path $one 'config\local.txt') 'preserved local'
+            $before = Get-GlobalState
+            $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToDestinations -WhatIf -PassThru -Verbose 4>&1 6>&1
+            $result = @($output | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
+            $report = @($output | Where-Object { $_ -is [Management.Automation.InformationRecord] }) | Out-String
+            $distribution = [regex]::Match($report, '(?ms)^Distribution \(sources to destinations\):\r?\n(.*?)(?=^Summary)')
+            $distribution.Success | Should -BeTrue
+            $text = $distribution.Value
+            ($text -split '\r?\n')[1] | Should -Match 'Status:\s+Planned\s*$'
+            $text.IndexOf('Files (proposed):') | Should -BeGreaterThan $text.IndexOf('Status:')
+            $text.IndexOf('project one') | Should -BeGreaterThan $text.IndexOf('Files (proposed):')
+            $text.IndexOf('project two') | Should -BeGreaterThan $text.IndexOf('local.txt')
+            ([regex]::Matches($text, 'Update \[Copy\] \[Planned\]: (alpha|beta)\.txt')).Count | Should -Be 4
+            $text | Should -Match 'Preserved \[Copy\] \[LocallyModified\]: local\.txt'
+            ([regex]::Matches($text, '(?m)^.*\bconfig\r?$')).Count | Should -Be 2
+            $text.Substring($text.IndexOf('project one'), $text.IndexOf('project two') - $text.IndexOf('project one')) |
+                Should -Match '(?s)config.*alpha\.txt.*beta\.txt.*local\.txt'
+            $text.Substring($text.IndexOf('project two')) | Should -Match '(?s)config.*alpha\.txt.*beta\.txt'
+            $text | Should -Match 'Destination files matching source files:\s+1'
+            $text | Should -Match 'Destination files locally modified \(preserved\):\s+1'
+            $text | Should -Not -Match ([regex]::Escape($projectsRoot))
+            $result.Summary.Planned.DestinationUpdates | Should -Be 4
+            $verbose = $output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String
+            $verbose | Should -Match ([regex]::Escape((Join-Path $package 'alpha.txt')))
+            $verbose | Should -Match ([regex]::Escape((Join-Path $two 'config\alpha.txt')))
+            $verbose | Should -Match 'Unchanged \[Copy\] \[AlreadyCurrent\].*local\.txt'
+            Get-GlobalState | Should -BeExactly $before
+        }
+
+        It 'distinguishes same-named projects and identifies their full paths in verbose output' {
+            $one = Initialize-GlobalProject 'group one\same'
+            $two = Initialize-GlobalProject 'group two\same'
+            foreach ($project in $one, $two) { Install-GlobalConfiguration $project Example }
+            Write-Text $settingsSource 'source change'
+            $before = @((Get-Snapshot $one), (Get-Snapshot $two),
+                (Get-ReceiptState $one Example $settingsDestination),
+                (Get-ReceiptState $two Example $settingsDestination),
+                (Read-Text $settingsSource))
+
+            $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                -Direction ToDestinations -WhatIf -Verbose 4>&1 6>&1
+            $report = @($output | Where-Object { $_ -is [Management.Automation.InformationRecord] }) | Out-String
+            $report | Should -Match 'same \[1\]'
+            $report | Should -Match 'same \[2\]'
+            $verbose = $output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String
+            $verbose | Should -Match "Project same \[1\]: $([regex]::Escape($one))"
+            $verbose | Should -Match "Project same \[2\]: $([regex]::Escape($two))"
+            @((Get-Snapshot $one), (Get-Snapshot $two),
+                (Get-ReceiptState $one Example $settingsDestination),
+                (Get-ReceiptState $two Example $settingsDestination),
+                (Read-Text $settingsSource)) | Should -BeExactly $before
         }
 
         It 'does not describe an unchanged collection outcome as matching destinations' {
@@ -1534,7 +1701,7 @@ Describe 'Global configuration synchronization' {
 
             $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToSource -WhatIf 6>&1 | Out-String
-            $report | Should -Match 'Contributed: project'
+            $report | Should -Match 'settings\.json \(Contributed\)'
             $report | Should -Not -Match 'Unchanged: project'
             $verbose = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToSource -WhatIf -Verbose 4>&1 6>&1

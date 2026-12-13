@@ -1933,7 +1933,6 @@ function Write-ConfigurationGlobalSyncReport {
 
     $write = { param([string]$Message) Write-Information -MessageData $Message -InformationAction Continue }
     $verbose = { param([string]$Message) Write-Verbose $Message }
-    $suffix = if ($Planned) { ' (planned)' } else { '' }
     $describe = { param($Reference) "project '$($Reference.ProjectRoot)': $($Reference.Destination) [$($Reference.Configurations -join ', ')]" }
     Write-ConfigurationSyncHeading -Heading 'Global configuration synchronization' -Direction $Result.Direction
     $metadata = @(
@@ -1973,41 +1972,89 @@ function Write-ConfigurationGlobalSyncReport {
         }
     }
     if ($Result.CollectionEvaluated) {
-        & $write "Collection (destinations to sources)$($suffix):"
-        foreach ($entry in $Result.Collection) {
-            $emit = if ($entry.Outcome -eq 'AlreadyCurrent') { $verbose } else { $write }
-            $outcome = if ($entry.Outcome -eq 'AlreadyCurrent') { 'NoCollectionUpdate' } else { $entry.Outcome }
-            & $emit "  ├─ [$outcome] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
-            $sourceState = if ($entry.SourceUpdated) { 'updated' }
-            elseif ($entry.SourceUpdateProposed) { 'update proposed, not executed' }
-            else { 'not updated' }
-            & $emit "    Source ($sourceState): $($entry.SourcePath)"
-            foreach ($destination in $entry.Destinations) {
-                $label = if ($destination.Contributed) { 'Contributed' }
-                elseif ($null -eq $destination.Modified) { 'Not evaluated' }
-                elseif ($destination.Modified -and $destination.MatchesProposedSource) { 'Modified (already matches collected change)' }
-                elseif ($destination.Modified -and $destination.MatchesSource) { 'Modified (already matches source)' }
-                elseif ($destination.Modified) { 'Modified' }
-                else { 'Unchanged' }
-                $destinationEmit = if ($label -eq 'Unchanged') { $verbose } else { $emit }
-                & $destinationEmit "    $($label): $(& $describe $destination)"
-            }
-            if ($entry.IdenticalContributions) {
-                & $emit "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destination files in $($entry.ContributingProjects.Count) Git worktree(s)."
-            }
+        & $write 'Collection (destinations to sources):'
+        if ($Planned) {
+            Write-ConfigurationTreeRow -ForceInformation -Rows @(@{ Label = 'Status'; Value = 'Planned' })
         }
+        $files = @(
+            foreach ($entry in $Result.Collection) {
+                $outcome = if ($entry.Outcome -eq 'AlreadyCurrent') { 'NoCollectionUpdate' } else { $entry.Outcome }
+                $description = if ($entry.Outcome -eq 'AlreadyCurrent') { 'Unchanged [Copy] ' } else { '' }
+                & $verbose "  $description[$outcome] $($entry.ProviderPackage): $($entry.SourceRelativePath)"
+                $sourceState = if ($entry.SourceUpdated) { 'updated' }
+                elseif ($entry.SourceUpdateProposed) { 'update proposed, not executed' }
+                else { 'not updated' }
+                & $verbose "    Source ($sourceState): $($entry.SourcePath)"
+                $visible = 0
+                foreach ($destination in $entry.Destinations) {
+                    $label = if ($destination.Contributed) { 'Contributed' }
+                    elseif ($null -eq $destination.Modified) { 'Not evaluated' }
+                    elseif ($destination.Modified -and $destination.MatchesProposedSource) { 'Modified (already matches collected change)' }
+                    elseif ($destination.Modified -and $destination.MatchesSource) { 'Modified (already matches source)' }
+                    elseif ($destination.Modified) { 'Modified' }
+                    else { 'Unchanged' }
+                    & $verbose "    $($label): $(& $describe $destination) ($($destination.DestinationPath))"
+                    if ($entry.Outcome -ne 'AlreadyCurrent' -and $label -ne 'Unchanged') {
+                        $action = if ($entry.SourceUpdateProposed) { 'Update' } else { $entry.Outcome }
+                        $directory = [IO.Path]::GetDirectoryName($destination.Destination)
+                        if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
+                        [pscustomobject]@{
+                            ProjectRoot = $destination.ProjectRoot
+                            Directory   = $directory
+                            Text        = "$action [Copy] [$outcome]: $([IO.Path]::GetFileName($destination.Destination)) ($label)"
+                        }
+                        $visible++
+                    }
+                }
+                if ($entry.IdenticalContributions) {
+                    & $verbose "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destination files in $($entry.ContributingProjects.Count) Git worktree(s)."
+                }
+                if ($entry.Outcome -ne 'AlreadyCurrent' -and $visible -eq 0) {
+                    $directory = [IO.Path]::GetDirectoryName($entry.SourceRelativePath)
+                    if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
+                    [pscustomobject]@{
+                        ProjectRoot = Join-Path $Result.ConfigurationRoot $entry.ProviderPackage
+                        Directory   = $directory
+                        Text        = "$outcome [Copy]: $([IO.Path]::GetFileName($entry.SourceRelativePath)) (source)"
+                    }
+                }
+            }
+        )
+        if ($files.Count -gt 0) { Write-ConfigurationFileTree -Files $files -GroupByProject -ForceInformation }
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
             @{ Label = 'Source files requiring no collection update'; Value = @($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count }
         )
     }
     if ($Result.DistributionEvaluated) {
-        & $write "Distribution (sources to destinations)$($suffix):"
-        foreach ($entry in $Result.Distribution) {
-            $sources = @($entry.Sources | ForEach-Object { "$($_.ProviderPackage): $($_.SourceRelativePath)" }) -join ', '
-            $emit = if ($entry.Outcome -eq 'AlreadyCurrent') { $verbose } else { $write }
-            & $emit "  ├─ [$($entry.Outcome)] $sources -> $(& $describe $entry)"
-            if ($entry.Message) { & $emit "    $($entry.Message)" }
+        & $write 'Distribution (sources to destinations):'
+        if ($Planned) {
+            Write-ConfigurationTreeRow -ForceInformation -Rows @(@{ Label = 'Status'; Value = 'Planned' })
         }
+        $files = @(
+            foreach ($entry in $Result.Distribution) {
+                $sources = @($entry.Sources | ForEach-Object {
+                        "$($_.ProviderPackage): $($_.SourceRelativePath) ($($_.SourcePath))"
+                    }) -join ', '
+                $description = if ($entry.Outcome -eq 'AlreadyCurrent') { 'Unchanged [Copy] ' } else { '' }
+                & $verbose "  $description[$($entry.Outcome)] $sources -> $(& $describe $entry) ($($entry.DestinationPath))"
+                if ($entry.Message) { & $verbose "    $($entry.Message)" }
+                if ($entry.Outcome -ne 'AlreadyCurrent') {
+                    $action = switch ($entry.Outcome) {
+                        { $_ -in 'Planned', 'Updated', 'NotExecuted' } { 'Update' }
+                        'LocallyModified' { 'Preserved' }
+                        default { $entry.Outcome }
+                    }
+                    $directory = [IO.Path]::GetDirectoryName($entry.Destination)
+                    if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
+                    [pscustomobject]@{
+                        ProjectRoot = $entry.ProjectRoot
+                        Directory   = $directory
+                        Text        = "$action [Copy] [$($entry.Outcome)]: $([IO.Path]::GetFileName($entry.Destination))"
+                    }
+                }
+            }
+        )
+        if ($files.Count -gt 0) { Write-ConfigurationFileTree -Files $files -GroupByProject -ForceInformation }
         $matchingLabel = if ($Result.Direction -eq 'All') {
             'Destination files matching collection-result source content'
         }
