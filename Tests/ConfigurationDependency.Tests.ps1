@@ -98,7 +98,10 @@ Describe 'Manifest-declared configuration dependencies' {
         $sharedPath = Join-Path $repo '.github\instructions\policy.md'
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
 
-        Uninstall-DEConfiguration -ProjectPath $repo -Configuration LLVM -Confirm:$false
+        $removal = Uninstall-DEConfiguration -ProjectPath $repo -Configuration LLVM -Confirm:$false 6>&1 | Out-String
+        $removal | Should -Match 'Preserve shared destination: policy\.md'
+        $removal | Should -Match 'Shared destinations retained:\s+1'
+        $removal | Should -Match 'Preserve shared exclusion'
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo OpenSource) | Should -BeTrue
 

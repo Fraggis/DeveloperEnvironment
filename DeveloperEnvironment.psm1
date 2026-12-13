@@ -4,6 +4,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'Scripts\InstallerSafety.ps1')
+. (Join-Path $PSScriptRoot 'Scripts\ConfigurationPresentation.ps1')
 
 foreach ($implementationModule in @(
     'ConfigurationManifest.psm1'

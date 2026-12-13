@@ -9,22 +9,22 @@ function Write-InstallConfigurationSummary {
         $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and @($_.SharedClaims).Count -eq 0
     }).Count
     $managed = $Plan.Entries.Count - $unmanaged
-    $lines = @(
-        $(if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' })
-        "  Installed: $installed"
-        "  Updated:   $updated"
-        "  Adopted:   $adopted"
-        "  Unchanged: $unchanged"
-        "  Managed:   $managed"
-        "  Unmanaged: $unmanaged"
+    $heading = if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' }
+    Write-Information -MessageData $heading
+    Write-ConfigurationTreeRow -Rows @(
+        @{ Label = 'Installed'; Value = $installed }
+        @{ Label = 'Updated'; Value = $updated }
+        @{ Label = 'Adopted'; Value = $adopted }
+        @{ Label = 'Unchanged'; Value = $unchanged }
+        @{ Label = 'Managed'; Value = $managed }
+        @{ Label = 'Unmanaged'; Value = $unmanaged }
     )
     if (@($Plan.Entries | Where-Object {
         $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and
         @($_.SharedClaims).Count -eq 0 -and $_.InstallMode -eq 'Copy'
     }).Count -gt 0) {
-        $lines += 'Use -Force to adopt identical existing files.'
+        Write-Information -MessageData 'Use -Force to adopt identical existing files.'
     }
-    Write-Information -MessageData ($lines -join [Environment]::NewLine)
 }
 
 function Install-DEConfiguration {
@@ -104,43 +104,82 @@ function Install-DEConfiguration {
     }
     $plan = $current
 
-    Write-Information -MessageData "Configuration: $($plan.Configuration)"
-    foreach ($directory in $plan.Directories) {
-        Write-Information -MessageData "Create directory: $directory"
+    Write-Information -MessageData 'Configuration installation:'
+    $metadata = @(
+        @{ Label = 'Configuration'; Value = $plan.Configuration }
+        @{ Label = 'Configuration root'; Value = $plan.ConfigurationRoot }
+        @{ Label = 'Project root'; Value = $plan.ProjectRoot }
+    )
+    if ($WhatIfPreference) {
+        $metadata += @{ Label = 'Execution mode'; Value = 'WhatIf (updates will not be executed).' }
     }
-    foreach ($directory in $plan.ExcludeDirectories) {
-        Write-Information -MessageData "Create Git directory: $directory"
+    Write-ConfigurationTreeRow -Rows $metadata
+    $directoryRows = @(
+        foreach ($directory in $plan.Directories) {
+            @{ Text = "Create directory: $([IO.Path]::GetRelativePath($plan.ProjectRoot, $directory))" }
+        }
+        foreach ($directory in $plan.ExcludeDirectories) {
+            @{ Text = "Create Git directory: $directory" }
+        }
+    )
+    if ($directoryRows.Count -gt 0) {
+        Write-Information -MessageData 'Directories (proposed):'
+        Write-ConfigurationTreeRow -Rows $directoryRows
     }
-    foreach ($entry in $plan.Entries) {
-        $status = switch ($entry.Action) {
-            { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
-            { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink') } { 'Update' }
-            'AdoptCopy' { 'Adopt' }
-            'Unchanged' { 'Unchanged' }
-            default { throw "Unknown configuration action: $($entry.Action)" }
+    $files = @(
+        foreach ($entry in $plan.Entries) {
+            $status = switch ($entry.Action) {
+                { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
+                { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink') } { 'Update' }
+                'AdoptCopy' { 'Adopt' }
+                'Unchanged' { 'Unchanged' }
+                default { throw "Unknown configuration action: $($entry.Action)" }
+            }
+            $mode = $entry.InstallMode
+            if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
+                @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
+            elseif ($entry.Action -eq 'Unchanged' -and @($entry.SharedClaims).Count -gt 0) { $mode += ', shared' }
+            $relative = [IO.Path]::GetRelativePath($plan.ProjectRoot, $entry.DestinationPath)
+            $directory = [IO.Path]::GetDirectoryName($relative)
+            if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
+            [pscustomobject]@{
+                Directory = $directory
+                Text = "${status} [${mode}]: $([IO.Path]::GetFileName($relative))"
+            }
+            Write-Verbose "Proposed ${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
         }
-        $mode = $entry.InstallMode
-        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
-            @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
-        elseif ($entry.Action -eq 'Unchanged' -and @($entry.SharedClaims).Count -gt 0) { $mode += ', shared' }
-        Write-Information -MessageData "${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
+    )
+    Write-Information -MessageData 'Files (proposed):'
+    Write-ConfigurationFileTree -Files $files
+    $releaseRows = @(
+        foreach ($release in $plan.DependencyReleases) {
+            if ($release.RemoveDestination) {
+                @{ Text = "Release dependency claim and remove final file: $($release.Entry.Destination)" }
+            }
+            else {
+                $owners = @($release.RemainingClaims.Configuration | Sort-Object -Unique) -join ', '
+                @{ Text = "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))" }
+            }
+        }
+    )
+    if ($releaseRows.Count -gt 0) {
+        Write-Information -MessageData 'Dependency releases (proposed):'
+        Write-ConfigurationTreeRow -Rows $releaseRows
     }
-    foreach ($release in $plan.DependencyReleases) {
-        if ($release.RemoveDestination) {
-            Write-Information -MessageData "Release dependency claim and remove final file: $($release.Entry.Destination)"
+    $exclusionRows = @(
+        foreach ($exclusion in $plan.ExclusionOutcomes) {
+            $message = switch ($exclusion.Outcome) {
+                'Add' { "Add Git exclusion: $($exclusion.Pattern)" }
+                'Existing' { "Git exclusion already exists: $($exclusion.Pattern)" }
+                'Covered' { "Git exclusion already covered: $($exclusion.Pattern)" }
+            }
+            @{ Text = $message }
         }
-        else {
-            $owners = @($release.RemainingClaims.Configuration | Sort-Object -Unique) -join ', '
-            Write-Information -MessageData "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))"
-        }
-    }
-    foreach ($exclusion in $plan.ExclusionOutcomes) {
-        $message = switch ($exclusion.Outcome) {
-            'Add' { "Add Git exclusion: $($exclusion.Pattern) -> $($plan.ExcludePath)" }
-            'Existing' { "Git exclusion already exists: $($exclusion.Pattern) -> $($plan.ExcludePath)" }
-            'Covered' { "Git exclusion already covered: $($exclusion.Pattern)" }
-        }
-        Write-Information -MessageData $message
+    )
+    if ($exclusionRows.Count -gt 0) {
+        Write-Information -MessageData 'Git exclusions (proposed):'
+        Write-ConfigurationTreeRow -Rows $exclusionRows
+        Write-Verbose "Git exclude file: $($plan.ExcludePath)"
     }
     $originChanged = $false
     if ($null -ne $plan.Receipt) {
@@ -148,7 +187,7 @@ function Install-DEConfiguration {
         $originChanged = $plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
             $plan.Receipt.ConfigurationRoot.Path -cne $origin.path
         if ($originChanged) {
-            Write-Information -MessageData "Record configuration root in receipt: $($origin.path)"
+            Write-Information -MessageData "Receipt (proposed): record configuration root $($origin.path)"
         }
     }
     $hasChanges = @($plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or

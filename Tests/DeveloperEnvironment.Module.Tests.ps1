@@ -79,6 +79,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             'Public\Sync-DEConfiguration.ps1'
             'Public\Uninstall-DEConfiguration.ps1'
             'Scripts\InstallerSafety.ps1'
+            'Scripts\ConfigurationPresentation.ps1'
             'Docs\CommandReference.md'
             'Docs\ConfigurationManifest.md'
             'Docs\DependenciesAndSharedOwnership.md'
@@ -179,7 +180,7 @@ foreach (`$name in @(
     'Get-MissingDirectory', 'ConvertTo-GitExcludePattern', 'Get-ManagedGitExcludeMarker',
     'Get-GitExcludeLineRecord', 'Get-ManagedGitExcludePattern', 'Remove-ManagedGitExcludePattern',
     'Test-BytesEqual', 'Invoke-ConfigurationTransaction', 'Assert-ConfigurationPlanContract',
-    'Write-InstallConfigurationSummary',
+    'Write-InstallConfigurationSummary', 'Write-ConfigurationTreeRow', 'Write-ConfigurationFileTree',
     'Assert-TransactionIgnored', 'Invoke-TransactionCheckpoint',
     'Read-TransactionStream', 'Assert-TransactionFile', 'Undo-TransactionRecord',
     'Assert-UninstallObject', 'Get-OtherWorktreeExcludePattern'
@@ -461,7 +462,7 @@ Write-Output ('SuccessCount:' + `$result.Count)
         if ($LASTEXITCODE -ne 0) { throw "Installation subprocess failed: $display" }
         $display | Should -Match 'SuccessCount:0'
         if ($Visible) {
-            $display | Should -Match 'Configuration: Example'
+            $display | Should -Match 'Configuration:\s+Example'
             $display | Should -Match 'Summary:'
         }
         else {
@@ -469,7 +470,7 @@ Write-Output ('SuccessCount:' + `$result.Count)
         }
         if ($Redirected) {
             $log = Get-Content -LiteralPath $logPath -Raw
-            $log | Should -Match 'Configuration: Example'
+            $log | Should -Match 'Configuration:\s+Example'
             $log | Should -Match 'Summary:'
         }
         Test-Path -LiteralPath (Join-Path $project 'settings.json') | Should -BeTrue

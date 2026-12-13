@@ -97,9 +97,59 @@ Describe 'Configuration execution' {
         $output = @(Invoke-TestInstallFromPlanContext $plan -WhatIf -InformationVariable messages 6>$null)
 
         $output | Should -BeNullOrEmpty
-        @($messages | ForEach-Object { $_.MessageData }) | Should -Contain 'Configuration: Example'
+        ($messages | Out-String) | Should -Match 'Configuration:\s+Example'
         ($messages | Out-String) | Should -Match 'Summary \(planned; not executed\):'
         Get-Snapshot $repo | Should -BeExactly $before
+    }
+
+    It 'groups proposed and completed installation results with aligned tree summaries' {
+        Write-ExecutionManifest @(
+            @{ source = 'one.txt'; destination = 'existing.txt' }
+            @{ source = 'two.txt'; destination = 'nested/deep/two.txt' }
+            @{ source = 'two.txt'; destination = 'nested/deep/other.txt' }
+        )
+        $before = Get-Snapshot $repo
+        $records = @(Install-DEConfiguration $repo $packageRoot Example -Force -WhatIf -Verbose 4>&1 6>&1)
+        $info = @($records | Where-Object { $_ -is [Management.Automation.InformationRecord] } |
+            ForEach-Object { [string]$_.MessageData })
+        $text = $info -join "`n"
+        $text | Should -Match 'Execution mode:\s+WhatIf'
+        $text | Should -Match '(?m)^Files \(proposed\):\r?$'
+        $text | Should -Match '(?m)^  ├─ \.\r?\n  │  └─ Update \[Copy\]: existing\.txt'
+        $text | Should -Match '(?m)^  └─ nested\\deep\r?\n     ├─ Install \[Copy\]: (two|other)\.txt\r?\n     └─ Install \[Copy\]: (two|other)\.txt'
+        $text | Should -Match 'Summary \(planned; not executed\):'
+        $text | Should -Match '(?m)^  ├─ Installed:\s+2\r?$'
+        $text | Should -Match '(?m)^  └─ Unmanaged:\s+0\r?$'
+        $summaryRows = @($info | Where-Object { $_ -match '^  [├└]─ (Installed|Updated|Adopted|Unchanged|Managed|Unmanaged):' })
+        @($summaryRows | ForEach-Object { [regex]::Match($_, '\d+$').Index } | Sort-Object -Unique).Count |
+            Should -Be 1
+        $text | Should -Not -Match ([regex]::Escape((Join-Path $package 'one.txt')))
+        ($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
+            Should -Match ('Proposed Update \[Copy\]: ' + [regex]::Escape((Join-Path $package 'one.txt')))
+        Get-Snapshot $repo | Should -BeExactly $before
+
+        $output = @(Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false 6>&1)
+        $completed = ($output | ForEach-Object MessageData) -join "`n"
+        $completed | Should -Match '(?m)^Summary:\r?$'
+        $completed | Should -Match '(?m)^  ├─ Updated:\s+1\r?$'
+        $completed | Should -Not -Match 'Summary \(planned'
+        [IO.File]::ReadAllText((Join-Path $repo 'nested\deep\two.txt')) | Should -BeExactly 'new two'
+        @($output | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }) |
+            Should -BeNullOrEmpty
+    }
+
+    It 'renders an empty package sensibly for installation and uninstall' {
+        $emptyPackage = Join-Path $packageRoot 'empty'
+        New-Item -ItemType Directory -Path (Join-Path $emptyPackage 'Files') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $emptyPackage 'manifest.json'),
+            '{"name":"Empty","description":"Empty"}')
+        $install = Install-DEConfiguration $repo $packageRoot Empty -Confirm:$false 6>&1 | Out-String
+        $install | Should -Match '(?m)^Files \(proposed\):\r?\n  └─ \(none\)'
+        $install | Should -Not -Match '(?m)^Git exclusions'
+        $uninstall = Uninstall-DEConfiguration $repo Empty -Confirm:$false 6>&1 | Out-String
+        $uninstall | Should -Match '(?m)^Files \(proposed\):\r?\n  └─ \(none\)'
+        $uninstall | Should -Match 'Files removed:\s+0'
+        $uninstall | Should -Not -Match '(?m)^Git exclusions'
     }
 
     It 'reports exact, covered, and new exclusions in the same installation' {
@@ -211,7 +261,7 @@ Describe 'Configuration execution' {
         $command = "Import-Module '$moduleManifest' -ErrorAction Stop; " +
             "`$result = @(Install-DEConfiguration -ProjectPath '$projectArgument' " +
             "-ConfigurationRoot '$packageArgument' -Configuration Example -Force -Confirm " +
-            '-InformationAction SilentlyContinue); ' +
+            '-InformationAction Continue); ' +
             "if (`$result.Count -gt 0) { throw 'unexpected success-stream output' }"
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = (Get-Process -Id $PID).Path
@@ -230,6 +280,8 @@ Describe 'Configuration execution' {
             $process.WaitForExit()
             $process.ExitCode | Should -Be 0 -Because $errors
             $output | Should -Match ([regex]::Escape($Response))
+            if ($Accepted) { $output | Should -Match 'Summary:' }
+            else { $output | Should -Match 'Summary \(planned; not executed\):' }
         }
         finally { $process.Dispose() }
         if ($Accepted) {
@@ -858,7 +910,7 @@ Describe 'Configuration execution' {
         $preview | Should -Match 'Summary \(planned; not executed\)'
         $output = Invoke-TestInstallFromPlanContext $plan -Confirm:$false *>&1 | Out-String
         foreach ($text in @($preview, $output)) {
-            @($text -split "`r?`n" | Where-Object { $_ -match '^(Install|Update|Adopt|Unchanged) \[' }).Count | Should -Be 6
+            @($text -split "`r?`n" | Where-Object { $_ -match '^\s*[│ ]\s*[├└]─ (Install|Update|Adopt|Unchanged) \[' }).Count | Should -Be 6
             $text | Should -Match 'Installed:\s+1'
             $text | Should -Match 'Updated:\s+2'
             $text | Should -Match 'Adopted:\s+2'
@@ -1095,7 +1147,7 @@ Describe 'Configuration execution' {
         $preview = Install-DEConfiguration -ProjectPath $repo -ConfigurationRoot $packageRoot `
             -Configuration Example -WhatIf *>&1 | Out-String
         $preview | Should -Match 'Install \[Copy\]'
-        $preview | Should -Match ([regex]::Escape((Join-Path $repo 'one.txt')))
+        $preview | Should -Match 'Install \[Copy\]: one\.txt'
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $repo 'one.txt') | Should -BeFalse
         Install-DEConfiguration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Confirm:$false

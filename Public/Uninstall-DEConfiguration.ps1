@@ -77,7 +77,11 @@ function Uninstall-DEConfiguration {
         $description = if ($PSBoundParameters.ContainsKey('Configuration')) {
             "configuration '$Configuration'"
         } else { 'any installed configurations' }
-        Write-Information -MessageData "No receipt found for $description; nothing to uninstall." -InformationAction Continue
+        Write-Information -MessageData 'Configuration uninstall:' -InformationAction Continue
+        Write-ConfigurationTreeRow -ForceInformation -Rows @(
+            @{ Label = 'Project root'; Value = $root }
+            @{ Text = "No receipt found for $description; nothing to uninstall." }
+        )
         return
     }
     $selectedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -105,28 +109,55 @@ function Uninstall-DEConfiguration {
         $receiptIdentities[$receipt.Path] = Get-ReceiptObjectIdentity $receipt.Path
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
     }
-    foreach ($entry in $filesToRemove.Values) {
-        $path = Join-Path $root $entry.Destination
-        if ($null -eq (Get-ExistingItem $path)) {
-            Write-Information -MessageData "Already missing [$($entry.Type)]: $path" -InformationAction Continue
-        }
-        else {
-            Write-Information -MessageData "Remove [$($entry.Type)]: $path" -InformationAction Continue
-        }
+    Write-Information -MessageData 'Configuration uninstall:' -InformationAction Continue
+    $metadata = @(
+        @{ Label = 'Configurations'; Value = (@($selectedReceipts.Configuration) -join ', ') }
+        @{ Label = 'Project root'; Value = $root }
+    )
+    if ($WhatIfPreference) {
+        $metadata += @{ Label = 'Execution mode'; Value = 'WhatIf (updates will not be executed).' }
     }
-    foreach ($destination in $sharedDestinations) {
-        Write-Information -MessageData "Preserve shared destination: $(Join-Path $root $destination)" -InformationAction Continue
-    }
+    Write-ConfigurationTreeRow -Rows $metadata -ForceInformation
+    $fileRows = @(
+        foreach ($entry in $filesToRemove.Values) {
+            $path = Join-Path $root $entry.Destination
+            $status = if ($null -eq (Get-ExistingItem $path)) { 'Already missing' } else { 'Remove' }
+            $directory = [IO.Path]::GetDirectoryName($entry.Destination)
+            if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
+            [pscustomobject]@{
+                Directory = $directory
+                Text = "$status [$($entry.Type)]: $([IO.Path]::GetFileName($entry.Destination))"
+            }
+            Write-Verbose "Proposed ${status} [$($entry.Type)]: $path"
+        }
+        foreach ($destination in $sharedDestinations) {
+            $directory = [IO.Path]::GetDirectoryName($destination)
+            if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
+            [pscustomobject]@{
+                Directory = $directory
+                Text = "Preserve shared destination: $([IO.Path]::GetFileName($destination))"
+            }
+            Write-Verbose "Proposed preserve shared destination: $(Join-Path $root $destination)"
+        }
+    )
+    Write-Information -MessageData 'Files (proposed):' -InformationAction Continue
+    Write-ConfigurationFileTree -Files $fileRows -ForceInformation
     $directoriesToConsider = @($selectedReceipts | ForEach-Object { $_.Directories } |
         Sort-Object { $_.Destination.Length } -Descending)
-    foreach ($entry in $directoriesToConsider) {
-        $path = Join-Path $root $entry.Destination
-        if ($null -eq (Get-ExistingItem $path)) {
-            Write-Information -MessageData "Already missing [Directory]: $path" -InformationAction Continue
+    $directoryRows = @(
+        foreach ($entry in $directoriesToConsider) {
+            $path = Join-Path $root $entry.Destination
+            if ($null -eq (Get-ExistingItem $path)) {
+                @{ Text = "Already missing [Directory]: $($entry.Destination)" }
+            }
+            else {
+                @{ Text = "Remove if empty [Directory]: $($entry.Destination)" }
+            }
         }
-        else {
-            Write-Information -MessageData "Remove if empty [Directory]: $path" -InformationAction Continue
-        }
+    )
+    if ($directoryRows.Count -gt 0) {
+        Write-Information -MessageData 'Directories (proposed):' -InformationAction Continue
+        Write-ConfigurationTreeRow -Rows $directoryRows -ForceInformation
     }
     $selectedPatterns = @($selectedReceipts | ForEach-Object { $_.ExcludePatterns } | Sort-Object -Unique)
     $excludePath = Get-GitPath -RepositoryPath $root -GitArgument @('--git-path', 'info/exclude')
@@ -167,7 +198,27 @@ function Uninstall-DEConfiguration {
     $scopeDescription = if ($PSBoundParameters.ContainsKey('Configuration')) {
         "Uninstall configuration $($selectedReceipts[0].Configuration)"
     } else { "Uninstall all $($selectedReceipts.Count) configurations" }
-    if (-not $PSCmdlet.ShouldProcess($root, $scopeDescription)) { return }
+    if ($selectedPatterns.Count -gt 0) {
+        Write-Information -MessageData 'Git exclusions (proposed):' -InformationAction Continue
+        $patternRows = @(
+            foreach ($pattern in $selectedPatterns) {
+                $status = if ($pattern -in $patternsToRemove) { 'Remove managed exclusion if present' }
+                    else { 'Preserve shared exclusion' }
+                @{ Text = "${status}: $pattern" }
+            }
+        )
+        Write-ConfigurationTreeRow -Rows $patternRows -ForceInformation
+    }
+    if (-not $PSCmdlet.ShouldProcess($root, $scopeDescription)) {
+        Write-Information -MessageData 'Summary (planned; not executed):' -InformationAction Continue
+        Write-ConfigurationTreeRow -ForceInformation -Rows @(
+            @{ Label = 'Configurations selected'; Value = $selectedReceipts.Count }
+            @{ Label = 'File destinations considered for removal'; Value = $filesToRemove.Count }
+            @{ Label = 'Shared destinations retained'; Value = $sharedDestinations.Count }
+            @{ Label = 'Directory receipt entries considered for removal if empty'; Value = $directoriesToConsider.Count }
+        )
+        return
+    }
 
     $journal = [Collections.Generic.List[object]]::new()
     $stage = Join-Path $root ('.developer-environment-uninstall-' + [guid]::NewGuid().ToString('N'))
@@ -210,7 +261,7 @@ function Uninstall-DEConfiguration {
             if ($null -eq (Get-ExistingItem $path)) { continue }
             Assert-UninstallObject -ProjectRoot $root -Path $path -Entry $entry -Directory
             if (@(Get-ChildItem -LiteralPath $path -Force).Count -gt 0) {
-                Write-Information -MessageData "Preserve nonempty directory: $path" -InformationAction Continue
+                Write-Information -MessageData "Preserve nonempty directory: $($entry.Destination)" -InformationAction Continue
                 continue
             }
             $backup = Join-Path $stage ([guid]::NewGuid().ToString('N'))
@@ -327,4 +378,11 @@ function Uninstall-DEConfiguration {
         Write-Warning "Uninstall committed, but staging directory cleanup failed at '$stage': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
     }
     Write-Information -MessageData "Uninstall completed successfully for $($selectedReceipts.Count) configuration(s)." -InformationAction Continue
+    Write-Information -MessageData 'Summary:' -InformationAction Continue
+    Write-ConfigurationTreeRow -ForceInformation -Rows @(
+        @{ Label = 'Configurations uninstalled'; Value = $selectedReceipts.Count }
+        @{ Label = 'Files removed'; Value = @($journal | Where-Object { $_.Kind -eq 'UninstallMove' -and -not $_.Directory }).Count }
+        @{ Label = 'Shared destinations retained'; Value = $sharedDestinations.Count }
+        @{ Label = 'Directories removed'; Value = @($journal | Where-Object { $_.Kind -eq 'UninstallMove' -and $_.Directory }).Count }
+    )
 }

@@ -2,6 +2,7 @@
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
+. (Join-Path $PSScriptRoot '..\Scripts\ConfigurationPresentation.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationManifest.psm1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
 
@@ -1922,35 +1923,6 @@ function Get-ConfigurationGlobalSyncPlan {
     }
 }
 
-function Write-GlobalSyncTreeRow {
-    param([Parameter(Mandatory)][object[]]$Rows)
-
-    if ($Rows.Count -eq 0) { return }
-    $labelWidth = 0
-    foreach ($row in $Rows) {
-        if ($row.Contains('Label') -and $null -ne $row['Label']) {
-            $labelWidth = [Math]::Max($labelWidth, ([string]$row['Label']).Length)
-        }
-    }
-    for ($index = 0; $index -lt $Rows.Count; $index++) {
-        $branch = if ($index -eq $Rows.Count - 1) { '└─' } else { '├─' }
-        $prefix = "  $branch "
-        $row = $Rows[$index]
-        if ($row.Contains('Text')) {
-            $message = "$prefix$($row['Text'])"
-        }
-        elseif (-not $row.Contains('Value') -or $null -eq $row['Value']) {
-            $message = "$prefix$($row['Label'])"
-        }
-        else {
-            $label = [string]$row['Label']
-            $padding = ' ' * ($labelWidth - $label.Length)
-            $message = "$prefix${label}:$padding $($row['Value'])"
-        }
-        Write-Information -MessageData $message -InformationAction Continue
-    }
-}
-
 function Write-ConfigurationGlobalSyncReport {
     param([Parameter(Mandatory)]$Result, [bool]$Planned, [bool]$WhatIfMode)
 
@@ -1969,7 +1941,7 @@ function Write-ConfigurationGlobalSyncReport {
     }
     elseif ($Planned) { $metadata += @{ Text = 'Proposed updates have not been executed.' } }
     elseif ($Result.Status -eq 'NoChanges') { $metadata += @{ Text = 'No updates required by the selected direction.' } }
-    Write-GlobalSyncTreeRow -Rows $metadata
+    Write-ConfigurationTreeRow -Rows $metadata -ForceInformation
     $discovery = $Result.Discovery
     $scope = if ($discovery.Blocked) { 'blocked by discovery conflicts' }
         elseif ($discovery.Complete) { 'complete' }
@@ -1980,7 +1952,7 @@ function Write-ConfigurationGlobalSyncReport {
         @{ Label = 'Git worktrees inspected (including linked worktrees)'; Value = $discovery.RepositoriesInspected }
         @{ Label = 'Configuration installations found'; Value = $Result.Summary.Installations }
     )
-    Write-GlobalSyncTreeRow -Rows $discoveryRows
+    Write-ConfigurationTreeRow -Rows $discoveryRows -ForceInformation
     foreach ($skipped in $discovery.SkippedPaths) {
         & $verbose "  Not traversed [$($skipped.Reason)]: $($skipped.Path)"
     }
@@ -2019,7 +1991,7 @@ function Write-ConfigurationGlobalSyncReport {
                 & $emit "    Identical change contributed by $(@($entry.Destinations | Where-Object Contributed).Count) destination files in $($entry.ContributingProjects.Count) Git worktree(s)."
             }
         }
-        Write-GlobalSyncTreeRow -Rows @(
+        Write-ConfigurationTreeRow -ForceInformation -Rows @(
             @{ Label = 'Source files requiring no collection update'; Value = @($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count }
         )
     }
@@ -2034,7 +2006,7 @@ function Write-ConfigurationGlobalSyncReport {
         $matchingLabel = if ($Result.Direction -eq 'All') {
             'Destination files matching collection-result source content'
         } else { 'Destination files matching source files' }
-        Write-GlobalSyncTreeRow -Rows @(
+        Write-ConfigurationTreeRow -ForceInformation -Rows @(
             @{ Label = $matchingLabel; Value = $Result.Summary.DestinationsAlreadyCurrent }
             @{ Label = 'Destination files locally modified (preserved)'; Value = $Result.Summary.LocallyModifiedDestinations }
         )
@@ -2105,7 +2077,7 @@ function Write-ConfigurationGlobalSyncReport {
     }
     $summary = if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' }
     & $write $summary
-    Write-GlobalSyncTreeRow -Rows @(
+    Write-ConfigurationTreeRow -ForceInformation -Rows @(
         @{ Label = 'Source files to update'; Value = "$($Result.Summary.Planned.SourceUpdates) proposed" }
         @{ Label = 'Destination files to update'; Value = "$($Result.Summary.Planned.DestinationUpdates) proposed" }
         @{ Label = 'Destination files with receipt baseline/identity updates'; Value = "$($Result.Summary.Planned.BaselineUpdates) proposed" }

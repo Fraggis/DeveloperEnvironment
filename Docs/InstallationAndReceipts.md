@@ -28,6 +28,13 @@ host-specific message objects. Consumers should use message text or stream 6,
 not rely on the former host metadata. Confirmation and `WhatIf` output are
 separate from installation information messages.
 
+Install and uninstall group destination files beneath project-relative directories.
+Their proposed-operation sections describe the plan before confirmation; summaries
+distinguish plans that were not executed from completed transactions. Use
+`-Verbose` to see full file paths (including installation sources). Uninstall
+continues to display its information messages even when `-InformationAction
+SilentlyContinue` is supplied; stream 6 can still be redirected or discarded.
+
 ## Receipts and transactions
 
 Only receipt schema version 4 is supported. Versions 2 and 3, and all other unsupported versions, are rejected before installation state is changed; receipts are never silently reinterpreted or upgraded. Receipts are stored under the target worktree's Git metadata directory, including linked worktrees. They do not live in the package root. Version 4 entries record each consumer claim, provider package, provider-relative source path, dependency chain, deployed state, object identity, and configuration-root path and filesystem identity.

@@ -54,6 +54,40 @@ Describe 'Configuration uninstall' {
         Test-Path -LiteralPath $receiptPath | Should -BeFalse
     }
 
+    It 'distinguishes proposed removal from actual removal and retained directories' {
+        [IO.File]::Delete($one)
+        [IO.File]::WriteAllText((Join-Path $repo 'nested\deep\user.txt'), 'user')
+        $before = Get-Snapshot $repo
+        $records = @(& $script:uninstallScript $repo Example -WhatIf -Verbose 4>&1 6>&1)
+        $info = @($records | Where-Object { $_ -is [Management.Automation.InformationRecord] } |
+            ForEach-Object { [string]$_.MessageData })
+        $text = $info -join "`n"
+        $text | Should -Match 'Execution mode:\s+WhatIf'
+        $text | Should -Match '(?m)^  ├─ nested\r?\n  │  └─ Already missing \[Copy\]: one\.txt'
+        $text | Should -Match '(?m)^  └─ nested\\deep\r?\n     └─ Remove \[Copy\]: two\.txt'
+        $text | Should -Match 'Summary \(planned; not executed\):'
+        $text | Should -Match 'File destinations considered for removal:\s+2'
+        $text | Should -Not -Match 'Files removed:'
+        ($records | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
+            Should -Match ([regex]::Escape($two))
+        Get-Snapshot $repo | Should -BeExactly $before
+
+        $output = @(& $script:uninstallScript $repo Example -Confirm:$false -InformationAction SilentlyContinue 6>&1)
+        $completed = ($output | ForEach-Object MessageData) -join "`n"
+        $completed | Should -Match 'Preserve nonempty directory'
+        $completed | Should -Match '(?m)^  ├─ Files removed:\s+1\r?$'
+        $completed | Should -Match '(?m)^  └─ Directories removed:\s+0\r?$'
+        $summaryRows = @($output | ForEach-Object { [string]$_.MessageData } |
+            Where-Object { $_ -match '^  [├└]─ (Configurations uninstalled|Files removed|Shared destinations retained|Directories removed):' })
+        @($summaryRows | ForEach-Object { [regex]::Match($_, '\d+$').Index } | Sort-Object -Unique).Count |
+            Should -Be 1
+        $completed | Should -Not -Match 'Summary \(planned'
+        Test-Path -LiteralPath $two | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $repo 'nested\deep\user.txt') | Should -BeTrue
+        @($output | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }) |
+            Should -BeNullOrEmpty
+    }
+
     It 'preserves unrelated files and their installer-created directories' {
         $unrelated = Join-Path $repo 'nested\deep\user.txt'
         [IO.File]::WriteAllText($unrelated, 'user data')
@@ -410,6 +444,8 @@ Describe 'Configuration uninstall' {
             $process.WaitForExit()
             $process.ExitCode | Should -Be 0 -Because $errors
             $output | Should -Match ([regex]::Escape($Response))
+            if ($Accepted) { $output | Should -Match 'Summary:' }
+            else { $output | Should -Match 'Summary \(planned; not executed\):' }
         }
         finally { $process.Dispose() }
         (Test-Path -LiteralPath $receiptPath) | Should -Be (-not $Accepted)

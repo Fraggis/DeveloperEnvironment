@@ -1,6 +1,6 @@
 # Development and testing
 
-The module manifest and root module are at the repository root. Public commands are defined separately under `Public`; implementation modules remain under `Modules`, and `Scripts\InstallerSafety.ps1` is an internal runtime dependency. The root module imports the implementation modules, dot-sources the public command files, registers argument completers, and exports the public API. Tests and documentation are in `Tests` and `Docs`. The public module name is `DeveloperEnvironment`; there are no forwarding command scripts.
+The module manifest and root module are at the repository root. Public commands are defined separately under `Public`; implementation modules remain under `Modules`, and `Scripts` contains internal safety and presentation helpers. The root module imports the implementation modules, dot-sources the public command files, registers argument completers, and exports the public API. Tests and documentation are in `Tests` and `Docs`. The public module name is `DeveloperEnvironment`; there are no forwarding command scripts.
 
 ## Requirements
 
