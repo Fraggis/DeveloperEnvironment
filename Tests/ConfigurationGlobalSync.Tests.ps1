@@ -830,7 +830,7 @@ Describe 'Global configuration synchronization' {
             $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction All -WhatIf 6>&1 | Out-String
             $report | Should -Match 'settings\.json \(Contributed\)'
-            $report | Should -Match 'Destination files matching collection-result source content:\s+4'
+            $report | Should -Match 'Destination files already up to date:\s+4'
             $report | Should -Match 'project two'
             $report | Should -Match 'planned; not executed'
             ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
@@ -1356,7 +1356,7 @@ Describe 'Global configuration synchronization' {
             $collectionRows = @($lines[($collectionIndex + 1)..($lines.Length - 1)] |
                 Where-Object { $_ -match '^  [├└]─' } | Select-Object -First 1)
             $collectionRows | Should -HaveCount 1
-            $collectionRows[0] | Should -Match '^  └─ Source files requiring no collection update:'
+            $collectionRows[0] | Should -Match '^  └─ Source files unchanged:'
 
             $summaryIndex = [Array]::IndexOf($lines, 'Summary:')
             $summaryRows = @($lines[($summaryIndex + 1)..($summaryIndex + 5)])
@@ -1365,7 +1365,7 @@ Describe 'Global configuration synchronization' {
                 $match = [regex]::Match($_, ':\s*\S')
                 $match.Index + $match.Length - 1
             } | Sort-Object -Unique) | Should -HaveCount 1
-            $summaryRows[2] | Should -Match '^  ├─ Destination files with receipt baseline/identity updates:'
+            $summaryRows[2] | Should -Match '^  ├─ Receipt updates:'
             $summaryRows[-1] | Should -Match '^  └─ Conflict records:\s+0$'
         }
 
@@ -1391,8 +1391,8 @@ Describe 'Global configuration synchronization' {
             $report | Should -Match "Search path:[ ]+$([regex]::Escape($projectsRoot))"
             $report | Should -Match 'Git worktrees inspected \(including linked worktrees\):\s+3'
             $report | Should -Match 'Configuration installations found:\s+2'
-            $report | Should -Match 'Source files requiring no collection update:\s+1'
-            $report | Should -Match 'Destination files matching collection-result source content:\s+2'
+            $report | Should -Match 'Source files unchanged:\s+1'
+            $report | Should -Match 'Destination files already up to date:\s+2'
             $report | Should -Match '(?m)^Collection \(destinations to sources\):\s*$'
             $report | Should -Match '(?m)^Distribution \(sources to destinations\):\s*$'
             $sections = [regex]::Match($report, '(?ms)^Collection \(destinations to sources\):\r?\n(.*?)(?=^Summary:)')
@@ -1420,10 +1420,10 @@ Describe 'Global configuration synchronization' {
                 $collection.Success | Should -BeTrue
                 $distribution.Success | Should -BeTrue
                 foreach ($section in @(
-                        @{ Match = $collection; Summaries = @('Source files requiring no collection update') }
+                        @{ Match = $collection; Summaries = @('Source files unchanged') }
                         @{ Match = $distribution; Summaries = @(
-                                'Destination files matching collection-result source content'
-                                'Destination files locally modified (preserved)'
+                                'Destination files already up to date'
+                                'Locally modified files preserved'
                             ) }
                     )) {
                     $text = $section.Match.Value
@@ -1490,9 +1490,9 @@ Describe 'Global configuration synchronization' {
             $text.Substring($text.IndexOf('project one'), $text.IndexOf('project two') - $text.IndexOf('project one')) |
                 Should -Match '(?s)config.*alpha\.txt.*beta\.txt'
             $text.Substring($text.IndexOf('project two')) | Should -Match '(?s)config.*alpha\.txt'
-            $text | Should -Match 'Source files requiring no collection update:\s+1'
+            $text | Should -Match 'Source files unchanged:\s+1'
             $fileTree = $text.Substring($text.IndexOf('Files (proposed):'),
-                $text.IndexOf('Source files requiring no collection update:') - $text.IndexOf('Files (proposed):'))
+                $text.IndexOf('Source files unchanged:') - $text.IndexOf('Files (proposed):'))
             $fileTree | Should -Not -Match ([regex]::Escape($projectsRoot))
             $verbose = $output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String
             $verbose | Should -Match ([regex]::Escape((Join-Path $package 'alpha.txt')))
@@ -1526,7 +1526,7 @@ Describe 'Global configuration synchronization' {
                 Should -Match '(?s)config.*alpha\.txt.*beta\.txt.*local\.txt'
             $text.Substring($text.IndexOf('project two')) | Should -Match '(?s)config.*alpha\.txt.*beta\.txt'
             $text | Should -Match 'Destination files matching source files:\s+1'
-            $text | Should -Match 'Destination files locally modified \(preserved\):\s+1'
+            $text | Should -Match 'Locally modified files preserved:\s+1'
             $text | Should -Not -Match ([regex]::Escape($projectsRoot))
             $result.Summary.Planned.DestinationUpdates | Should -Be 4
             $verbose = $output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String
@@ -1570,7 +1570,7 @@ Describe 'Global configuration synchronization' {
             $result.Collection[0].Outcome | Should -BeExactly 'AlreadyCurrent'
             $result.Collection[0].Destinations[0].MatchesSource | Should -BeFalse
             $report = $output | Out-String
-            $report | Should -Match 'Source files requiring no collection update:\s+1'
+            $report | Should -Match 'Source files unchanged:\s+1'
             $report | Should -Not -Match 'Destination files matching source files:'
         }
 
@@ -1593,7 +1593,7 @@ Describe 'Global configuration synchronization' {
             $previewReport = $preview | Out-String
             $previewReport | Should -Match 'Execution mode:[ ]+WhatIf'
             $previewReport | Should -Match 'Destination files to update:\s+2 proposed'
-            $previewReport | Should -Match 'Destination files with receipt baseline/identity updates:\s+2 proposed'
+            $previewReport | Should -Match 'Receipt updates:\s+2 proposed'
             $previewReport | Should -Match 'Receipt files to update:\s+2 proposed'
             $previewReport | Should -Not -Match 'Executed updates:'
             Get-GlobalState | Should -BeExactly $before
@@ -1637,7 +1637,7 @@ Describe 'Global configuration synchronization' {
             $result.Conflicts[0].Kind | Should -BeExactly 'DestinationModified'
             $report = $messages | Out-String
             $report | Should -Match 'Destination files matching source files:\s+1'
-            $report | Should -Match 'Destination files locally modified \(preserved\):\s+1'
+            $report | Should -Match 'Locally modified files preserved:\s+1'
             $report | Should -Match 'Conflict records:\s+1'
             $report | Should -Match '\[LocallyModified\].*settings\.json'
             $report | Should -Match '\[DestinationModified\]'

@@ -2022,7 +2022,7 @@ function Write-ConfigurationGlobalSyncReport {
         )
         if ($files.Count -gt 0) { Write-ConfigurationFileTree -Files $files -GroupByProject -ForceInformation }
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
-            @{ Label = 'Source files requiring no collection update'; Value = @($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count }
+            @{ Label = 'Source files unchanged'; Value = @($Result.Collection | Where-Object Outcome -eq 'AlreadyCurrent').Count }
         )
     }
     if ($Result.DistributionEvaluated) {
@@ -2056,12 +2056,12 @@ function Write-ConfigurationGlobalSyncReport {
         )
         if ($files.Count -gt 0) { Write-ConfigurationFileTree -Files $files -GroupByProject -ForceInformation }
         $matchingLabel = if ($Result.Direction -eq 'All') {
-            'Destination files matching collection-result source content'
+            'Destination files already up to date'
         }
         else { 'Destination files matching source files' }
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
             @{ Label = $matchingLabel; Value = $Result.Summary.DestinationsAlreadyCurrent }
-            @{ Label = 'Destination files locally modified (preserved)'; Value = $Result.Summary.LocallyModifiedDestinations }
+            @{ Label = 'Locally modified files preserved'; Value = $Result.Summary.LocallyModifiedDestinations }
         )
     }
     elseif ($Result.Direction -eq 'All' -and $Result.CollectionEvaluated) {
@@ -2133,7 +2133,7 @@ function Write-ConfigurationGlobalSyncReport {
     Write-ConfigurationTreeRow -ForceInformation -Rows @(
         @{ Label = 'Source files to update'; Value = "$($Result.Summary.Planned.SourceUpdates) proposed" }
         @{ Label = 'Destination files to update'; Value = "$($Result.Summary.Planned.DestinationUpdates) proposed" }
-        @{ Label = 'Destination files with receipt baseline/identity updates'; Value = "$($Result.Summary.Planned.BaselineUpdates) proposed" }
+        @{ Label = 'Receipt updates'; Value = "$($Result.Summary.Planned.BaselineUpdates) proposed" }
         @{ Label = 'Receipt files to update'; Value = "$($Result.Summary.Planned.ReceiptUpdates) proposed" }
         @{ Label = 'Conflict records'; Value = $Result.Summary.Conflicts }
     )
