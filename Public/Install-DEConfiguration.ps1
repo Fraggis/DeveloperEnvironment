@@ -6,8 +6,8 @@ function Write-InstallConfigurationSummary {
     $adopted = @($Plan.Entries | Where-Object Action -eq 'AdoptCopy').Count
     $unchanged = @($Plan.Entries | Where-Object Action -eq 'Unchanged').Count
     $unmanaged = @($Plan.Entries | Where-Object {
-        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and @($_.SharedClaims).Count -eq 0
-    }).Count
+            $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and @($_.SharedClaims).Count -eq 0
+        }).Count
     $managed = $Plan.Entries.Count - $unmanaged
     $heading = if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' }
     Write-Information -MessageData $heading
@@ -20,9 +20,9 @@ function Write-InstallConfigurationSummary {
         @{ Label = 'Unmanaged'; Value = $unmanaged }
     )
     if (@($Plan.Entries | Where-Object {
-        $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and
-        @($_.SharedClaims).Count -eq 0 -and $_.InstallMode -eq 'Copy'
-    }).Count -gt 0) {
+                $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and
+                @($_.SharedClaims).Count -eq 0 -and $_.InstallMode -eq 'Copy'
+            }).Count -gt 0) {
         Write-Information -MessageData 'Use -Force to adopt identical existing files.'
     }
 }
@@ -147,7 +147,7 @@ function Install-DEConfiguration {
             if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
             [pscustomobject]@{
                 Directory = $directory
-                Text = "${status} [${mode}]: $([IO.Path]::GetFileName($relative))"
+                Text      = "${status} [${mode}]: $([IO.Path]::GetFileName($relative))"
             }
             Write-Verbose "Proposed ${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
         }
@@ -171,9 +171,9 @@ function Install-DEConfiguration {
     }
     if ($plan.ExclusionOutcomes.Count -gt 0) {
         $exclusionCounts = @{
-            Add = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Add').Count
+            Add      = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Add').Count
             Existing = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Existing').Count
-            Covered = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Covered').Count
+            Covered  = @($plan.ExclusionOutcomes | Where-Object Outcome -eq 'Covered').Count
         }
         Write-Information -MessageData 'Git exclusions (proposed):'
         Write-ConfigurationTreeRow -Rows @(
@@ -196,24 +196,26 @@ function Install-DEConfiguration {
     if ($null -ne $plan.Receipt) {
         $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $plan.ConfigurationRoot
         $originChanged = $plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
-            $plan.Receipt.ConfigurationRoot.Path -cne $origin.path
+        $plan.Receipt.ConfigurationRoot.Path -cne $origin.path
         if ($originChanged) {
             Write-Information -MessageData "Receipt (proposed): record configuration root $($origin.path)"
         }
     }
     $hasChanges = @($plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
-        $plan.DependencyReleases.Count -gt 0 -or $plan.ExcludeChanged -or
-        $null -eq $plan.Receipt -or $originChanged
+    $plan.DependencyReleases.Count -gt 0 -or $plan.ExcludeChanged -or
+    $null -eq $plan.Receipt -or $originChanged
     if (-not $hasChanges) {
         Assert-TransactionIgnored $plan
         Write-InstallConfigurationSummary -Plan $plan -Planned ([bool]$WhatIfPreference)
         return
     }
-    if (-not $PSCmdlet.ShouldProcess($plan.ProjectRoot, "Install configuration $($plan.Configuration)")) {
+    if ($WhatIfPreference -or
+        -not $PSCmdlet.ShouldProcess($plan.ProjectRoot, "Install configuration $($plan.Configuration)")) {
         Write-InstallConfigurationSummary -Plan $plan -Planned $true
         return
     }
 
     Invoke-ConfigurationTransaction -Plan $plan
+    Write-Information -MessageData "Installation completed successfully for configuration '$($plan.Configuration)'."
     Write-InstallConfigurationSummary -Plan $plan -Planned $false
 }

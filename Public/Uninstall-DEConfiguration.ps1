@@ -76,7 +76,8 @@ function Uninstall-DEConfiguration {
     if ($selectedReceipts.Count -eq 0) {
         $description = if ($PSBoundParameters.ContainsKey('Configuration')) {
             "configuration '$Configuration'"
-        } else { 'any installed configurations' }
+        }
+        else { 'any installed configurations' }
         Write-Information -MessageData 'Configuration uninstall:' -InformationAction Continue
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
             @{ Label = 'Project root'; Value = $root }
@@ -94,8 +95,8 @@ function Uninstall-DEConfiguration {
             $remainingOwner = $false
             foreach ($otherReceipt in $remainingReceipts) {
                 if (@($otherReceipt.Files | Where-Object {
-                    [string]::Equals($_.Destination, $entry.Destination, [StringComparison]::OrdinalIgnoreCase)
-                }).Count -gt 0) {
+                            [string]::Equals($_.Destination, $entry.Destination, [StringComparison]::OrdinalIgnoreCase)
+                        }).Count -gt 0) {
                     $null = $sharedDestinations.Add($entry.Destination)
                     $remainingOwner = $true
                     break
@@ -126,7 +127,7 @@ function Uninstall-DEConfiguration {
             if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
             [pscustomobject]@{
                 Directory = $directory
-                Text = "$status [$($entry.Type)]: $([IO.Path]::GetFileName($entry.Destination))"
+                Text      = "$status [$($entry.Type)]: $([IO.Path]::GetFileName($entry.Destination))"
             }
             Write-Verbose "Proposed ${status} [$($entry.Type)]: $path"
         }
@@ -135,7 +136,7 @@ function Uninstall-DEConfiguration {
             if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
             [pscustomobject]@{
                 Directory = $directory
-                Text = "Preserve shared destination: $([IO.Path]::GetFileName($destination))"
+                Text      = "Preserve shared destination: $([IO.Path]::GetFileName($destination))"
             }
             Write-Verbose "Proposed preserve shared destination: $(Join-Path $root $destination)"
         }
@@ -177,10 +178,10 @@ function Uninstall-DEConfiguration {
             -ProjectRoot $root -CommonGitDirectory $commonGitDirectory
     }
     $patternsToRemove = @($selectedPatterns | Where-Object {
-        $pattern = $_
-        -not @($remainingReceipts | Where-Object { $_.ExcludePatterns -contains $pattern }).Count -and
-        -not $otherWorktreePatterns.Contains($pattern)
-    })
+            $pattern = $_
+            -not @($remainingReceipts | Where-Object { $_.ExcludePatterns -contains $pattern }).Count -and
+            -not $otherWorktreePatterns.Contains($pattern)
+        })
     Assert-SafeDestinationParent -RepositoryRoot $commonGitDirectory -Path $excludePath
     $excludeItem = Get-ExistingItem $excludePath
     if ($null -ne $excludeItem -and
@@ -192,12 +193,13 @@ function Uninstall-DEConfiguration {
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $excludeText = $utf8.GetString($excludeOriginal)
     $excludeUpdatedBytes = $utf8.GetBytes((Remove-ManagedGitExcludePattern `
-        -Text $excludeText -Patterns $patternsToRemove))
+                -Text $excludeText -Patterns $patternsToRemove))
     $excludeChanged = -not (Test-BytesEqual $excludeOriginal $excludeUpdatedBytes)
 
     $scopeDescription = if ($PSBoundParameters.ContainsKey('Configuration')) {
         "Uninstall configuration $($selectedReceipts[0].Configuration)"
-    } else { "Uninstall all $($selectedReceipts.Count) configurations" }
+    }
+    else { "Uninstall all $($selectedReceipts.Count) configurations" }
     if ($selectedPatterns.Count -gt 0) {
         Write-Information -MessageData 'Git exclusions (proposed):' -InformationAction Continue
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
@@ -215,10 +217,11 @@ function Uninstall-DEConfiguration {
             Write-Verbose "$description '$pattern'"
         }
     }
-    if (-not $PSCmdlet.ShouldProcess($root, $scopeDescription)) {
+    if ($WhatIfPreference -or
+        -not $PSCmdlet.ShouldProcess($root, $scopeDescription)) {
         $filesPlannedForRemoval = @($filesToRemove.Values | Where-Object {
-            $null -ne (Get-ExistingItem (Join-Path $root $_.Destination))
-        }).Count
+                $null -ne (Get-ExistingItem (Join-Path $root $_.Destination))
+            }).Count
         Write-Information -MessageData 'Summary (planned; not executed):' -InformationAction Continue
         Write-ConfigurationTreeRow -ForceInformation -Rows @(
             @{ Label = 'Configurations to uninstall'; Value = $selectedReceipts.Count }
@@ -336,10 +339,10 @@ function Uninstall-DEConfiguration {
             }
             [IO.File]::Move($receipt.Path, $backup)
             $journal.Add([pscustomobject]@{
-                Kind = 'ReceiptMove'; Path = $receipt.Path; Root = $receiptRoot
-                BackupPath = $backup; Original = $receipt.OriginalBytes
-                Identity = $receiptIdentities[$receipt.Path]
-            })
+                    Kind = 'ReceiptMove'; Path = $receipt.Path; Root = $receiptRoot
+                    BackupPath = $backup; Original = $receipt.OriginalBytes
+                    Identity = $receiptIdentities[$receipt.Path]
+                })
         }
     }
     catch {
