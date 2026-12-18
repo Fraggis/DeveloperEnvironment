@@ -4,7 +4,7 @@ Installation receipts are safety records, not an index from which missing owners
 
 ## Supported schema
 
-Schema version 4 is the only supported installation receipt format. Version 4 records configuration identity, object types and states, filesystem identities, provider/source provenance, configuration-root path and filesystem identity, and (for current installations) installer-owned Git exclude patterns.
+Schema version 4 is the only supported **project installation** receipt format. Version 4 records configuration identity, object types and states, filesystem identities, provider/source provenance, configuration-root path and filesystem identity, and (for current installations) installer-owned Git exclude patterns. User-scoped installations use an independent schema-version-1 receipt under `%LOCALAPPDATA%\DeveloperEnvironment\Receipts\`; see [user-scoped configurations](UserScopedConfigurations.md). The two receipt formats are validated separately.
 
 Version 2, version 3, and all other unsupported versions are rejected clearly before project installation state is changed. The module never upgrades, reinterprets, or rewrites an unsupported receipt. Preserve or inspect the unsupported receipt manually before deciding how to recreate an installation using version 4.
 

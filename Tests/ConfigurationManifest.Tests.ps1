@@ -541,3 +541,52 @@ Describe 'Get-ConfigurationManifest' {
         }
     }
 }
+
+Describe 'Configuration scope and cross-scope dependencies' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationManifest.psm1') -Force
+    }
+    BeforeEach {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $root | Out-Null
+        function Write-ScopePackage {
+            param([string]$Name, [string]$Scope = 'project', [object[]]$Dependencies = @())
+            $directory = Join-Path $root $Name
+            $files = Join-Path $directory 'Files'
+            New-Item -ItemType Directory -Path $files -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $files "$Name.txt"), $Name)
+            $manifest = @{ schemaVersion = 1; name = $Name; description = $Name; scope = $Scope
+                files = @(@{ source = "$Name.txt"; destination = "$Name.txt" }) }
+            if ($Dependencies.Count) { $manifest.dependencies = $Dependencies }
+            [IO.File]::WriteAllText((Join-Path $directory 'manifest.json'), ($manifest | ConvertTo-Json -Depth 8))
+        }
+    }
+
+    It 'defaults omitted scope to project and recognizes explicit user scope' {
+        Write-ScopePackage Project
+        $project = Get-ConfigurationManifest $root Project
+        $project.ResolvedPackages[0].Scope | Should -BeExactly 'project'
+        Write-ScopePackage User user
+        (Get-ConfigurationManifest $root User).ResolvedPackages[0].Scope | Should -BeExactly 'user'
+    }
+
+    It 'rejects unsupported scope values' {
+        Write-ScopePackage Invalid machine
+        { Get-ConfigurationManifest $root Invalid } | Should -Throw '*scope*project*user*'
+    }
+
+    It 'resolves transitive project-to-user dependencies provider-first' {
+        Write-ScopePackage Base user
+        Write-ScopePackage Codex user @(@{ package = 'Base' })
+        Write-ScopePackage App project @(@{ package = 'Codex' })
+        $manifest = Get-ConfigurationManifest $root App
+        @($manifest.ResolvedPackages.Name) | Should -Be @('Base', 'Codex', 'App')
+        @($manifest.Files.ProviderScope | Select-Object -Unique) | Should -Be @('user', 'project')
+    }
+
+    It 'rejects user-to-project dependencies' {
+        Write-ScopePackage Project project
+        Write-ScopePackage User user @(@{ package = 'Project' })
+        { Get-ConfigurationManifest $root User } | Should -Throw '*cannot depend on project-scoped*'
+    }
+}

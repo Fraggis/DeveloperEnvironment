@@ -30,22 +30,22 @@ function Write-InstallConfigurationSummary {
 function Install-DEConfiguration {
     <#
     .SYNOPSIS
-    Installs a manifest-driven configuration package into a Git worktree.
+    Installs a manifest-driven project-scoped or user-scoped configuration package.
 
     .DESCRIPTION
     Resolves the selected manifest and its dependency graph from ConfigurationRoot, then validates
     every source, destination, existing object, receipt claim, and Git exclusion before changing the
-    project. Destination paths are relative to the Git worktree root, even when ProjectPath names a
-    subdirectory. Installation and receipt updates share one transaction with rollback for handled
-    failures. Use -WhatIf to review the plan without modifying files.
+    project. Project-scoped destinations are relative to the Git worktree root. User-scoped installations do
+    not require ProjectPath and use separate receipts. Installation and receipt updates roll back
+    handled failures. Use -WhatIf to review a project installation without modifying files.
 
     Copy-managed files are synchronized; symbolic links point to package sources and are not
     synchronized. Links cannot be adopted or replaced with -Force. Receipts use schema version 4
     only. Installation emits operation and summary information, not structured pipeline output.
 
     .PARAMETER ProjectPath
-    Existing directory in the target Git worktree. It may be a subdirectory; installed destinations
-    are still rooted at the worktree root.
+    Existing directory in the target Git worktree for project-scoped packages. Omit for
+    user-scoped packages.
 
     .PARAMETER ConfigurationRoot
     Existing directory containing immediate-child configuration packages and their manifests.
@@ -60,6 +60,11 @@ function Install-DEConfiguration {
     different unowned regular file using a transaction backup. It never bypasses receipt ownership,
     tracked-file, destination, or reparse-point safety checks. Symbolic links cannot be adopted or
     replaced.
+
+    .EXAMPLE
+    Install-DEConfiguration -ConfigurationRoot '<configuration-root>' -Configuration Codex
+
+    Installs a user-scoped configuration without requiring a project or Codex application.
 
     .EXAMPLE
     Install-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<configuration-root>' -Configuration Example -WhatIf
@@ -81,7 +86,7 @@ function Install-DEConfiguration {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     [OutputType([void])]
     param(
-        [Parameter(Mandatory, Position = 0)][string]$ProjectPath,
+        [Parameter(Position = 0)][string]$ProjectPath,
         [Parameter(Mandatory, Position = 1)][string]$ConfigurationRoot,
         [Parameter(Mandatory, Position = 2)][string]$Configuration,
         [switch]$Force
@@ -90,6 +95,26 @@ function Install-DEConfiguration {
     $ErrorActionPreference = 'Stop'
     if (-not $PSBoundParameters.ContainsKey('InformationAction')) {
         $InformationPreference = 'Continue'
+    }
+
+    $resolvedManifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration
+    if ($resolvedManifest.Scope -eq 'user') {
+        Write-Information -MessageData 'User-scoped configuration installation:'
+        Write-ConfigurationTreeRow -Rows @(
+            @{ Label = 'Configuration'; Value = $resolvedManifest.Name }
+            @{ Label = 'Destination root'; Value = $env:USERPROFILE }
+            @{ Label = 'Receipt root'; Value = (Join-Path $env:LOCALAPPDATA 'DeveloperEnvironment\Receipts') }
+        )
+        if ($WhatIfPreference -or -not $PSCmdlet.ShouldProcess($env:USERPROFILE, "Install user configuration $Configuration")) {
+            return
+        }
+        Invoke-UserConfigurationInstall -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot `
+            -ExplicitInstall -Confirm:$false
+        Write-Information -MessageData "User-scoped configuration '$Configuration' installed successfully."
+        return
+    }
+    if (-not $PSBoundParameters.ContainsKey('ProjectPath') -or [string]::IsNullOrWhiteSpace($ProjectPath)) {
+        throw "ProjectPath is required for project-scoped configuration '$Configuration'."
     }
 
     $plan = New-ConfigurationPlan -ProjectPath $ProjectPath -ConfigurationRoot $ConfigurationRoot `
@@ -103,6 +128,13 @@ function Install-DEConfiguration {
         throw 'Configuration plan is stale or has been modified; create a new plan.'
     }
     $plan = $current
+    $plan | Add-Member -NotePropertyName InstallationId -NotePropertyValue $(
+        if ($null -ne $plan.Receipt) { $plan.Receipt.InstallationId } else { [guid]::NewGuid().ToString('D') }
+    )
+    $ownerKey = Get-ProjectDependencyOwnerKey -ProjectRoot $plan.ProjectRoot `
+        -Configuration $plan.Configuration -InstallationId $plan.InstallationId
+    $registrationAlreadyExisted = Test-UserConfigurationDependencyRegistration `
+        -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey
 
     Write-Information -MessageData 'Configuration installation:'
     $configurationRootName = Split-Path -Leaf $plan.ConfigurationRoot
@@ -203,7 +235,8 @@ function Install-DEConfiguration {
     }
     $hasChanges = @($plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
     $plan.DependencyReleases.Count -gt 0 -or $plan.ExcludeChanged -or
-    $null -eq $plan.Receipt -or $originChanged
+    $null -eq $plan.Receipt -or $originChanged -or $plan.UserScopeDependencies.Count -gt 0 -or
+    ($registrationAlreadyExisted -and $plan.UserScopeDependencies.Count -eq 0)
     if (-not $hasChanges) {
         Assert-TransactionIgnored $plan
         Write-InstallConfigurationSummary -Plan $plan -Planned ([bool]$WhatIfPreference)
@@ -215,7 +248,24 @@ function Install-DEConfiguration {
         return
     }
 
-    Invoke-ConfigurationTransaction -Plan $plan
+    if ($plan.UserScopeDependencies.Count -gt 0) {
+        Invoke-UserConfigurationInstall -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot `
+            -DependentInstallations @($ownerKey) -Confirm:$false
+        try { Invoke-ConfigurationTransaction -Plan $plan }
+        catch {
+            if (-not $registrationAlreadyExisted) {
+                try { Remove-UserConfigurationDependency -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey }
+                catch { Write-Warning "Could not roll back user dependency registration '$ownerKey': $($_.Exception.Message)" }
+            }
+            throw
+        }
+    }
+    else {
+        Invoke-ConfigurationTransaction -Plan $plan
+        if ($registrationAlreadyExisted) {
+            Remove-UserConfigurationDependency -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey
+        }
+    }
     Write-Information -MessageData "Installation completed successfully for configuration '$($plan.Configuration)'."
     Write-InstallConfigurationSummary -Plan $plan -Planned $false
 }

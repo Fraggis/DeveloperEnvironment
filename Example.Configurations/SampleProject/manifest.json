@@ -6,6 +6,9 @@
     {
       "package": "OpenSource",
       "files": ["Files/.github/instructions/testing.instructions.md"]
+    },
+    {
+      "package": "Codex"
     }
   ]
 }

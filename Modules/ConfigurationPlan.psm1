@@ -50,6 +50,11 @@ function New-ConfigurationPlan {
 
     $ErrorActionPreference = 'Stop'
     $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration
+    if ($manifest.Scope -ne 'project') {
+        throw "Configuration '$($manifest.Name)' is user-scoped and must be installed without ProjectPath."
+    }
+    $userScopePackages = @($manifest.ResolvedPackages | Where-Object Scope -eq 'user')
+    $manifest.Files = @($manifest.Files | Where-Object ProviderScope -eq 'project')
     if (-not $IsWindows) {
         throw 'Configuration receipts require reliable filesystem object identities, currently supported only on Windows.'
     }
@@ -419,6 +424,7 @@ function New-ConfigurationPlan {
     }
     return [pscustomobject]@{
         Configuration = $manifest.Name
+        UserScopeDependencies = @($userScopePackages | ForEach-Object Name)
         ProjectRoot = $root
         ConfigurationRoot = [IO.Path]::GetFullPath($ConfigurationRoot)
         Force = [bool]$Force

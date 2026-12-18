@@ -145,6 +145,10 @@ function Get-ConfigurationSyncPlan {
     }
     $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
         -Configuration $Configuration -AllowMissingSources
+    if ($manifest.Scope -ne 'project') {
+        throw "User-scoped configuration '$($manifest.Name)' cannot be synchronized."
+    }
+    $manifest.Files = @($manifest.Files | Where-Object ProviderScope -eq 'project')
     $providerRoots = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($package in $manifest.ResolvedPackages) {
         $providerRoots[$package.Name] = $package.PackagePath

@@ -1,7 +1,7 @@
 function Uninstall-DEConfiguration {
     <#
     .SYNOPSIS
-    Safely removes one or all receipt-owned configurations from a Git worktree.
+    Safely removes user-scoped or one/all project-scoped receipt-owned configurations.
 
     .DESCRIPTION
     Validates all selected receipts, object state, filesystem identity, shared claims, Git metadata,
@@ -47,11 +47,43 @@ function Uninstall-DEConfiguration {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     [OutputType([void])]
     param(
-        [Parameter(Mandatory, Position = 0)][string]$ProjectPath,
+        [Parameter(Position = 0)][string]$ProjectPath,
         [Parameter(Position = 1)][string]$Configuration
     )
 
     $ErrorActionPreference = 'Stop'
+    if (-not $PSBoundParameters.ContainsKey('ProjectPath') -or [string]::IsNullOrWhiteSpace($ProjectPath)) {
+        $receiptDirectory = Join-Path $env:LOCALAPPDATA 'DeveloperEnvironment\Receipts'
+        if ($PSBoundParameters.ContainsKey('Configuration')) {
+            $userReceipt = Read-UserConfigurationReceipt `
+                (Get-UserConfigurationReceiptPath $env:LOCALAPPDATA $Configuration) $Configuration
+            if ($null -eq $userReceipt) { throw "No user-scoped receipt found for '$Configuration'." }
+            Assert-UserConfigurationReceiptState $userReceipt
+            if ($PSCmdlet.ShouldProcess($userReceipt.Files.destination -join ', ', "Uninstall user configuration $Configuration")) {
+                Uninstall-UserConfiguration -LocalAppDataPath $env:LOCALAPPDATA -Configuration $Configuration
+            }
+            return
+        }
+        if (-not (Test-Path -LiteralPath $receiptDirectory -PathType Container)) {
+            Write-Information -MessageData 'No user-scoped configurations are installed.' -InformationAction Continue
+            return
+        }
+        $receipts = @(Get-ChildItem -LiteralPath $receiptDirectory -Filter '*.json' -File | ForEach-Object {
+            Read-UserConfigurationReceipt $_.FullName
+        })
+        foreach ($receipt in $receipts) {
+            Assert-UserConfigurationReceiptState $receipt
+            if (-not $receipt.ExplicitInstall -and $receipt.Dependents.Count -eq 0) {
+                throw "User receipt '$($receipt.Path)' is neither explicit nor held by a dependent installation; inspect the orphaned receipt before uninstalling."
+            }
+        }
+        foreach ($receipt in $receipts) {
+            if ($receipt.ExplicitInstall -and $PSCmdlet.ShouldProcess($receipt.Configuration, 'Uninstall explicit user configuration')) {
+                Remove-UserConfigurationInstallation -Receipt $receipt -ClearExplicit
+            }
+        }
+        return
+    }
     if (-not $IsWindows) {
         throw 'Configuration uninstall requires reliable filesystem object identities, currently supported only on Windows.'
     }
@@ -383,6 +415,14 @@ function Uninstall-DEConfiguration {
         }
         catch {
             Write-Warning "Uninstall committed, but receipt backup cleanup failed at '$($record.BackupPath)': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
+        }
+    }
+    foreach ($receipt in $selectedReceipts) {
+        $ownerKey = Get-ProjectDependencyOwnerKey -ProjectRoot $root `
+            -Configuration $receipt.Configuration -InstallationId $receipt.InstallationId
+        try { Remove-UserConfigurationDependency -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey }
+        catch {
+            Write-Warning "Project uninstall committed, but user dependency '$ownerKey' could not be released: $($_.Exception.Message) The user receipt was preserved for safe recovery."
         }
     }
     try { Undo-TransactionRecord -Record $stageRecord -ProjectRoot $root }

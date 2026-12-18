@@ -341,7 +341,10 @@ function Get-TransactionReceiptContent {
             destination = $relative; identity = Get-ReceiptObjectIdentity -Path $directory
         }
     }
-    $id = if ($null -ne $Plan.Receipt) { $Plan.Receipt.InstallationId } else { [guid]::NewGuid().ToString('D') }
+    $id = if ($Plan.PSObject.Properties.Name -contains 'InstallationId' -and $Plan.InstallationId) {
+        $Plan.InstallationId
+    } elseif ($null -ne $Plan.Receipt) { $Plan.Receipt.InstallationId }
+    else { [guid]::NewGuid().ToString('D') }
     $data = [ordered]@{
         schemaVersion = 4
         configuration = $Plan.Configuration

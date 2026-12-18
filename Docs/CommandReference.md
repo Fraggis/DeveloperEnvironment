@@ -27,12 +27,14 @@ Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot`, t
 
 | Parameter | Type | Required/default | Requirements |
 |---|---|---|---|
-| `ProjectPath` | String | Required, position 0 | Existing directory in the target Git worktree. |
+| `ProjectPath` | String | Optional, position 0 | Required for project-scoped packages; omit for a user-scoped package. |
 | `ConfigurationRoot` | String | Required, position 1 | Existing directory containing configuration packages. |
 | `Configuration` | String | Required, position 2 | Unique package name declared by a manifest; supports contextual completion. |
 | `Force` | Switch | False | Allows safe adoption/replacement of unowned regular files only; never overrides ownership or reparse-point checks. |
 
-Install validates the dependency graph and complete destination plan before changes, then records v4 ownership receipts transactionally.
+Install validates the dependency graph and complete destination plan before changes. Project
+installations record v4 receipts transactionally; user installations use separate user receipts.
+If the selected manifest declares `scope: "user"`, `ProjectPath` is not used.
 
 ## Sync-DEConfiguration
 
@@ -74,10 +76,14 @@ Sync-DEConfiguration '<projects-root>' '<configuration-root>' -Direction All -Wh
 
 | Parameter | Type | Required/default | Position |
 |---|---|---|---|
-| `ProjectPath` | String | Required | 0 |
-| `Configuration` | String | Optional; omitted means all installed configurations | 1 |
+| `ProjectPath` | String | Optional; omit for user scope | 0 |
+| `Configuration` | String | Optional; omitted means all installations in selected scope | 1 |
 
 Uninstall uses validated receipt ownership. Shared resources remain while another receipt claims them; an omitted configuration removes every installation in one transaction. Configuration name completion is based on valid project receipts.
+
+Without `ProjectPath`, uninstall operates on user-scoped receipts. Explicit installations remain while
+dependent installations hold them; removing the final dependent may release a dependency-only user
+installation. User scope does not support synchronization.
 
 ```powershell
 Uninstall-DEConfiguration -ProjectPath '<project>' -Configuration Example -WhatIf
@@ -88,4 +94,8 @@ Uninstall-DEConfiguration -ProjectPath '<project>' -WhatIf
 
 Configuration operations require Windows, PowerShell 7.7.1 or later, Git, and reliable filesystem object identities. Project paths may point to worktree subdirectories; destinations remain rooted at the worktree root. Configuration roots and search paths must exist.
 
-Receipts use schema version 4 only. Configuration manifests may use `schemaVersion: 1`; this is independent of receipt schema versioning. Installation, project synchronization, and uninstall report operations without structured pipeline output. Global synchronization returns structured output only with `-PassThru`. See the detailed installation, synchronization, and receipt guides linked above.
+Project receipts use schema version 4; user receipts use their separate schema version 1. Configuration
+manifests may use `schemaVersion: 1`; manifest and receipt versioning are independent. Installation,
+project synchronization, and uninstall report operations without structured pipeline output. Global
+synchronization returns structured output only with `-PassThru`. See the detailed installation,
+synchronization, receipt, and [user-scope](UserScopedConfigurations.md) guides linked above.

@@ -206,7 +206,7 @@ function Read-ConfigurationPackage {
     }
     try {
         $properties = Get-ManifestObject $document.RootElement @(
-            'schemaVersion', 'name', 'description', 'files', 'include', 'exclude', 'links', 'dependencies'
+            'schemaVersion', 'name', 'description', 'scope', 'managedSection', 'files', 'include', 'exclude', 'links', 'dependencies'
         ) $location
         if (($properties.ContainsKey('schemaVersion') -and (
             $properties['schemaVersion'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
@@ -216,6 +216,24 @@ function Read-ConfigurationPackage {
         }
         $name = Get-ManifestString $properties 'name' $location
         $description = Get-ManifestString $properties 'description' $location
+        $scope = 'project'
+        if ($properties.ContainsKey('scope')) {
+            $scope = Get-ManifestString $properties 'scope' $location
+            if ($scope -cnotin @('project', 'user')) {
+                throw "${location}.scope: must be exactly 'project' or 'user'."
+            }
+        }
+        $managedSection = $null
+        if ($properties.ContainsKey('managedSection')) {
+            $section = Get-ManifestObject $properties['managedSection'] @('beginMarker', 'endMarker') "${location}.managedSection"
+            $begin = Get-ManifestString $section 'beginMarker' "${location}.managedSection"
+            $end = Get-ManifestString $section 'endMarker' "${location}.managedSection"
+            if ($begin -eq $end -or $begin -match '[\r\n]' -or $end -match '[\r\n]') {
+                throw "${location}.managedSection: markers must be distinct single-line strings."
+            }
+            $managedSection = [pscustomobject]@{ BeginMarker = $begin; EndMarker = $end }
+            if ($scope -ne 'user') { throw "${location}.managedSection: is supported only for user-scoped packages." }
+        }
         $dependencies = [Collections.Generic.List[object]]::new()
         $dependencyNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         if ($properties.ContainsKey('dependencies')) {
@@ -264,8 +282,11 @@ function Read-ConfigurationPackage {
         }
         if (-not $properties.ContainsKey('files')) {
             $resolved = Get-ManifestGlobFile $Package $properties $location
+            if ($scope -eq 'user' -and @($resolved | Where-Object InstallMode -ne 'Copy').Count -gt 0) {
+                throw "${location}: user-scoped packages cannot contain symbolic-link files."
+            }
             return [pscustomobject]@{
-                Name = $name; Description = $description; PackagePath = $Package.FullName
+                Name = $name; Description = $description; Scope = $scope; ManagedSection = $managedSection; PackagePath = $Package.FullName
                 Files = $resolved; Dependencies = $dependencies.ToArray()
             }
         }
@@ -273,6 +294,9 @@ function Read-ConfigurationPackage {
             if ($properties.ContainsKey($property)) {
                 throw "${location}.${property}: cannot be combined with legacy files mappings."
             }
+        }
+        if ($scope -eq 'user' -and @($files | Where-Object InstallMode -ne 'Copy').Count -gt 0) {
+            throw "${location}: user-scoped packages cannot contain symbolic-link files."
         }
         if (-not $properties.ContainsKey('files') -or
             $properties['files'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array -or
@@ -350,6 +374,8 @@ function Read-ConfigurationPackage {
         return [pscustomobject]@{
             Name        = $name
             Description = $description
+            Scope       = $scope
+            ManagedSection = $managedSection
             PackagePath = $Package.FullName
             Files       = $files.ToArray()
             Dependencies = $dependencies.ToArray()
@@ -449,6 +475,9 @@ function Get-ConfigurationManifest {
                 throw "Package '$($Package.Name)'.dependencies: package '$($dependency.Package)' was not found in '$configurationRootFullPath'."
             }
             $dependencyPackage = $packages[$dependency.Package]
+            if ($Package.Scope -eq 'user' -and $dependencyPackage.Scope -eq 'project') {
+                throw "User-scoped package '$($Package.Name)' cannot depend on project-scoped package '$($dependencyPackage.Name)'."
+            }
             $dependencyChain = @($Chain) + $dependencyPackage.Name
             & $visit $dependencyPackage $dependencyChain
 
@@ -502,6 +531,7 @@ function Get-ConfigurationManifest {
                 SourcePath = $file.SourcePath
                 SourceRelativePath = $file.SourceRelativePath
                 ProviderPackage = $package.Name
+                ProviderScope = $package.Scope
                 ConsumerConfiguration = $selected.Name
                 DependencyChains = $chainsForPackage
                 Destination = $file.Destination
@@ -513,6 +543,8 @@ function Get-ConfigurationManifest {
     return [pscustomobject]@{
         Name = $selected.Name
         Description = $selected.Description
+        Scope = $selected.Scope
+        ManagedSection = $selected.ManagedSection
         PackagePath = $selected.PackagePath
         Dependencies = $selected.Dependencies
         DeclaredFiles = $selected.Files

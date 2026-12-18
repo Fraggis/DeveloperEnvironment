@@ -35,8 +35,10 @@ Example:
 | `exclude` | Patterns excluded from all installation; defaults to empty. |
 | `links` | Patterns for symbolic links; defaults to empty. Link patterns can select files outside `include`. |
 | `dependencies` | Optional package references; see [dependencies and shared ownership](DependenciesAndSharedOwnership.md). |
+| `scope` | `project` (default for existing manifests) or `user`; user destinations are relative to `%USERPROFILE%`. |
+| `managedSection` | Optional `beginMarker`/`endMarker` pair for receipt-verified managed sections in user files. |
 
-Only regular files below `Files` are eligible. Their path relative to `Files` becomes the project destination. Hidden files are enumerated. The `Files` tree cannot contain reparse points, even when excluded by patterns.
+Only regular files below `Files` are eligible. Their path relative to `Files` becomes the destination. Project destinations are relative to the Git worktree root; user destinations are relative to `%USERPROFILE%`. Hidden files are enumerated. The `Files` tree cannot contain reparse points, even when excluded by patterns.
 
 Patterns match the entire relative path, case-insensitively, with `/` separators. `*` and `?` match within one path component; `**` as a whole component matches zero or more complete components. Thus `**/*` matches both `root.txt` and `nested/root.txt`, and `a/**/b.txt` also matches `a/b.txt`. Wildcards match leading dots. Exclusion wins over link selection, which wins over copy selection. Empty components, absolute paths, `.` and `..`, backslashes, embedded `**`, character classes, and backtick escapes are invalid. Other invalid or reserved Windows path components are rejected. There is no negation or brace expansion.
 
@@ -67,7 +69,7 @@ Existing packages may use explicit mappings:
 | Property | Required | Behavior |
 |---|---:|---|
 | `source` | Yes | Relative path to an existing regular file inside the package directory. |
-| `destination` | Yes | Relative path inside the target worktree; cannot overlap another manifest destination or parent/child destination. |
+| `destination` | Yes | Relative path inside the scope root (worktree or user profile); cannot overlap another destination in the same scope. |
 | `installMode` | No | `Copy` (default) or `SymbolicLink`; values are case-sensitive. |
 | `excludeFromGit` | No | True by default. When enabled, reports whether the destination is ignored or adds it to the worktree's local exclude file. |
 

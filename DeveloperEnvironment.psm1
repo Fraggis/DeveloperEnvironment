@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 foreach ($implementationModule in @(
     'ConfigurationManifest.psm1'
     'ConfigurationReceipt.psm1'
+    'ConfigurationUserScope.psm1'
     'ConfigurationPlan.psm1'
     'ConfigurationExecution.psm1'
     'ConfigurationSync.psm1'

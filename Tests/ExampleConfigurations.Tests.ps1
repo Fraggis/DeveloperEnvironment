@@ -29,13 +29,22 @@ Describe 'Example configuration collection' {
     BeforeEach {
         $fixture = Initialize-TestRepositoryFixture -TestDrive $TestDrive
         $script:caseDirectory = $fixture.CaseDirectory
+        $script:previousUserProfile = $env:USERPROFILE
+        $script:previousLocalAppData = $env:LOCALAPPDATA
+        $env:USERPROFILE = Join-Path $caseDirectory 'user-profile'
+        $env:LOCALAPPDATA = Join-Path $caseDirectory 'local-app-data'
+        New-Item -ItemType Directory -Path $env:USERPROFILE, $env:LOCALAPPDATA | Out-Null
         $script:root = Join-Path $caseDirectory 'configurations'
         $script:projects = Join-Path $caseDirectory 'projects'
         Copy-Item -LiteralPath $script:examples -Destination $script:root -Recurse -Force
         New-Item -ItemType Directory -Path $script:projects | Out-Null
     }
 
-    AfterEach { Complete-TestRepositoryFixture -CaseDirectory $caseDirectory }
+    AfterEach {
+        $env:USERPROFILE = $script:previousUserProfile
+        $env:LOCALAPPDATA = $script:previousLocalAppData
+        Complete-TestRepositoryFixture -CaseDirectory $caseDirectory
+    }
     AfterAll {
         Complete-InstallerTestSuite -Suite $script:suite
         Get-Module DeveloperEnvironment, ConfigurationManifest | Remove-Module -Force -ErrorAction SilentlyContinue
@@ -43,7 +52,7 @@ Describe 'Example configuration collection' {
 
     It 'discovers and validates every package and its source files' {
         $names = @(Get-ConfigurationManifestName -ConfigurationRoot $root)
-        $names | Should -Be @('CMake', 'Cpp', 'OpenSource', 'PowerShell', 'SampleProject')
+        $names | Should -Be @('CMake', 'Codex', 'Cpp', 'OpenSource', 'PowerShell', 'SampleProject')
         $catalog = Get-ConfigurationPackageCatalog -ConfigurationRoot $root
         foreach ($name in $names) {
             $package = $catalog[$name]
@@ -131,5 +140,37 @@ Describe 'Example configuration collection' {
         { DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $second -Configuration OpenSource `
                 -Confirm:$false 6>$null } | Should -Throw '*has changed*'
         [IO.File]::ReadAllText($secondFile) | Should -BeExactly $projectBefore
+    }
+
+    It 'shares one dependency-held user Codex installation across projects and preserves explicit installs' {
+        $first = Initialize-ExampleProject 'codex-dependent-first'
+        $second = Initialize-ExampleProject 'codex-dependent-second'
+        Install-Example $first SampleProject
+        Install-Example $second SampleProject
+        $codexFile = Join-Path $env:USERPROFILE '.codex\AGENTS.md'
+        $codexReceiptPath = Get-UserConfigurationReceiptPath $env:LOCALAPPDATA Codex
+        Test-Path -LiteralPath $codexFile | Should -BeTrue
+        (Read-UserConfigurationReceipt $codexReceiptPath Codex).Dependents.Count | Should -Be 2
+
+        DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $first -Configuration SampleProject `
+            -Confirm:$false 6>$null
+        Test-Path -LiteralPath $codexFile | Should -BeTrue
+        (Read-UserConfigurationReceipt $codexReceiptPath Codex).Dependents.Count | Should -Be 1
+        DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $second -Configuration SampleProject `
+            -Confirm:$false 6>$null
+        Test-Path -LiteralPath $codexFile | Should -BeFalse
+
+        DeveloperEnvironment\Install-DEConfiguration -ConfigurationRoot $root -Configuration Codex `
+            -Confirm:$false 6>$null
+        Install-Example $first SampleProject
+        Install-Example $second SampleProject
+        DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $first -Configuration SampleProject `
+            -Confirm:$false 6>$null
+        DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $second -Configuration SampleProject `
+            -Confirm:$false 6>$null
+        Test-Path -LiteralPath $codexFile | Should -BeTrue
+        (Read-UserConfigurationReceipt $codexReceiptPath Codex).ExplicitInstall | Should -BeTrue
+        DeveloperEnvironment\Uninstall-DEConfiguration -Configuration Codex -Confirm:$false 6>$null
+        Test-Path -LiteralPath $codexFile | Should -BeFalse
     }
 }

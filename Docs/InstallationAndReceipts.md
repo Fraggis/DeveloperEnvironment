@@ -41,6 +41,11 @@ SilentlyContinue` is supplied; stream 6 can still be redirected or discarded.
 
 Only receipt schema version 4 is supported. Versions 2 and 3, and all other unsupported versions, are rejected before installation state is changed; receipts are never silently reinterpreted or upgraded. Receipts are stored under the target worktree's Git metadata directory, including linked worktrees. They do not live in the package root. Version 4 entries record each consumer claim, provider package, provider-relative source path, dependency chain, deployed state, object identity, and configuration-root path and filesystem identity.
 
+This describes **project-scoped** receipts. User-scoped installations use separate schema-version-1
+receipts under `%LOCALAPPDATA%\DeveloperEnvironment\Receipts\`; see
+[user-scoped configurations](UserScopedConfigurations.md). Existing project receipt-v4 files and
+their Git-metadata locations are unchanged.
+
 Installation changes, Git's local exclude entries, and all affected receipts are journaled together. Newly managed Git exclude entries carry a tool-owned comment marker and are recorded in the corresponding v4 receipt. Shared patterns remain until the final receipt owner is removed, including owners in linked worktrees that share the same Git exclude file. Uninstall fails safely if it cannot validate linked-worktree ownership. Untagged entries, including entries created by older installations that did not record exclude ownership, are preserved because their ownership cannot be proven. Replacements use staging and backups, identity/content checks, and rollback for handled failures. Backups are removed after commit. This does not guarantee recovery from process interruption, concurrent filesystem changes, or failed rollback; inspect reported backup paths and conflicts before retrying.
 
 ### Committed backup cleanup warning
@@ -75,5 +80,17 @@ Uninstall-DEConfiguration -ProjectPath '<project-directory>' -WhatIf
 Before removing anything, the command validates all selected receipts and every present managed object's type, recorded content or link target, and filesystem identity. Missing objects are reported and skipped. Modified/replaced objects, invalid receipts, or unsafe paths stop the operation. Shared destinations are preserved while any remaining receipt claims them. Installer-created directories are removed only if their identities match and they are empty; pre-existing and nonempty directories remain. Omitting the configuration selects all receipts in one transaction; a project with no receipts is a safe no-op.
 
 Uninstall stages removals on the same volume so handled failures can be rolled back. Process interruption, concurrent changes, failed rollback, or post-commit cleanup failure may require manual recovery.
+
+User-scoped packages are uninstalled without `ProjectPath`:
+
+```powershell
+Uninstall-DEConfiguration -Configuration Codex -WhatIf
+Uninstall-DEConfiguration -Configuration Codex -Confirm:$false
+```
+
+An explicit user installation remains while dependency holders exist. Project uninstall releases its
+user dependency holders; the last dependent release may remove a dependency-held user installation.
+Managed sections are removed only when their user receipt, block hash, and filesystem identity
+validate. Pre-existing files and all surrounding bytes are preserved.
 
 The supported receipt format is described in [receipt format](ReceiptCompatibility.md). Shared claim behavior is covered in [dependencies and shared ownership](DependenciesAndSharedOwnership.md).

@@ -15,7 +15,7 @@ DeveloperEnvironment manages the files declared by your configurations. It does 
 ## Requirements
 
 - Windows, PowerShell 7.7.1 or later, and Git available on `PATH`.
-- A Git working directory for installation, synchronization, and uninstallation.
+- A Git working directory for project-scoped installation, synchronization, and uninstallation. User-scoped configurations can be installed without one.
 - **Symbolic links (optional):** DeveloperEnvironment uses copies by default. If you choose to use symbolic links instead, Windows Developer Mode or elevated privileges may be required to create them.
 
 ## Install and import
@@ -67,7 +67,7 @@ Each configuration has a `manifest.json` and source files under `Files`. The man
 
 The examples use copies, with files placed in `.github\\instructions` and `.vscode`. VS Code recognizes the snippets, while the instruction files are intended for tools that support the `.instructions.md` format. The examples are illustrative: adapt or remove them to suit your own environment. DeveloperEnvironment does not install any VS Code extensions.
 
-The `SampleProject` configuration demonstrates shared ownership. Installing it also claims the selected testing instruction file from `OpenSource`, even if `OpenSource` is not installed separately. If both configurations are installed, the shared file remains until its final owner is uninstalled.
+The `SampleProject` configuration demonstrates shared ownership. Installing it also claims the selected testing instruction file from `OpenSource`, even if `OpenSource` is not installed separately, and ensures the global `Codex` configuration is available through a user-scoped dependency. If multiple project configurations use Codex, they share one user installation; removing one project leaves it available to the others.
 
 ## Try the examples
 
@@ -167,6 +167,7 @@ For more detail, see:
 
 - [Command reference](Docs/CommandReference.md)
 - [Configuration manifest](Docs/ConfigurationManifest.md)
+- [User-scoped configurations](Docs/UserScopedConfigurations.md)
 - [Dependencies and shared ownership](Docs/DependenciesAndSharedOwnership.md)
 - [Installation, receipts, and uninstall](Docs/InstallationAndReceipts.md)
 - [Per-project synchronization](Docs/PerProjectSynchronization.md)
