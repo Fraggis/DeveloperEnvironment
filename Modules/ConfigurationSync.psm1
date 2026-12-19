@@ -78,7 +78,7 @@ function Get-SyncProvenanceSourcePath {
     }
     if (-not $PackageCache.ContainsKey($Provenance.ProviderPackage)) {
         $closure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
-            -Configuration $Provenance.ProviderPackage -AllowMissingSources
+            -Configuration $Provenance.ProviderPackage -AllowMissingSources -RequireExecutable
         $provider = @($closure.ResolvedPackages | Where-Object {
                 [string]::Equals($_.Name, $Provenance.ProviderPackage, [StringComparison]::OrdinalIgnoreCase)
             })
@@ -144,7 +144,7 @@ function Get-ConfigurationSyncPlan {
         throw 'Configuration synchronization requires reliable filesystem object identities, currently supported only on Windows.'
     }
     $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
-        -Configuration $Configuration -AllowMissingSources
+        -Configuration $Configuration -AllowMissingSources -RequireExecutable
     if ($manifest.Scope -ne 'project') {
         throw "User-scoped configuration '$($manifest.Name)' cannot be synchronized."
     }
@@ -1318,7 +1318,7 @@ function Resolve-GlobalSyncManifest {
                 $resolution = [pscustomobject]@{ Manifest = $null; Error = $null }
                 try {
                     $resolution.Manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
-                        -Configuration $receipt.Configuration -AllowMissingSources
+                        -Configuration $receipt.Configuration -AllowMissingSources -RequireExecutable
                 }
                 catch { $resolution.Error = $_.Exception.Message }
                 $State.Manifests.Add($receipt.Configuration, $resolution)

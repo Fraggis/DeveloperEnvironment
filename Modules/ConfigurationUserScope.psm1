@@ -362,7 +362,8 @@ function Invoke-UserConfigurationInstall {
                 throw "User destination must be a regular file: $destination"
             }
             $existing = $null -ne $destinationItem
-            $oldBytes = if ($existing) { [IO.File]::ReadAllBytes($destination) } else { [byte[]]@() }
+            [byte[]]$oldBytes = @()
+            if ($existing) { $oldBytes = [IO.File]::ReadAllBytes($destination) }
             if ($package.ManagedSection) {
                 $result = New-UserManagedFileContent $oldBytes ([IO.File]::ReadAllBytes($file.SourcePath)) `
                     $package.ManagedSection.BeginMarker $package.ManagedSection.EndMarker `

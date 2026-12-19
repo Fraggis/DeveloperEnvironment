@@ -19,7 +19,7 @@ function Get-PlanProvenanceSourcePath {
     }
     if (-not $PackageCache.ContainsKey($packageName)) {
         $packageClosure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
-            -Configuration $packageName
+            -Configuration $packageName -RequireExecutable
         $provider = @($packageClosure.ResolvedPackages | Where-Object {
             [string]::Equals($_.Name, $packageName, [StringComparison]::OrdinalIgnoreCase)
         })
@@ -49,7 +49,7 @@ function New-ConfigurationPlan {
     )
 
     $ErrorActionPreference = 'Stop'
-    $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration
+    $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration -RequireExecutable
     if ($manifest.Scope -ne 'project') {
         throw "Configuration '$($manifest.Name)' is user-scoped and must be installed without ProjectPath."
     }

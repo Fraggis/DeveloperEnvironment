@@ -55,6 +55,10 @@ foreach ($directory in @('Modules', 'Public', 'Scripts')) {
         Copy-Item -Destination $destination
 }
 
+$resourcesDirectory = Join-Path $moduleDirectory 'Resources'
+$null = New-Item -ItemType Directory -Path $resourcesDirectory
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'Resources\Defaults.json') -Destination $resourcesDirectory
+
 $documentationFiles = @(
     'CommandReference.md'
     'ConfigurationManifest.md'

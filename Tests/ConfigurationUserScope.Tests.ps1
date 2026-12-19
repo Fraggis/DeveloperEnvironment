@@ -19,7 +19,7 @@ Describe 'User-scoped configuration receipts and managed sections' {
         $manifestData = @{
             schemaVersion = 1; name = 'Codex'; description = 'Codex user rules'; scope = 'user'
             managedSection = @{ beginMarker = '<!-- BEGIN DeveloperEnvironment: Codex -->'; endMarker = '<!-- END DeveloperEnvironment: Codex -->' }
-            files = @(@{ source = 'AGENTS.md'; destination = '.codex/AGENTS.md' })
+            files = @(@{ source = 'Files/AGENTS.md'; destination = '.codex/AGENTS.md' })
         }
         [IO.File]::WriteAllText((Join-Path $package 'manifest.json'), ($manifestData | ConvertTo-Json -Depth 6))
         $script:manifest = Get-ConfigurationManifest $configurationRoot Codex
@@ -79,7 +79,8 @@ Describe 'User-scoped configuration receipts and managed sections' {
         [IO.File]::Delete($destination)
         Invoke-UserConfigurationInstall -Manifest $manifest -ConfigurationRoot $configurationRoot `
             -UserProfilePath $profile -LocalAppDataPath $local -ExplicitInstall -Confirm:$false
-        [IO.File]::AppendAllText($destination, "`nchanged")
+        $installed = [IO.File]::ReadAllText($destination)
+        [IO.File]::WriteAllText($destination, $installed.Replace('Follow the project guidance.', 'changed'))
         { Uninstall-UserConfiguration -LocalAppDataPath $local -Configuration Codex -UserProfilePath $profile } |
             Should -Throw '*modified*'
     }
@@ -107,7 +108,7 @@ Describe 'User-scoped configuration receipts and managed sections' {
         [IO.File]::WriteAllText($destination, 'user content')
         { Invoke-UserConfigurationInstall -Manifest $manifest -ConfigurationRoot $configurationRoot `
                 -UserProfilePath $profile -LocalAppDataPath $local -ExplicitInstall -Confirm:$false } |
-            Should -Throw '*receipt exists but its managed section is missing*'
+            Should -Throw '*managed section was removed or modified*'
         { Uninstall-UserConfiguration -LocalAppDataPath $local -Configuration Codex -UserProfilePath $profile } |
             Should -Throw '*managed section was removed or modified*'
     }

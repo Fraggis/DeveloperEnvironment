@@ -415,7 +415,7 @@ Describe 'Get-ConfigurationManifest' {
             @{ Case = 'case-sensitive fields'; Json = '{"SchemaVersion":1}'; ErrorText = '*unknown property*SchemaVersion*' }
             @{ Case = 'missing version'; Json = '{}'; ErrorText = '*schemaVersion*' }
             @{ Case = 'fractional version'; Json = '{"schemaVersion":1.0}'; ErrorText = '*schemaVersion*' }
-            @{ Case = 'unsupported version'; Json = '{"schemaVersion":2}'; ErrorText = '*schemaVersion*' }
+            @{ Case = 'unsupported version'; Json = '{"schemaVersion":3}'; ErrorText = '*schemaVersion*' }
             @{ Case = 'blank name'; Json = '{"schemaVersion":1,"name":" "}'; ErrorText = '*name*' }
             @{ Case = 'description type'; Json = '{"schemaVersion":1,"name":"x","description":false}'; ErrorText = '*description*' }
             @{ Case = 'files type'; Json = '{"schemaVersion":1,"name":"x","description":"d","files":{}}'; ErrorText = '*files*' }
@@ -556,7 +556,7 @@ Describe 'Configuration scope and cross-scope dependencies' {
             New-Item -ItemType Directory -Path $files -Force | Out-Null
             [IO.File]::WriteAllText((Join-Path $files "$Name.txt"), $Name)
             $manifest = @{ schemaVersion = 1; name = $Name; description = $Name; scope = $Scope
-                files = @(@{ source = "$Name.txt"; destination = "$Name.txt" }) }
+                files = @(@{ source = "Files/$Name.txt"; destination = "$Name.txt" }) }
             if ($Dependencies.Count) { $manifest.dependencies = $Dependencies }
             [IO.File]::WriteAllText((Join-Path $directory 'manifest.json'), ($manifest | ConvertTo-Json -Depth 8))
         }

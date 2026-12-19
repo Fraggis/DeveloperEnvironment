@@ -9,7 +9,7 @@
   },
   "files": [
     {
-      "source": "AGENTS.md",
+      "source": "Files/AGENTS.md",
       "destination": ".codex/AGENTS.md"
     }
   ]

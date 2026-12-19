@@ -45,7 +45,8 @@ function Install-DEConfiguration {
 
     .PARAMETER ProjectPath
     Existing directory in the target Git worktree for project-scoped packages. Omit for
-    user-scoped packages.
+    user-scoped packages. Project destinations are relative to the worktree root,
+    even when ProjectPath points to a subdirectory.
 
     .PARAMETER ConfigurationRoot
     Existing directory containing immediate-child configuration packages and their manifests.
@@ -97,7 +98,7 @@ function Install-DEConfiguration {
         $InformationPreference = 'Continue'
     }
 
-    $resolvedManifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration
+    $resolvedManifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration -RequireExecutable
     if ($resolvedManifest.Scope -eq 'user') {
         Write-Information -MessageData 'User-scoped configuration installation:'
         Write-ConfigurationTreeRow -Rows @(

@@ -442,7 +442,15 @@ namespace DeveloperEnvironment {
 }
 '@
     }
-    try { return [DeveloperEnvironment.ReceiptFileIdentity]::Read([IO.Path]::GetFullPath($Path)) }
+    try {
+        $nativePath = [IO.Path]::GetFullPath($Path)
+        # Match .NET file operations for paths beyond the Win32 MAX_PATH limit.
+        if ($nativePath.Length -ge 260 -and -not $nativePath.StartsWith('\\?\')) {
+            $nativePath = if ($nativePath.StartsWith('\\')) { '\\?\UNC\' + $nativePath.Substring(2) }
+            else { '\\?\' + $nativePath }
+        }
+        return [DeveloperEnvironment.ReceiptFileIdentity]::Read($nativePath)
+    }
     catch { throw "Cannot establish receipt object identity at '$Path': $($_.Exception.Message)" }
 }
 

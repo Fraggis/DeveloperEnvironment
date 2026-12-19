@@ -75,11 +75,13 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             'Modules\ConfigurationPlan.psm1'
             'Modules\ConfigurationReceipt.psm1'
             'Modules\ConfigurationSync.psm1'
+            'Modules\ConfigurationUserScope.psm1'
             'Public\Install-DEConfiguration.ps1'
             'Public\Sync-DEConfiguration.ps1'
             'Public\Uninstall-DEConfiguration.ps1'
             'Scripts\InstallerSafety.ps1'
             'Scripts\ConfigurationPresentation.ps1'
+            'Resources\Defaults.json'
             'Docs\CommandReference.md'
             'Docs\ConfigurationManifest.md'
             'Docs\DependenciesAndSharedOwnership.md'
@@ -102,6 +104,20 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Sync-AllConfigurations.ps1') |
             Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Docs\Development.md') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Resources\Defaults.json') | Should -BeTrue
+        $packagedManifestModule = Import-Module `
+            (Join-Path $script:stagedModuleRoot 'Modules\ConfigurationManifest.psm1') -Force -PassThru
+        $v2Root = Join-Path $TestDrive 'packaged-defaults-fixture'
+        $v2Package = Join-Path $v2Root 'Example'
+        $null = New-Item -ItemType Directory -Path $v2Package -Force
+        [IO.File]::WriteAllText((Join-Path $v2Package 'payload.md'), 'payload')
+        [IO.File]::WriteAllText((Join-Path $v2Package 'manifest.json'),
+            '{"schemaVersion":2,"id":"example.packaged","name":"Example","description":"Fixture","files":[{"source":"payload.md","destination":"docs/guide.md","strategy":"merge"}]}')
+        try {
+            $packagedManifest = Get-ConfigurationManifest -ConfigurationRoot $v2Root -Configuration Example
+            $packagedManifest.Files[0].BeginMarker | Should -BeExactly '<!-- BEGIN DeveloperEnvironment: example.packaged -->'
+        }
+        finally { Remove-Module $packagedManifestModule -Force }
         { & (Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1') -OutputDirectory $script:stageParent } |
             Should -Throw '*Package destination already exists*'
         { & (Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1') `
