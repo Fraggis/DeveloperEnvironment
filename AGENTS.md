@@ -1,3 +1,5 @@
-# Repository agent guidance
+# DeveloperEnvironment agent guidance
 
-Follow the applicable global guidance for host-specific PowerShell discovery and execution. This repository requires PowerShell 7.7.1 or later. Verify the executable by launching it; a PATH lookup alone does not establish availability, and a sandbox access failure does not establish that PowerShell is uninstalled. Reuse verified findings unless the execution context changes. Report checks that could not run, and do not change the host environment without authorization.
+- Read [Development and testing](Docs/Development.md) for the repository's requirements, build procedures and verification commands.
+- Read [Project tracking](Docs/Tracking.md) before continuing roadmap work. It records the current implementation stage, agreed architectural decisions and outstanding work.
+- Follow applicable repository instructions and preserve the established project conventions.
