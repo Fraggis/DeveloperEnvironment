@@ -125,6 +125,77 @@ Describe 'Global configuration synchronization' {
     }
 
     AfterEach { Complete-TestRepositoryFixture -CaseDirectory $caseDirectory }
+
+    It 'only synchronizes project mappings with <Scenario>' -ForEach @(
+        @{ Scenario = 'a newly declared user dependency'; LateDependency = $true; SameDestination = $false; ProjectCount = 1 }
+        @{ Scenario = 'a shared user dependency'; LateDependency = $false; SameDestination = $false; ProjectCount = 2 }
+        @{ Scenario = 'the same path in both scopes'; LateDependency = $false; SameDestination = $true; ProjectCount = 1 }
+    ) {
+        $profilePath = Join-Path $caseDirectory 'profile'
+        $localPath = Join-Path $caseDirectory 'local'
+        $null = New-Item -ItemType Directory -Path $profilePath, $localPath
+        $originalProfile = $env:USERPROFILE
+        $originalLocal = $env:LOCALAPPDATA
+        try {
+            $env:USERPROFILE = $profilePath
+            $env:LOCALAPPDATA = $localPath
+            $userDestination = if ($SameDestination) { $settingsDestination } else { '.codex/AGENTS.md' }
+            $userPackage = Write-GlobalPackage UserRules @(
+                @{ source = 'rules.md'; destination = $userDestination }
+            )
+            $userManifestPath = Join-Path $userPackage 'configuration.json'
+            $userManifest = (Read-Text $userManifestPath) | ConvertFrom-Json -AsHashtable
+            $userManifest.scope = 'user'
+            Write-Text $userManifestPath ($userManifest | ConvertTo-Json -Depth 8)
+            $userSource = Join-Path $userPackage 'rules.md'
+            Write-Text $userSource 'initial user rules'
+
+            $projectManifestPath = Join-Path $example 'configuration.json'
+            $projectManifest = (Read-Text $projectManifestPath) | ConvertFrom-Json -AsHashtable
+            $projectManifest.dependencies = @(@{ package = 'UserRules' })
+            if (-not $LateDependency) {
+                Write-Text $projectManifestPath ($projectManifest | ConvertTo-Json -Depth 8)
+            }
+            $projects = @(foreach ($index in 1..$ProjectCount) {
+                $project = Initialize-GlobalProject "project-$index"
+                Install-GlobalConfiguration $project Example
+                $project
+            })
+
+            $projectManifest.files += @{ source = 'new.md'; destination = 'new.md' }
+            Write-Text $projectManifestPath ($projectManifest | ConvertTo-Json -Depth 8)
+            Write-Text (Join-Path $example 'new.md') 'not yet installed'
+            Write-Text $settingsSource 'updated project settings'
+            Write-Text $userSource 'do not propagate this user source change'
+            $userBefore = @(Get-ChildItem -LiteralPath $profilePath, $localPath -Recurse -File -Force |
+                Sort-Object FullName | Get-FileHash)
+            $userBefore.Count | Should -Be $(if ($LateDependency) { 0 } else { 2 })
+            $userSourceBefore = (Get-FileHash -LiteralPath $userSource).Hash
+
+            $result = Invoke-GlobalSync -Direction ToDestinations
+            $result.Conflicts.Count | Should -Be 0
+            $result.NotSynchronized.Count | Should -Be $ProjectCount
+            foreach ($project in $projects) {
+                $skipped = @($result.NotSynchronized | Where-Object ProjectRoot -eq $project)
+                $skipped.Count | Should -Be 1
+                $skipped[0].Destination | Should -BeExactly 'new.md'
+                $skipped[0].Reason | Should -BeExactly 'NotInstalled'
+                (Read-Text (Join-Path $project $settingsDestination)) | Should -BeExactly 'updated project settings'
+                Test-Path -LiteralPath (Join-Path $project 'new.md') | Should -BeFalse
+                if (-not $SameDestination) {
+                    Test-Path -LiteralPath (Join-Path $project $userDestination) | Should -BeFalse
+                }
+            }
+            $userAfter = @(Get-ChildItem -LiteralPath $profilePath, $localPath -Recurse -File -Force |
+                Sort-Object FullName | Get-FileHash)
+            ($userAfter | ConvertTo-Json -Compress) | Should -BeExactly ($userBefore | ConvertTo-Json -Compress)
+            (Get-FileHash -LiteralPath $userSource).Hash | Should -BeExactly $userSourceBefore
+        }
+        finally {
+            $env:USERPROFILE = $originalProfile
+            $env:LOCALAPPDATA = $originalLocal
+        }
+    }
     AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
 
     Context 'Configuration root preflight' {

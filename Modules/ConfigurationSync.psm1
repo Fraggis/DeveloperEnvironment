@@ -1421,7 +1421,7 @@ function Get-ConfigurationGlobalSyncPlan {
                 $providerRoots = [Collections.Generic.Dictionary[string, string]]::new($comparer)
                 foreach ($package in $manifest.ResolvedPackages) { $providerRoots[$package.Name] = $package.PackagePath }
                 $resolved = [Collections.Generic.Dictionary[string, Collections.Generic.List[object]]]::new($comparer)
-                foreach ($file in $manifest.Files) {
+                foreach ($file in ($manifest.Files | Where-Object ProviderScope -eq 'project')) {
                     if (-not $resolved.ContainsKey($file.Destination)) {
                         $resolved.Add($file.Destination, [Collections.Generic.List[object]]::new())
                     }

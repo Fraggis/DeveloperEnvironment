@@ -24,9 +24,13 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 **Implementation checkpoint** — `c788a56`, covering ownership, v2 safeguards, marker validation, tests and docs.
 
+**Stage 1 follow-up: project-only mappings in global sync** — Global sync now filters resolved mappings to project scope before comparing them with project receipts, matching single-project sync. Newly declared and shared user dependencies are not reported as missing project files, even when both scopes use the same relative path. Newly selected project files still report `NotInstalled`. Manifest validation, dependency resolution and v2 execution safeguards are unchanged. Global sync does not synchronize user-scoped files.
+
 **Next action** — Proceed with Stage 2 only. Do not enable v2 execution or migrate live receipts yet.
 
-**Last reported verification** — PowerShell 7.7.1 and Pester 6.2.0 on Windows. Six affected suites, 183 passed, 0 failed, 4 skipped. Skip reasons were not recorded in the final report. Six modified PowerShell files passed AST parsing. JSON and diff checks passed. PSScriptAnalyzer reported 0 errors, 7 warnings and 46 informational findings. No full-suite run.
+**Stage 1 verification** — Six affected suites ran on Windows with PowerShell 7.7.1 and Pester 6.2.0: 183 passed, 0 failed, 4 skipped. Skip reasons were not recorded. All six modified PowerShell files passed AST parsing, and JSON validation and `git diff --check` passed. PSScriptAnalyzer reported 0 errors, 7 warnings and 46 informational findings.
+
+**Global sync correction verification** — The separate run of `ConfigurationGlobalSync.Tests.ps1` and `ConfigurationSync.Tests.ps1` on Windows with PowerShell 7.7.1 reported 167 passed, 0 failed, 3 skipped (symbolic-link creation unavailable). The regressions verified that user destinations, sources and receipts were unchanged. Both modified PowerShell files passed AST parsing; PSScriptAnalyzer reported 0 errors, 0 warnings and 46 informational findings. `git diff --check` passed. Neither run was a full-suite run.
 
 ## How does it work today?
 
