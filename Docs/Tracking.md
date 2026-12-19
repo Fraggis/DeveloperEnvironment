@@ -1,13 +1,14 @@
 # DeveloperEnvironment tracking and session handoff
 
-Use this file to resume development. Keep the current checkpoint short and replace stale details as work progresses. Product documentation and tests describe shipped behaviour. Planned work below is not yet a supported interface.
+## What are we trying to solve?
 
-## Start here
+Imagine you work on three projects that each have their own VS Code instruction files. You want Codex to read the right instructions for whichever file you're editing. You shouldn't have to remember a second installation step every time you set up a project.
 
-1. Read [repository guidance](../AGENTS.md), applicable project instructions and [Development and testing](Development.md).
-2. Check the branch, HEAD, working tree and staged and unstaged diffs. Check the companion checkout if available and relevant. Preserve existing work. Do not commit or push without explicit authorization.
-3. Compare the actual code and tests with this checkpoint. If they differ, reconcile the discrepancy before relying on the recorded status. A clean checkout alone does not establish that local fixes landed.
-4. Resume the next action below. At the end of each work session, update this file using the checklist at the bottom.
+That's why a project package can depend on the user-scoped Codex package. The project keeps its own rules. The Codex package adds the instructions for discovering those rules to a shared `~/.codex/AGENTS.md`. If you've already written personal guidance there, it needs to survive installation, updates and removal.
+
+**Where we are now** — The first version works for user-scoped packages. We've finished Stage 1 of making that behaviour available per file. We can validate the new manifest format, but we can't install it yet. [Stage 2](#why-receipts-come-next) tackles how we remember exactly what we installed.
+
+If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
 ## Current checkpoint
 
@@ -24,7 +25,13 @@ Use this file to resume development. Keep the current checkpoint short and repla
 
 **Last reported verification** — PowerShell 7.7.1 and Pester 6.2.0 on Windows. Six affected suites, 183 passed, 0 failed, 4 skipped. Skip reasons were not recorded in the final report. Six modified PowerShell files passed AST parsing. JSON and both diff checks passed. PSScriptAnalyzer reported 0 errors, 7 warnings and 46 informational findings. No full-suite run. The companion catalog resolved Codex and OpenSource in the local checkout.
 
-## What works today
+## How does it work today?
+
+A **manifest** describes what a package wants to install. A **receipt** records what the installer actually put on a particular machine or in a particular project. A **managed section** is the part of a file between two markers that the installer can update.
+
+Suppose projects A and B both depend on Codex. The user receipt records both projects against one installation. Removing A leaves the instructions in place for B. Removing B can release the managed section, provided you haven't also installed Codex explicitly and the section still matches the receipt. Any personal notes around it stay yours.
+
+### Current implementation limits
 
 - Schema v1 supports project and user packages. The Codex example uses a user-scoped managed section. SampleProject depends on Codex. The companion collection uses OpenSource as the dependent.
 - Schema v2 parsing supports stable IDs, previous names, explicit file strategies and versioned format defaults. Installation and sync reject v2 anywhere in the selected dependency graph. Unrelated valid v2 packages may coexist with v1.
@@ -44,6 +51,14 @@ Use this file to resume development. Keep the current checkpoint short and repla
 | 7 | Planned | Independent project outcomes during global sync |
 | 8 | Planned | Migrate Codex packages, update documentation and verify end to end |
 
+### Why receipts come next
+
+Suppose we rename the Codex package and change how its markers look. The old receipt is filed under the original name, and the installed file still contains the original markers. If we search only for the new name and markers, we could miss the existing installation entirely.
+
+A stable package ID lets us follow the package through a rename. A separate installation ID tells us which particular installation we're dealing with. The receipt also needs to remember the exact markers we wrote. That way, we can check the old section before changing anything, even if the defaults have changed since then.
+
+Stage 2 is complete when we can read both generations of receipts, identify the right installation and explain any conflicts **without changing anything on disk during discovery**. Rewriting existing receipts comes later, once Stage 3 gives us a way to recover from an interrupted update.
+
 ### Stage 2 checklist
 
 Start with `Modules/ConfigurationReceipt.psm1`, `Modules/ConfigurationUserScope.psm1` and `Modules/ConfigurationManifest.psm1`. Trace catalog consumers in planning, sync and uninstall before accepting new receipt types.
@@ -56,7 +71,9 @@ Start with `Modules/ConfigurationReceipt.psm1`, `Modules/ConfigurationUserScope.
 - [ ] Keep unsupported receipt types out of legacy mutation paths, especially whole-file uninstall. Test mixed catalogs, invalid records, ID/name conflicts, aliases, renamed packages and unchanged legacy bytes.
 - [ ] Document receipt formats and remaining execution restrictions. Review the diff and run focused receipt, discovery and compatibility tests.
 
-## Decisions to preserve
+## Design decisions for the remaining stages
+
+These decisions guide the implementation. Some are still ahead of us. For example, today's global sync can roll back all projects when one fails. By Stage 7, a failure in project A should leave project B's successful work intact. If both projects propose different edits to the same source, we still need to detect that conflict before either edit is written.
 
 ### Manifest and ownership
 
@@ -76,11 +93,66 @@ Start with `Modules/ConfigurationReceipt.psm1`, `Modules/ConfigurationUserScope.
 
 ## Future improvements
 
-These ideas are outside the current implementation plan. Revisit them separately.
+We want to remember these ideas without making them prerequisites for finishing the current feature. The examples below illustrate possible designs. They aren't supported configuration syntax.
 
-- [ ] **Machine-specific guidance.** Explore a machine-specific folder in the configuration collection. Keep portable VS Code discovery rules separate from host paths, identities and sandbox guidance. Decide how to select a host, handle missing profiles and compose multiple contributions to one AGENTS.md without violating single-owner rules. Keep personal details out of public examples.
-- [ ] Evaluate structural JSON merging separately from comment-based sections.
-- [ ] Decide whether user-scoped synchronization is needed and define its ownership and conflict rules before enabling it.
+### Separate portable instructions from machine-specific guidance
+
+**Why did this come up?** We spent time diagnosing the same PowerShell problem across several sessions. PowerShell 7 was installed and worked for the signed-in user, but the sandbox couldn't launch the same executable. Recording that discovery saved us from repeating the investigation. Copying the exact paths and account names to another machine, however, could send the next session looking in the wrong place.
+
+The rule about reading VS Code instruction files makes sense everywhere. The details of how to launch PowerShell belong to the machine where we verified them. We'd like to maintain those two kinds of guidance separately while still giving Codex one global file to read.
+
+One possible layout in a private configuration collection is:
+
+```text
+Codex/
+├── manifest.json
+└── Files/
+    └── AGENTS.md
+Machines/
+├── Desktop/
+│   └── Codex/
+│       └── AGENTS.md
+└── Laptop/
+    └── Codex/
+        └── AGENTS.md
+```
+
+On the desktop, the installer could combine the portable text with the desktop notes and write one managed section. The Codex package would still own that section. This would fit our current single-owner design and leave any personal text outside the markers untouched. The public example could stay portable.
+
+The interesting case is switching profiles. If we switch from Desktop to Laptop, we'd want the old desktop notes to disappear without duplicating the shared instructions. If the desktop folder is temporarily unavailable, removing those notes automatically might be a mistake.
+
+- [ ] Decide whether to select a profile explicitly, detect it from the machine name, or allow an explicit override. Consider what happens when a computer is renamed.
+- [ ] Define how to distinguish a machine with no profile from a missing profile that was previously installed.
+- [ ] Prototype switching profiles and uninstalling in an isolated user directory. Check for stale notes, duplicated instructions and changes to surrounding personal text.
+
+### Update individual JSON settings safely
+
+Imagine a package wants to set `editor.formatOnSave` in a settings file where you've already configured your preferred font and theme. Copying the entire file could discard those preferences. Inserting our usual comment markers would produce invalid strict JSON.
+
+One option is to let a package manage specific keys. The hard part is deciding what to do when a key already exists. If you had set format-on-save to false, the installer would need permission to replace it and a record of the previous value. If you then changed it yourself, uninstalling the package shouldn't silently undo your decision.
+
+- [ ] Start with a small experiment covering an absent key, an existing key and a value edited after installation. Define expected update and uninstall behaviour for each.
+- [ ] Decide how to handle nested objects, arrays and two packages claiming the same key.
+- [ ] Decide whether preserving formatting and comments in JSON with comments (JSONC) is a requirement. Until we have clear rules, keep JSON marker merging disabled.
+
+### Decide what synchronizing user settings should mean
+
+Today, global sync means synchronizing across projects. A user package can be installed as a dependency, but its settings aren't synchronized by that command. We need to decide whether there's a useful workflow beyond reinstalling the user package.
+
+Suppose we improve the shared Codex instructions in the configuration collection. We'd like to apply the improvement once, even when ten projects depend on Codex. Now imagine editing the installed file instead. Personal notes outside the managed section should never be copied into the collection. If we combine portable and machine-specific guidance, even text inside the section could belong to two different sources.
+
+The simplest option to explore is a one-way refresh from the collection to the user profile. We should first check whether the existing update path already meets that need. Collecting local edits back into the configuration collection would require additional rules.
+
+- [ ] Compare an explicit user-package update with including user packages in global sync. Explain when each would run and how often a shared package would be processed.
+- [ ] Define what happens when the managed section has local edits or one of its sources is unavailable.
+- [ ] If we support collecting edits, demonstrate that each change goes back to the correct source and that personal or machine-specific text cannot leak into portable guidance.
+
+## Resuming work
+
+1. Read [repository guidance](../AGENTS.md), applicable project instructions and [Development and testing](Development.md).
+2. Check the branch, HEAD, working tree and staged and unstaged diffs. Check the companion checkout if available and relevant. Preserve existing work. Do not commit or push without explicit authorization.
+3. Compare the actual code and tests with this checkpoint. If they differ, reconcile the discrepancy before relying on the recorded status. A clean checkout alone does not establish that local fixes landed.
+4. Resume the next action below. At the end of each work session, update this file using the checklist at the bottom.
 
 ## End-of-session checklist
 
