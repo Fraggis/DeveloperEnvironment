@@ -150,6 +150,68 @@ The simplest option to explore is a one-way refresh from the collection to the u
 - [ ] Define what happens when the managed section has local edits or one of its sources is unavailable.
 - [ ] If we support collecting edits, demonstrate that each change goes back to the correct source and that personal or machine-specific text cannot leak into portable guidance.
 
+### Publish shared configurations to repositories
+
+Imagine maintaining several open-source projects that all use the same coding
+and testing instructions. We want every contributor, including those using
+different coding agents, to benefit from the same guidance. Maintaining a
+separate editable copy of those instructions in every project would make
+small improvements unnecessarily repetitive and eventually lead to drift.
+
+DeveloperEnvironment already helps us install personal configurations into
+projects. These files are locally managed and can be excluded from Git, which
+is useful when contributing to a third-party project. For a project whose
+maintainers want to adopt the same instructions as shared project policy, we
+need a different workflow: publish selected portable files as ordinary
+Git-tracked project content.
+
+The configuration collection should remain the authoritative source. We would
+edit a shared instruction there, then deliberately propagate the reviewed
+version to each project that wants it. Contributors receive self-contained
+files through the product repository and do not need access to the original
+configuration collection. This gives us one maintained source and multiple
+published copies.
+
+However, portable guidance and personal configuration can coexist in a package.
+General coding principles and testing instructions may be suitable for public
+distribution, while private tracking discovery, machine-specific paths and
+personal development context must remain local. One possible design is an
+explicit per-file publication designation in the manifest, with files excluded
+from publication by default. We have not agreed on the manifest syntax or
+public command interface yet.
+
+Publication needs different ownership rules from installation:
+
+- Normal installation must continue protecting existing Git-tracked files.
+- Publishing should prepare an explicitly requested change to approved tracked
+  files for review, without treating them as ordinary installed files.
+- If a contributor has edited a previously published file, detect the divergence
+  and preserve the change until it is reconciled with the authoritative source.
+- Define how a locally installed file becomes a published file, including its
+  existing receipt claim and Git exclusion. Uninstalling personal configuration
+  must never remove a published project file.
+- Review the content for public suitability before publication. Do not copy
+  personal instructions, private repository references or machine-specific
+  details into public repositories. A publication designation alone does not
+  establish that content is safe to disclose.
+- Publication must not implicitly commit or push changes.
+
+For now, we can copy selected portable instruction files from their canonical
+source into a project, inspect the diff and commit them explicitly. Before
+doing so, check for existing installation ownership. Automated publication is
+a future improvement, independent of the current managed-section feature.
+
+- [ ] Define how to opt files and target projects into publication while keeping
+  personal installation available.
+- [ ] Decide how published copies record their source baseline and how direct
+  project edits are detected and reconciled, without exposing private source
+  locations or requiring contributors to access the collection.
+- [ ] Define safe transitions between locally installed and published files,
+  including receipts, exclusions, updates and removal.
+- [ ] Prototype publication to two independent projects and verify that one
+  source change can update both, while preserving unrelated project files and
+  blocking conflicting edits or private content.
+
 ## Resuming work
 
 1. Read [repository guidance](../AGENTS.md), applicable project instructions and [Development and testing](Development.md).
