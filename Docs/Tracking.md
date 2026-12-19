@@ -1,4 +1,10 @@
+<!-- TrackingOwnerId: d7d0672e-f7d1-46a3-be09-59b0b950c86f -->
+
 # DeveloperEnvironment tracking and session handoff
+
+This public handover records project development and shareable design
+context. Keep personal information, private repository details and
+machine-specific paths out of it.
 
 ## What are we trying to solve?
 
@@ -14,16 +20,13 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 - **Active feature** — User-scoped configurations and per-file managed sections
 - **Branch** — `feature/user-scoped-configurations`
-- **Status** — Stage 1 fixes committed in DeveloperEnvironment. Companion manifest correction verified locally by the previous session and pending on the remote branch. Stage 2 has not started.
+- **Status** — Stage 1 fixes committed in DeveloperEnvironment. The related configuration source-path correction is also committed. Stage 2 has not started.
 
-| Checkout | Checkpoint commit | State at handoff |
-| --- | --- | --- |
-| DeveloperEnvironment | `c788a56` | Committed follow-up covering ownership, v2 safeguards, marker validation, tests and docs |
-| Companion configuration collection | `c7e345c` | Remote source still reads `AGENTS.md`. Local fix reported as `Files/AGENTS.md` |
+**Implementation checkpoint** — `c788a56`, covering ownership, v2 safeguards, marker validation, tests and docs.
 
-**Next action** — Check the companion checkout for the pending Codex source correction and verify that Codex and OpenSource resolve. Keep that fix separate. Then proceed with Stage 2 only. Do not enable v2 execution or migrate live receipts yet.
+**Next action** — Proceed with Stage 2 only. Do not enable v2 execution or migrate live receipts yet.
 
-**Last reported verification** — PowerShell 7.7.1 and Pester 6.2.0 on Windows. Six affected suites, 183 passed, 0 failed, 4 skipped. Skip reasons were not recorded in the final report. Six modified PowerShell files passed AST parsing. JSON and both diff checks passed. PSScriptAnalyzer reported 0 errors, 7 warnings and 46 informational findings. No full-suite run. The companion catalog resolved Codex and OpenSource in the local checkout.
+**Last reported verification** — PowerShell 7.7.1 and Pester 6.2.0 on Windows. Six affected suites, 183 passed, 0 failed, 4 skipped. Skip reasons were not recorded in the final report. Six modified PowerShell files passed AST parsing. JSON and diff checks passed. PSScriptAnalyzer reported 0 errors, 7 warnings and 46 informational findings. No full-suite run.
 
 ## How does it work today?
 
@@ -33,7 +36,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 
 ### Current implementation limits
 
-- Schema v1 supports project and user packages. The Codex example uses a user-scoped managed section. SampleProject depends on Codex. The companion collection uses OpenSource as the dependent.
+- Schema v1 supports project and user packages. The Codex example uses a user-scoped managed section. SampleProject depends on Codex.
 - Schema v2 parsing supports stable IDs, previous names, explicit file strategies and versioned format defaults. Installation and sync reject v2 anywhere in the selected dependency graph. Unrelated valid v2 packages may coexist with v1.
 - Project receipts are v4 in Git metadata. User receipts are v1 in the user-local receipt directory. Current project and user transactions are separate. Global sync still has a single failure boundary.
 - The Stage 1 follow-up requires whole-file ownership of each existing copy destination, protects managed sections from silent conversion to whole-file ownership and checks execution eligibility in the direct user installer.
@@ -150,9 +153,9 @@ The simplest option to explore is a one-way refresh from the collection to the u
 ## Resuming work
 
 1. Read [repository guidance](../AGENTS.md), applicable project instructions and [Development and testing](Development.md).
-2. Check the branch, HEAD, working tree and staged and unstaged diffs. Check the companion checkout if available and relevant. Preserve existing work. Do not commit or push without explicit authorization.
+2. Check the branch, HEAD, working tree and staged and unstaged diffs. Check relevant configuration fixtures if needed. Preserve existing work. Do not commit or push without explicit authorization.
 3. Compare the actual code and tests with this checkpoint. If they differ, reconcile the discrepancy before relying on the recorded status. A clean checkout alone does not establish that local fixes landed.
-4. Resume the next action below. At the end of each work session, update this file using the checklist at the bottom.
+4. Resume the next action in the current checkpoint. At the end of each work session, update this file using the checklist at the bottom.
 
 ## End-of-session checklist
 
