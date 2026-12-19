@@ -126,6 +126,39 @@ Describe 'Configuration manifest schema version 2' {
         { Get-ConfigurationManifest $script:root Sample } | Should -Throw '*conflicts with destination*'
     }
 
+    It 'rejects invalid marker values in defaults and overrides: <Value>' -ForEach @(
+        @{ Value = '{packageid}' }
+        @{ Value = '{Unknown}' }
+        @{ Value = 42 }
+        @{ Value = $true }
+        @{ Value = @('BEGIN') }
+        @{ Value = @{ text = 'BEGIN' } }
+    ) {
+        Write-V2Package -Files @(
+            @{ source = 'payload.md'; destination = 'guide.md'; strategy = 'merge'
+                markers = @{ start = $Value; end = 'END' } }
+        ) | Out-Null
+        { Get-ConfigurationManifest $script:root Sample } | Should -Throw '*markers.start*'
+        Write-V2Package | Out-Null
+        $defaults = @{ schemaVersion = 1; defaultsVersion = 1; formats = @{
+            markdown = @{ extensions = @('.md'); mergeSupported = $true; markers = @{ start = $Value; end = 'END' } }
+        } }
+        $defaultsPath = Join-Path $script:root 'defaults.json'
+        [IO.File]::WriteAllText($defaultsPath, ($defaults | ConvertTo-Json -Depth 8))
+        { Get-ConfigurationManifest $script:root Sample -DefaultsPath $defaultsPath } | Should -Throw '*markers.start*'
+    }
+
+    It 'accepts literal markers but rejects markers that become equal after substitution' {
+        $mapping = @{ source = 'payload.md'; destination = 'guide.md'; strategy = 'merge'
+            markers = @{ start = 'BEGIN'; end = 'END' } }
+        Write-V2Package -Files @($mapping) | Out-Null
+        (Get-ConfigurationManifest $script:root Sample).Files[0].BeginMarker | Should -BeExactly 'BEGIN'
+        $mapping.markers.start = '{PackageId}'
+        $mapping.markers.end = 'example.sample'
+        Write-V2Package -Files @($mapping) | Out-Null
+        { Get-ConfigurationManifest $script:root Sample } | Should -Throw '*resolved start and end must differ*'
+    }
+
     It 'rejects v2 installation before writing files or receipts: <Scenario>' -ForEach @(
         @{ Scenario = 'project merge'; Scope = 'project'; Strategy = 'merge'; Dependency = $false }
         @{ Scenario = 'user merge'; Scope = 'user'; Strategy = 'merge'; Dependency = $false }

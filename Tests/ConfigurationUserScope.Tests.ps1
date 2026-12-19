@@ -35,6 +35,76 @@ Describe 'User-scoped configuration receipts and managed sections' {
         [IO.Path]::GetFileName($receiptPath) | Should -Match '^[0-9a-f]{64}\.json$'
     }
 
+    It 'updates owned whole files and adds only destinations that do not already exist' {
+        $manifestPath = Join-Path $package 'manifest.json'
+        $manifestData.Remove('managedSection')
+        [IO.File]::WriteAllText($manifestPath, ($manifestData | ConvertTo-Json -Depth 6))
+        $install = @{ ConfigurationRoot = $configurationRoot; UserProfilePath = $profile
+            LocalAppDataPath = $local; ExplicitInstall = $true; Confirm = $false }
+        Invoke-UserConfigurationInstall @install -Manifest (Get-ConfigurationManifest $configurationRoot Codex)
+        $receiptPath = Get-UserConfigurationReceiptPath $local Codex
+        $receiptBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
+        $ownedBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($destination))
+        $newDestination = Join-Path $profile 'extra.md'
+        [IO.File]::WriteAllText($newDestination, 'unmanaged')
+        $unmanagedBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($newDestination))
+        [IO.File]::WriteAllText((Join-Path $files 'AGENTS.md'), 'updated payload')
+        $manifestData.files += @{ source = 'Files/AGENTS.md'; destination = 'extra.md' }
+        [IO.File]::WriteAllText($manifestPath, ($manifestData | ConvertTo-Json -Depth 6))
+        $updated = Get-ConfigurationManifest $configurationRoot Codex
+        { Invoke-UserConfigurationInstall @install -Manifest $updated } | Should -Throw '*not receipt-owned as a whole file*'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($destination)) | Should -BeExactly $ownedBefore
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($newDestination)) | Should -BeExactly $unmanagedBefore
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $receiptBefore
+
+        [IO.File]::Delete($newDestination)
+        Invoke-UserConfigurationInstall @install -Manifest $updated
+        [IO.File]::ReadAllText($destination) | Should -BeExactly 'updated payload'
+        [IO.File]::ReadAllText($newDestination) | Should -BeExactly 'updated payload'
+    }
+
+    It 'rejects changing an existing managed section to whole-file ownership' {
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destination)
+        [IO.File]::WriteAllText($destination, 'surrounding user content')
+        $install = @{ ConfigurationRoot = $configurationRoot; UserProfilePath = $profile
+            LocalAppDataPath = $local; ExplicitInstall = $true; Confirm = $false }
+        Invoke-UserConfigurationInstall @install -Manifest $manifest
+        [IO.File]::ReadAllText($destination) | Should -Match '^surrounding user content'
+        $receiptPath = Get-UserConfigurationReceiptPath $local Codex
+        $before = @($destination, $receiptPath | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) })
+        $manifestData.Remove('managedSection')
+        [IO.File]::WriteAllText((Join-Path $package 'manifest.json'), ($manifestData | ConvertTo-Json -Depth 6))
+        $updated = Get-ConfigurationManifest $configurationRoot Codex
+        { Invoke-UserConfigurationInstall @install -Manifest $updated } | Should -Throw '*not receipt-owned as a whole file*'
+        @($destination, $receiptPath | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) }) | Should -Be $before
+    }
+
+    It 'rejects parsed v2 at the execution boundary, including through a v1 dependency' {
+        $install = @{ ConfigurationRoot = $configurationRoot; UserProfilePath = $profile
+            LocalAppDataPath = $local; Confirm = $false }
+        Invoke-UserConfigurationInstall @install -Manifest $manifest -ExplicitInstall
+        $receiptPath = Get-UserConfigurationReceiptPath $local Codex
+        $before = @($destination, $receiptPath | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) })
+        $manifestData.Remove('managedSection')
+        $manifestData.schemaVersion = 2
+        $manifestData.id = 'example.codex'
+        $manifestData.files[0].strategy = 'merge'
+        [IO.File]::WriteAllText((Join-Path $package 'manifest.json'), ($manifestData | ConvertTo-Json -Depth 6))
+        $app = Join-Path $configurationRoot 'App'
+        $null = New-Item -ItemType Directory -Path $app
+        [IO.File]::WriteAllText((Join-Path $app 'app.txt'), 'app')
+        [IO.File]::WriteAllText((Join-Path $app 'manifest.json'),
+            '{"name":"App","description":"Fixture","scope":"user","dependencies":[{"package":"Codex"}],"files":[{"source":"app.txt","destination":"app.txt"}]}')
+        foreach ($name in 'Codex', 'App') {
+            $parsed = Get-ConfigurationManifest $configurationRoot $name
+            { Invoke-UserConfigurationInstall @install -Manifest $parsed -DependentInstallations 'not-registered' } |
+                Should -Throw "*Package 'Codex'*schema version 2 execution is not supported*"
+        }
+        @($destination, $receiptPath | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) }) | Should -Be $before
+        Test-Path -LiteralPath (Join-Path $profile 'app.txt') | Should -BeFalse
+        Test-Path -LiteralPath (Get-UserConfigurationReceiptPath $local App) | Should -BeFalse
+    }
+
     It 'creates a marked file and repeated install is byte-idempotent' {
         Invoke-UserConfigurationInstall -Manifest $manifest -ConfigurationRoot $configurationRoot `
             -UserProfilePath $profile -LocalAppDataPath $local -ExplicitInstall -Confirm:$false

@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
+Import-Module (Join-Path $PSScriptRoot 'ConfigurationManifest.psm1')
 
 function Get-UserConfigurationReceiptPath {
     [CmdletBinding()]
@@ -316,6 +317,7 @@ function Invoke-UserConfigurationInstall {
         [string[]]$DependentInstallations = @()
     )
 
+    Assert-ConfigurationExecutionSupported $Manifest.ResolvedPackages
     if (-not $IsWindows) { throw 'User configuration receipts require Windows filesystem identities.' }
     $root = [IO.Path]::GetFullPath($UserProfilePath)
     $local = [IO.Path]::GetFullPath($LocalAppDataPath)
@@ -378,8 +380,10 @@ function Invoke-UserConfigurationInstall {
                 $newBytes = $result.Bytes
             }
             else {
+                if ($existing -and ($null -eq $oldEntry -or $oldEntry.managedSection)) {
+                    throw "User destination already exists and is not receipt-owned as a whole file: $destination"
+                }
                 $newBytes = [IO.File]::ReadAllBytes($file.SourcePath)
-                if ($existing -and $null -eq $receipt) { throw "User destination already exists and is not receipt-owned: $destination" }
                 $entry = [ordered]@{ destination = $destination; identity = ''
                     createdByInstaller = if ($oldEntry) { [bool]$oldEntry.createdByInstaller } else { -not $existing }
                     managedSection = $false; state = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($newBytes)).ToLowerInvariant() }

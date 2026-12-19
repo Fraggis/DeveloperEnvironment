@@ -156,6 +156,28 @@ Describe 'Configuration receipt validation' {
         }
     }
 
+    It 'reads filesystem identity beyond Win32 MAX_PATH' -Skip:(-not $IsWindows) {
+        $directory = $TestDrive
+        while ($directory.Length -lt 260) {
+            $directory = Join-Path $directory ('segment-' + ('x' * 40))
+        }
+        $null = [IO.Directory]::CreateDirectory($directory)
+        $path = Join-Path $directory 'receipt.json'
+        $path.Length | Should -BeGreaterThan 260
+        $aliasPath = Join-Path $directory 'renamed.json'
+        [IO.File]::WriteAllText($path, '{}')
+        try {
+            $identity = Get-ReceiptObjectIdentity -Path $path
+            $identity | Should -Match '^[0-9a-f]{40}$'
+            [IO.File]::Move($path, $aliasPath)
+            Get-ReceiptObjectIdentity -Path $aliasPath | Should -BeExactly $identity
+        }
+        finally {
+            [IO.File]::Delete($path)
+            [IO.File]::Delete($aliasPath)
+        }
+    }
+
     It 'discovers valid receipts by configuration identity' {
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $repo)

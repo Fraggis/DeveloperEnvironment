@@ -48,10 +48,10 @@ function Get-ManifestString {
 }
 
 function Assert-MergeMarkerTemplate {
-    param([string]$Value, [string]$Location)
+    param($Value, [string]$Location)
 
-    if ([string]::IsNullOrWhiteSpace($Value) -or $Value -match '[\r\n\u0085\u2028\u2029]' -or
-        $Value -notmatch '^([^{}]|\{PackageId\})+$') {
+    if ($Value -isnot [string] -or [string]::IsNullOrWhiteSpace($Value) -or
+        $Value -match '[\r\n\u0085\u2028\u2029]' -or $Value -cnotmatch '^([^{}]|\{PackageId\})+$') {
         throw "${Location}: must be a nonblank single-line marker template using only the {PackageId} token."
     }
 }
@@ -133,8 +133,8 @@ function Read-MergeDefaults {
                 foreach ($key in $format.markers.Keys) {
                     if ($key -cnotin @('start', 'end')) { throw "Merge defaults format '$formatId' has unknown marker property '$key'." }
                 }
-                Assert-MergeMarkerTemplate ([string]$format.markers.start) "Defaults.formats.$formatId.markers.start"
-                Assert-MergeMarkerTemplate ([string]$format.markers.end) "Defaults.formats.$formatId.markers.end"
+                Assert-MergeMarkerTemplate $format.markers.start "Defaults.formats.$formatId.markers.start"
+                Assert-MergeMarkerTemplate $format.markers.end "Defaults.formats.$formatId.markers.end"
                 if ($format.markers.start -ceq $format.markers.end) { throw "Merge defaults format '$formatId' markers must differ." }
             }
         }
@@ -672,6 +672,16 @@ function Get-ConfigurationManifestName {
     return @($packages.Values | ForEach-Object Name | Sort-Object)
 }
 
+function Assert-ConfigurationExecutionSupported {
+    param($Packages)
+
+    foreach ($package in $Packages) {
+        if ($package.SchemaVersion -eq 2) {
+            throw "Package '$($package.Name)': schema version 2 execution is not supported yet. Use a schema version 1 package."
+        }
+    }
+}
+
 function Get-ConfigurationManifest {
     [CmdletBinding()]
     param(
@@ -747,11 +757,7 @@ function Get-ConfigurationManifest {
     }
     & $visit $selected @($selected.Name)
     if ($RequireExecutable) {
-        foreach ($package in $order) {
-            if ($package.SchemaVersion -eq 2) {
-                throw "Package '$($package.Name)': schema version 2 execution is not supported yet. Use a schema version 1 package."
-            }
-        }
+        Assert-ConfigurationExecutionSupported $order
     }
 
     $resolvedFiles = [Collections.Generic.List[object]]::new()
@@ -819,4 +825,4 @@ function Get-ConfigurationManifest {
     }
 }
 
-Export-ModuleMember -Function Get-ConfigurationManifest, Get-ConfigurationPackageCatalog, Get-ConfigurationManifestName
+Export-ModuleMember -Function Get-ConfigurationManifest, Get-ConfigurationPackageCatalog, Get-ConfigurationManifestName, Assert-ConfigurationExecutionSupported

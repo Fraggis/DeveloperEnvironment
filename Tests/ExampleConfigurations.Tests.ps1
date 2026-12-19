@@ -5,6 +5,7 @@ Describe 'Example configuration collection' {
         Get-Module DeveloperEnvironment, ConfigurationManifest | Remove-Module -Force -ErrorAction SilentlyContinue
         Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
         Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationManifest.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\Modules\ConfigurationUserScope.psm1') -Force
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
         $script:examples = Join-Path $PSScriptRoot '..\Example.Configurations'
@@ -47,7 +48,8 @@ Describe 'Example configuration collection' {
     }
     AfterAll {
         Complete-InstallerTestSuite -Suite $script:suite
-        Get-Module DeveloperEnvironment, ConfigurationManifest | Remove-Module -Force -ErrorAction SilentlyContinue
+        Get-Module DeveloperEnvironment, ConfigurationManifest, ConfigurationUserScope |
+            Remove-Module -Force -ErrorAction SilentlyContinue
     }
 
     It 'discovers and validates every package and its source files' {
@@ -65,12 +67,16 @@ Describe 'Example configuration collection' {
     }
 
     It 'composes independent packages and preserves a project dependency until its final owner is removed' {
-        $cpp = Initialize-ExampleProject 'unregistered-cpp-project'
+        $cppName = 'unregistered-cpp-project'
+        $padding = [Math]::Max(0, 170 - (Join-Path $projects $cppName).Length)
+        $cpp = Initialize-ExampleProject ($cppName + ('x' * $padding))
         $cmake = Initialize-ExampleProject 'unregistered-cmake-project'
         $calculator = Initialize-ExampleProject 'calculator'
         $powershell = Initialize-ExampleProject 'powershell-project'
         $dependencyOnly = Initialize-ExampleProject 'calculator-dependency-only'
         Install-Example $cpp OpenSource
+        $cppReceipt = Get-ChildItem -LiteralPath (Join-Path $cpp '.git/developer-environment/receipts') -File
+        $cppReceipt.FullName.Length | Should -BeGreaterThan 260
         Install-Example $cpp Cpp
         Install-Example $cmake OpenSource
         Install-Example $cmake CMake
@@ -140,6 +146,58 @@ Describe 'Example configuration collection' {
         { DeveloperEnvironment\Uninstall-DEConfiguration -ProjectPath $second -Configuration OpenSource `
                 -Confirm:$false 6>$null } | Should -Throw '*has changed*'
         [IO.File]::ReadAllText($secondFile) | Should -BeExactly $projectBefore
+    }
+
+    It 'blocks <Mode> sync after a package becomes v2 without mutating installation state' -ForEach @(
+        @{ Mode = 'project'; Upgrade = 'SampleProject' }
+        @{ Mode = 'global'; Upgrade = 'Codex' }
+    ) {
+        $unrelated = Join-Path $root 'Unrelated'
+        $null = New-Item -ItemType Directory -Path $unrelated
+        [IO.File]::WriteAllText((Join-Path $unrelated 'notes.md'), 'unrelated')
+        [IO.File]::WriteAllText((Join-Path $unrelated 'manifest.json'),
+            '{"schemaVersion":2,"id":"example.unrelated","name":"Unrelated","description":"Fixture","files":[{"source":"notes.md","destination":"notes.md","strategy":"copy"}]}')
+        $project = Initialize-ExampleProject 'sync-v2'
+        # A valid but unrelated v2 package must not block installation or synchronization of v1.
+        Install-Example $project SampleProject
+        $parameters = @{ ConfigurationRoot = $root; Confirm = $false }
+        $source = Join-Path $root "OpenSource\Files\$sharedFile"
+        [IO.File]::AppendAllText($source, "`nunrelated v2 does not block sync")
+        DeveloperEnvironment\Sync-DEConfiguration @parameters -ProjectPath $project -Configuration SampleProject 6>$null | Out-Null
+        $projectFile = Join-Path $project $sharedFile
+        [IO.File]::ReadAllText($projectFile) | Should -BeExactly ([IO.File]::ReadAllText($source))
+
+        $catalog = Get-ConfigurationPackageCatalog $root
+        $upgraded = $catalog[$Upgrade]
+        $mapping = @($upgraded.Files | ForEach-Object {
+            @{ source = $_.SourceRelativePath; destination = $_.Destination; strategy = 'copy' }
+        })
+        $manifestData = @{ schemaVersion = 2; id = 'example.upgraded'; name = $Upgrade
+            description = 'Upgraded fixture'; scope = $upgraded.Scope; files = $mapping }
+        if ($Upgrade -eq 'SampleProject') {
+            $manifestData.dependencies = @(@{ package = 'OpenSource'; files = @("Files/$sharedFile") }, @{ package = 'Codex' })
+        }
+        [IO.File]::WriteAllText((Join-Path $upgraded.PackagePath 'manifest.json'), ($manifestData | ConvertTo-Json -Depth 8))
+        [IO.File]::AppendAllText($source, "`nDo not propagate")
+        $snapshotPaths = @($root, $project, $env:USERPROFILE, $env:LOCALAPPDATA)
+        $before = @(Get-ChildItem -LiteralPath $snapshotPaths -File -Recurse -Force |
+            Sort-Object FullName | ForEach-Object { "$($_.FullName):$((Get-FileHash -LiteralPath $_.FullName).Hash)" })
+        if ($Mode -eq 'project') {
+            { DeveloperEnvironment\Sync-DEConfiguration @parameters -ProjectPath $project -Configuration SampleProject 6>$null } |
+                Should -Throw "*Package 'SampleProject'*schema version 2 execution is not supported*"
+        }
+        else {
+            $failure = $null
+            try {
+                DeveloperEnvironment\Sync-DEConfiguration @parameters -ProjectSearchPath $projects `
+                    -Direction ToDestinations -PassThru 6>$null
+            }
+            catch { $failure = $_ }
+            $failure.FullyQualifiedErrorId | Should -Match '^GlobalSynchronizationBlocked'
+            ($failure.TargetObject | ConvertTo-Json -Depth 15) | Should -Match 'schema version 2 execution is not supported'
+        }
+        @(Get-ChildItem -LiteralPath $snapshotPaths -File -Recurse -Force |
+            Sort-Object FullName | ForEach-Object { "$($_.FullName):$((Get-FileHash -LiteralPath $_.FullName).Hash)" }) | Should -Be $before
     }
 
     It 'shares one dependency-held user Codex installation across projects and preserves explicit installs' {

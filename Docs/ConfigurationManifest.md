@@ -97,7 +97,7 @@ New packages can use schema version 2 with an immutable, lowercase reverse-domai
   "scope": "user",
   "files": [
     {
-      "source": "AGENTS.md",
+      "source": "Files/AGENTS.md",
       "destination": ".codex/AGENTS.md",
       "strategy": "merge",
       "installMode": "Copy",
