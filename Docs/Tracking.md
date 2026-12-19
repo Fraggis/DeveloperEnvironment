@@ -52,7 +52,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |
 | 7 | Planned | Independent project outcomes during global sync |
-| 8 | Planned | Migrate Codex packages, update documentation and verify end to end |
+| 8 | Planned | Migrate Codex packages, complete example dependency coverage, update documentation and verify end to end |
 
 ### Why receipts come next
 
@@ -74,6 +74,42 @@ Start with `Modules/ConfigurationReceipt.psm1`, `Modules/ConfigurationUserScope.
 - [ ] Keep unsupported receipt types out of legacy mutation paths, especially whole-file uninstall. Test mixed catalogs, invalid records, ID/name conflicts, aliases, renamed packages and unchanged legacy bytes.
 - [ ] Document receipt formats and remaining execution restrictions. Review the diff and run focused receipt, discovery and compatibility tests.
 
+### Compatibility and migration requirements (Stages 2 and 5)
+
+Existing installations must remain usable when the module is upgraded. For
+example, installing the newer module should not rewrite a project receipt just
+because the reader now understands a newer schema. Continue reading project
+v4 and user v1 receipts and retain legacy write formats where the installation
+does not require the new functionality. Receipt versions apply to the entire
+receipt, which can describe a mixture of copy, link and merge file entries in
+the new formats.
+
+The new project v5 and user v2 receipts should persist the stable package ID
+and use ID-derived addressing. A package rename must not change its installed
+identity or lose its dependency relationships. On a relevant migration,
+validate the legacy name-derived receipt, installation UUID, configuration-root
+identity, destination claims, provenance and recorded file identity/content.
+Use a declared previous name only to discover a candidate. It is not proof
+that the current package owns it.
+
+If legacy and ID-derived receipts both exist, preserve them and report a
+conflict unless the validated identity and state establish that they describe
+the same installation and the recovery protocol can resolve them safely. A
+migration should preserve the installation UUID, explicit-install flag,
+dependents and dependency ownership. Stable holder identifiers must survive
+package renames and receipt path changes; paths remain useful for locating and
+validating records. Convert legacy holder records only after validating their
+referenced installations.
+
+- [ ] In Stage 2, test new and old readers together, including ambiguous
+  candidates and conflicting root or installation identities. Keep legacy
+  receipts unchanged during read-only discovery and keep new merge receipts
+  out of legacy whole-file execution paths.
+- [ ] In Stage 5, stage migration changes and preserve existing ownership
+  until the transaction commits. Cover interruption, retry, rename, shared
+  dependencies and conflicts. Never replace an unrelated receipt to make
+  migration succeed.
+
 ## Design decisions for the remaining stages
 
 These decisions guide the implementation. Some are still ahead of us. For example, today's global sync can roll back all projects when one fails. By Stage 7, a failure in project A should leave project B's successful work intact. If both projects propose different edits to the same source, we still need to detect that conflict before either edit is written.
@@ -85,6 +121,7 @@ These decisions guide the implementation. Some are still ahead of us. For exampl
 - Locate installed sections using receipt markers. Validate the existing block before replacing it with newly resolved markers. Uninstall uses receipt metadata without consulting current defaults. Preserve surrounding bytes and pre-existing empty files.
 - Keep one merge owner per destination initially. A shared user installation can have multiple dependent holders. Remove it only when no holders or explicit installation remain and ownership still validates.
 - Generate Codex guidance without requiring Codex to be installed. Keep project-local instructions independent of the global managed section.
+- Keep whole-file and managed-section claims distinct in receipts. Validate the installed file identity and exact owned content (whole-file hash or managed-block hash as appropriate). For a merge update, reject missing, duplicate, reversed or modified old markers/blocks before writing a newly resolved block. Retain the resolved format, defaults version, boundary metadata and exact markers so uninstall remains independent of the current manifest and defaults. Reject merge plus symbolic link before execution.
 
 ### Transactions and synchronization
 
@@ -94,6 +131,94 @@ These decisions guide the implementation. Some are still ahead of us. For exampl
 - Resolve shared-source proposals before mutation. Reject divergent proposals. Assign an accepted source update to a deterministic contributing project's transaction. Retry with an equivalent contributor only after verified rollback. Re-plan remaining projects against committed source state.
 - Continue unrelated projects after a failure. Never undo another project's successful transaction. Report per-project results while preserving the public command's aggregate error contract. User-scoped synchronization remains unsupported.
 
+### Interruption recovery and transaction verification (Stages 3–6)
+
+Consider a project installing a user dependency while also changing its own
+files. If the process stops after the user receipt is written but before the
+project receipt is completed, we need enough local evidence to recover both
+parts. The existing in-memory rollback is useful for handled failures, but
+cannot by itself recover after process interruption.
+
+Keep the temporary project coordinator journal in that project's Git metadata
+and the user participant journal under the user-local transaction area. For a
+user-only operation, keep the coordinator in the user-local area. The journals
+should refer to each other when necessary, record original and intended file
+and receipt bytes or verifiable hashes/identities, stage outputs before
+mutation, and keep recoverable backups until a durable decision exists. Write
+the decision using staged, flushed journal data and safe replacement. Reconcile
+actual filesystem state on every retry instead of relying only on a phase label.
+If the coordinator or necessary backup is missing, or an unexpected file has
+appeared, preserve the evidence and fail closed for affected operations.
+Unrelated projects and user packages should still be able to proceed.
+
+A failed cross-scope transaction must roll back only its own holder changes.
+For example, if project B already holds a user package, an interrupted install
+by A must never remove B's registration. A failed uninstall must restore A's
+registration and project state. The final holder may release the user package
+only when there is no explicit installation and the owned state validates.
+Retain separate project failure boundaries throughout this work. Do not promise
+power-loss durability beyond the guarantees of the underlying filesystem.
+
+Use the existing failure-injection/checkpoint conventions where practical.
+Test ordinary handled exceptions and simulated process interruption/recovery;
+these are distinct guarantees.
+
+- [ ] Stage 3 — Test interruption during journal creation, partial staging,
+  original-to-backup moves, replacement creation, receipt replacement,
+  commit-decision writes and cleanup. Repeat recovery to establish idempotence.
+  Verify original bytes and identities after rollback, intended state after
+  commit, and retention of evidence when recovery is ambiguous.
+- [ ] Stage 4 — Test multi-file merges, missing and malformed sections,
+  default/override marker changes and uninstall preserving surrounding
+  content. Inject failures during install and uninstall and verify exact
+  restoration of files and receipts.
+- [ ] Stage 5 — Test legacy-to-ID receipt migration failures at each phase,
+  preserving UUIDs, explicit ownership and holder registrations.
+- [ ] Stage 6 — Test cross-scope failure before and after registration,
+  release and final dependency removal. Verify recovery starting from either
+  participant and that other committed holders survive. Test unavailable
+  coordinator/participant handling and user-to-user dependency chains.
+
+### Independent global synchronization (Stage 7)
+
+Resolve shared-source proposal consensus before mutation. Suppose three
+projects share one source and project A is selected to commit an agreed source
+update. If A fails before its commit, an equivalent contributor can retry only
+after A's verified rollback. Once a contributor commits, re-plan the remaining
+projects from the updated source. A later project failure must preserve earlier
+successful work. Divergent proposals leave the source unchanged and affect only
+the contributors/dependents involved. Report separate successful, unchanged,
+conflicted, rolled-back or unresolved outcomes and continue unrelated work.
+Test these scenarios, including one project with no changes and another failing.
+
+### Codex compatibility example and dependencies (Stage 8)
+
+The Codex example should demonstrate a complete workflow rather than require
+users to remember a separate installation command. Any example package that
+provides VS Code instruction files and is intended to support this workflow
+should depend on Codex directly or transitively. The Codex package should
+continue to provide the global managed-section payload in `Files/AGENTS.md`;
+project instruction files remain in their normal project-local locations.
+
+As of the Stage 1 checkpoint, the SampleProject example declares a Codex
+dependency, but OpenSource, CMake, Cpp and PowerShell provide instruction files
+without declaring one. This remains an outstanding Stage 8 task.
+
+- [ ] Migrate the Codex example to an explicit v2 merge declaration using the
+  stable package identity and Markdown defaults. Preserve the verified VS Code
+  instruction-discovery text in the payload.
+- [ ] Complete the example dependency graph for all instruction-bearing
+  packages. Resolve direct and transitive dependencies consistently and include
+  a compatible example of a configuration collection consuming the same
+  conventions.
+- [ ] Test independent installs and a shared Codex installation held by multiple
+  projects, including explicit user installation, removing one holder and
+  removing the final holder. Verify operation in an isolated profile without
+  requiring a Codex executable, and demonstrate preservation of local project
+  AGENTS.md and unrelated user instructions.
+- [ ] Update user documentation and run appropriate integrated and full-suite
+  verification before closing the feature.
+
 ## Future improvements
 
 We want to remember these ideas without making them prerequisites for finishing the current feature. The examples below illustrate possible designs. They aren't supported configuration syntax.
@@ -102,7 +227,9 @@ We want to remember these ideas without making them prerequisites for finishing 
 
 **Why did this come up?** We spent time diagnosing the same PowerShell problem across several sessions. PowerShell 7 was installed and worked for the signed-in user, but the sandbox couldn't launch the same executable. Recording that discovery saved us from repeating the investigation. Copying the exact paths and account names to another machine, however, could send the next session looking in the wrong place.
 
-The rule about reading VS Code instruction files makes sense everywhere. The details of how to launch PowerShell belong to the machine where we verified them. We'd like to maintain those two kinds of guidance separately while still giving Codex one global file to read.
+The rule about reading VS Code instruction files makes sense everywhere. The details of how to launch PowerShell belong to the machine where we verified them. We'd like to maintain those two kinds of guidance separately while still giving each coding agent the relevant instructions.
+
+The same portable guidance should be reusable with both Codex and GitHub Copilot. Project-wide or path-specific instruction files can use the appropriate shared conventions, but personal/global discovery locations differ between agents. We should compose common and machine-specific source material once and deploy it to each agent's supported location, instead of maintaining separate copies of the instructions. The layout below illustrates one Codex use case; it is not a decision to make machine profiles Codex-specific.
 
 One possible layout in a private configuration collection is:
 
@@ -127,6 +254,7 @@ The interesting case is switching profiles. If we switch from Desktop to Laptop,
 - [ ] Decide whether to select a profile explicitly, detect it from the machine name, or allow an explicit override. Consider what happens when a computer is renamed.
 - [ ] Define how to distinguish a machine with no profile from a missing profile that was previously installed.
 - [ ] Prototype switching profiles and uninstalling in an isolated user directory. Check for stale notes, duplicated instructions and changes to surrounding personal text.
+- [ ] Verify the supported instruction discovery and user-level destinations for Codex and Copilot. Decide how to reuse the same source content across agents while preserving existing project-owned instructions and unrelated user guidance.
 
 ### Update individual JSON settings safely
 
@@ -257,12 +385,29 @@ continue to respect its own transaction and failure-isolation rules.
   configuration baseline. Cover preview behaviour and ensure unrelated
   target project repositories are left untouched.
 
+### Extend v2 glob-based file selection if needed
+
+Schema v2 initially uses explicit file mappings so that the file's strategy,
+install mode and merge format are unambiguous. Existing schema v1 glob-based
+packages remain supported. If maintaining many explicit v2 entries becomes a
+real problem, consider a glob-based strategy syntax as a later enhancement.
+Do not require this for the current feature or introduce a speculative syntax
+before we have a concrete use case.
+
 ## Resuming work
 
 1. Read [repository guidance](../AGENTS.md), applicable project instructions and [Development and testing](Development.md).
 2. Check the branch, HEAD, working tree and staged and unstaged diffs. Check relevant configuration fixtures if needed. Preserve existing work. Do not commit or push without explicit authorization.
 3. Compare the actual code and tests with this checkpoint. If they differ, reconcile the discrepancy before relying on the recorded status. A clean checkout alone does not establish that local fixes landed.
 4. Resume the next action in the current checkpoint. At the end of each work session, update this file using the checklist at the bottom.
+
+A developer may also maintain a separate private handover with personal or
+cross-project context. Follow applicable personal instructions for discovering
+and maintaining such a document if authorized. This public project tracker
+must remain independently useful to contributors and contain only shareable
+project knowledge. Never transfer private context into it without explicit
+authorization. Private tracking conventions can be supplied through local
+configuration instructions without replacing a project's existing AGENTS.md.
 
 ## End-of-session checklist
 
