@@ -212,6 +212,51 @@ a future improvement, independent of the current managed-section feature.
   source change can update both, while preserving unrelated project files and
   blocking conflicting edits or private content.
 
+### Synchronize a configuration collection with its Git remote
+
+Today, synchronizing installed configurations works with the local configuration
+collection. Keeping that collection up to date with its Git remote is a separate
+manual step. For example, if an instruction is improved on another machine or
+through a remote repository tool, we need to remember to retrieve that change
+before applying it to local projects. Conversely, changes collected from local
+projects may still need to be reviewed, committed and pushed separately.
+
+It would be useful for DeveloperEnvironment to coordinate these steps so the
+configuration collection can stay current across machines. The local
+configuration repository would remain the authoritative source used by the
+installer and synchronization planner. Git integration would be optional,
+because a configuration root can also be an ordinary directory without a
+repository or remote.
+
+One possible workflow is to fetch and safely fast-forward the configured
+branch before planning a synchronization, then apply the resulting configuration
+content to the selected projects. If changes are collected in the other
+direction, an explicitly enabled publication workflow could prepare and
+possibly commit and push those changes to the configuration remote. The exact
+interface, defaults and degree of automation still need to be agreed.
+
+This introduces a separate failure boundary. An unavailable remote should be
+reported clearly. A dirty working tree, divergent branch or unresolved merge
+must not cause existing local changes to be overwritten. We should avoid
+automatic rebases, destructive resets or force-pushes. Remote integration
+should not implicitly pull or push the individual target project repositories.
+A preview must not modify local configuration files, branch state or the
+remote. Once a baseline has been selected, project synchronization should
+continue to respect its own transaction and failure-isolation rules.
+
+- [ ] Define how the configuration repository, remote and tracked branch are
+  selected, including detached HEAD, multiple remotes and non-Git roots.
+- [ ] Decide when to update from the remote, when offline operation may
+  continue with the local collection, and how to report stale or divergent
+  state before changing destinations.
+- [ ] Decide whether collecting configuration changes should support optional
+  automatic commit and push. Require an explicit policy for those operations
+  and prevent accidental publication of personal or unmanaged changes.
+- [ ] Verify clean fast-forward updates, dirty and divergent checkouts,
+  network and authentication failures, and synchronization from a stable
+  configuration baseline. Cover preview behaviour and ensure unrelated
+  target project repositories are left untouched.
+
 ## Resuming work
 
 1. Read [repository guidance](../AGENTS.md), applicable project instructions and [Development and testing](Development.md).
