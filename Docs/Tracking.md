@@ -162,9 +162,34 @@ verification request automatically selected the custom Tester with GPT-6 Luna
 and low reasoning. Initially it performed discovery but did not attempt the
 known executable launch or outside-sandbox approval; no tests ran. After a
 targeted continuation request, the complete corrected execution suite was
-reported to have run once, with the results above. Actual command attribution
-and approval handling for the successful continuation remain to be checked
-against the local session records; no additional test run is needed for that.
+reported to have run once, with the results above. Inspection of the local
+session records confirmed that the same custom Tester (GPT-6 Luna, low
+reasoning) performed the actual PowerShell launch attempts, requested the
+required outside-sandbox approvals, executed the single Pester suite and
+extracted its compact report from the retained log. The primary performed
+instruction and project-state reads, not Pester execution. Approval-review
+agents were separate from the Tester.
+
+The initial blocked report was not evidence that the approval interface
+was unavailable: the Tester used it on continuation. The records establish
+inconsistent execution behavior requiring intervention, but do not
+establish whether the runtime's available capabilities changed between
+turns. Do not treat successful continuation as proof of unattended
+reliability. No additional run of the unchanged execution suite is needed.
+
+The next workflow improvement is a deterministic project-owned focused
+Pester launcher. Currently the Tester constructs a long inline command,
+requests approval for execution and extracts summary lines from the log.
+Replace this repeated model work with a narrow script accepting explicit
+test paths, enforcing the required PowerShell and Pester versions, running
+sequentially, retaining a detailed log outside the working tree, and
+returning structured counts, skip reasons, failure details, duration and
+a reliable exit status. Distinguish blocked or incomplete execution from
+success, including zero discovered tests. Keep approval handling in the
+client adapter; do not broaden permissions or silently bypass the sandbox.
+Validate the launcher using small isolated fixtures before reusing it for
+production verification. The existing incremental verification policy
+remains authoritative.
 
 Next, complete the outstanding production review concerns above. Reuse valid
 existing evidence for unchanged inputs. Capture actual test counts, skip
@@ -172,9 +197,10 @@ reasons, failure details and tool versions, not full successful logs. Record
 results here and retain the established focused verification policy. Do not
 start later roadmap stages.
 
-The smoke test establishes correct routing, approval handling and reporting.
-A real Pester result is now available; attribution of the successful run
-and quantified credit savings remain unverified.
+The smoke test and real Pester run establish correct model routing,
+delegated execution, approval handling on successful continuation and
+concise reporting. Unattended reliability and quantified credit savings
+remain unverified.
 The [engineering workflow](../.github/agent-workflow/workflow.md) and
 [Tester role](../.github/agent-workflow/roles/tester.md) are the local
 pilot contracts, separated to accommodate the other engineering roles.
