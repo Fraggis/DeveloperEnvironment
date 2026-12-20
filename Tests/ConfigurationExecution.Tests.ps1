@@ -610,6 +610,37 @@ Describe 'Configuration execution' {
         Get-Snapshot $worktree | Should -BeExactly $before
     }
 
+    It 'preserves a shared exclude until the final linked-worktree claim is released by an update' {
+        $worktree = Join-Path $caseDirectory 'linked-worktree'
+        & git -C $repo worktree add --quiet --orphan -b test-worktree $worktree
+        if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
+
+        $install = @{ ConfigurationRoot = $packageRoot; Configuration = 'Example'; Confirm = $false
+            InformationAction = 'SilentlyContinue' }
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
+        foreach ($project in @($repo, $worktree)) {
+            Install-DEConfiguration -ProjectPath $project @install
+        }
+        $excludePath = Get-TestExclude $repo
+        $originalExclude = [IO.File]::ReadAllText($excludePath)
+        $originalExclude | Should -Match '/managed\.txt'
+
+        Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt'; excludeFromGit = $false })
+        $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration Example
+        $originalReceipt = [IO.File]::ReadAllText($receiptPath)
+        Install-DEConfiguration -ProjectPath $repo @install -WhatIf
+        [IO.File]::ReadAllText($receiptPath) | Should -BeExactly $originalReceipt
+        [IO.File]::ReadAllText($excludePath) | Should -BeExactly $originalExclude
+
+        Install-DEConfiguration -ProjectPath $repo @install
+        [IO.File]::ReadAllText($excludePath) | Should -BeExactly $originalExclude
+        (Read-ConfigurationReceipt -Path $receiptPath -Configuration Example).ExcludePatterns | Should -Not -Contain '/managed.txt'
+        [IO.File]::ReadAllText((Join-Path $worktree 'managed.txt')) | Should -BeExactly 'new one'
+
+        Install-DEConfiguration -ProjectPath $worktree @install
+        [IO.File]::ReadAllText($excludePath) | Should -Not -Match '/managed\.txt'
+    }
+
     It 'restores original file metadata after a later failure' {
         $path = Join-Path $repo 'existing.txt'
         $timestamp = [datetime]::SpecifyKind([datetime]'2020-01-02T03:04:05', [DateTimeKind]::Utc)

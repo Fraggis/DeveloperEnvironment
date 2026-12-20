@@ -48,11 +48,17 @@ foreach ($file in @('DeveloperEnvironment.psd1', 'DeveloperEnvironment.psm1', 'R
     Copy-Item -LiteralPath (Join-Path $repositoryRoot $file) -Destination $moduleDirectory
 }
 
-foreach ($directory in @('Modules', 'Public', 'Scripts')) {
+foreach ($directory in @('Modules', 'Public')) {
     $destination = Join-Path $moduleDirectory $directory
     $null = New-Item -ItemType Directory -Path $destination
     Get-ChildItem -LiteralPath (Join-Path $repositoryRoot $directory) -File |
         Copy-Item -Destination $destination
+}
+
+$scriptsDirectory = Join-Path $moduleDirectory 'Scripts'
+$null = New-Item -ItemType Directory -Path $scriptsDirectory
+foreach ($scriptFile in @('InstallerSafety.ps1', 'ConfigurationPresentation.ps1')) {
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot (Join-Path 'Scripts' $scriptFile)) -Destination $scriptsDirectory
 }
 
 $resourcesDirectory = Join-Path $moduleDirectory 'Resources'

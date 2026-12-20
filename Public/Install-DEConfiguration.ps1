@@ -234,8 +234,11 @@ function Install-DEConfiguration {
             Write-Information -MessageData "Receipt (proposed): record configuration root $($origin.path)"
         }
     }
+    if ($plan.ExcludeClaimsChanged -and -not $plan.ExcludeChanged) {
+        Write-Information -MessageData 'Receipt (proposed): update managed Git exclusion claims.'
+    }
     $hasChanges = @($plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
-    $plan.DependencyReleases.Count -gt 0 -or $plan.ExcludeChanged -or
+    $plan.DependencyReleases.Count -gt 0 -or $plan.ExcludeChanged -or $plan.ExcludeClaimsChanged -or
     $null -eq $plan.Receipt -or $originChanged -or $plan.UserScopeDependencies.Count -gt 0 -or
     ($registrationAlreadyExisted -and $plan.UserScopeDependencies.Count -eq 0)
     if (-not $hasChanges) {

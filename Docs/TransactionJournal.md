@@ -3,7 +3,9 @@
 Stage 3A implements an internal executor and recovery primitive for regular
 file creation, replacement and removal, including receipt creation and
 replacement. Nothing in the shipped module calls this code yet. Receipt
-versions, ownership rules and public command behavior are unchanged.
+versions, ownership rules and public command behavior are unchanged. The
+curated build packages only the script helpers the public module loads;
+the inactive journal and test harnesses stay in the source checkout.
 
 The existing install executor and uninstall use in-memory records for
 created objects, moved originals or receipts, and in-place Git exclusion
@@ -159,14 +161,80 @@ Absent, never Committed.
 
 ## Stage 3B handoff
 
-Integrate recovery before overlapping mutation, at the existing
-install/sync/uninstall failure boundaries. Start by mapping one
-production planner into the shared journal operations while keeping its
-receipt validation, confirmation and reporting contracts. Account for
-directory, link and Git exclusion operations and any sync source writes
-before putting an entire production transaction under the new protocol.
-Do not mix legacy unjournaled mutations into a transaction advertised as
-recoverable. Include validation of the actual receipt and payload before
-deciding commit, legacy receipt compatibility, packaging the private
-helper, and public end-to-end interruption tests. Keep Stage 6
-coordination and Stage 7 independent global-sync outcomes separate.
+No production path uses the durable journal yet. The initial integration
+target is a complete project-only install or update. Today its executor
+creates worktree directories, applies planned copies or links, edits the
+Git exclude file in place, releases obsolete project dependency claims
+and moves aside their final-owned destinations, then writes the primary
+and affected shared-owner v4 receipts. Existing directory claims and
+ordinary obsolete mappings are not removed during install. Handled
+rollback runs the in-memory records in reverse, including restoring
+parent timestamps when directory contents match. User dependencies can
+register before the project write or release an existing registration
+after it, including when a manifest no longer lists a user dependency.
+Those cases still need a clearly reported whole-transaction legacy
+path until Stage 6.
+
+### Shared Git exclude recovery boundary
+
+The worktree Git directory owns the receipts and project journal;
+`git rev-parse --git-path info/exclude` can resolve to the *common* Git
+directory. A sibling can rely on a pending managed rule even without
+changing the exclude file. In an isolated Git fixture, removing a clean
+linked worktree deleted its administrative directory and the journal in
+it, but an edit to the common exclude file survived. Scanning registered
+worktrees alone would make this pending shared state disappear from
+discovery.
+
+Proposed: keep the authoritative journal worktree-local and publish a
+temporary pending-exclude record in the repository's common Git directory
+before the first shared mutation. Bind it to independently resolved Git
+metadata and the owner journal's identity. Install, uninstall and sync
+must honor overlapping pending state before trusting excludes or receipts;
+the record is not a global index or a permanent lock. Missing or
+ambiguous owner evidence must block affected operations. The protocol
+must durably record that shared state is finalized before releasing the
+record, and make cleanup retryable after either record is removed.
+Separately, install/update planning now uses the same sibling-receipt
+ownership check as uninstall before removing a marked rule. A rule stays
+until the final worktree claim is released. This corrects the legacy
+planner but does not detect or recover pending transactions.
+
+Alternatives are making the shared Git directory an authoritative
+participant, which changes the worktree-local journal design, or leaving
+entire transactions that touch shared excludes on the legacy path,
+which does not complete linked-worktree integration. A worktree-only
+scan can be sufficient only with an explicit limitation that removing
+the owner worktree can silently lose overlap evidence.
+
+### Compatibility and write-ahead staging
+
+Legacy project installation requires Windows and usable filesystem
+identities, not a local fixed NTFS drive. Applying the Stage 3A eligibility
+check as a new installation requirement would reject working
+configurations outside that set. Check the worktree and actual Git
+metadata volumes separately. Retaining and reporting the complete legacy
+transaction outside the verified recovery envelope avoids dropping
+support. Wider durable support requires filesystem-specific evidence for
+object identity and same-parent moves, not just a successful legacy
+install. For example, [Microsoft documents that FAT file IDs can change
+on rename and that ReFS's 64-bit IDs are not necessarily unique](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information#remarks);
+the current network API can also [return partial identity data](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle#remarks).
+An unresolved journal must never trigger legacy fallback.
+
+For versioned production operations, reserve the exact primary and
+affected receipt paths and their original states in the initial plan.
+Persist each directory or link operation before publishing it; verify
+already-created parents by identity and roll back children first. Read
+actual installed identities before generating v4 receipt bytes, then
+persist and verify the resulting receipt intent and its stage *before*
+moving a receipt. A receipt that has not been materialized must remain
+untouched. No completion record should be valid until all planned
+receipts, payloads, link targets, ownership and excludes validate.
+
+Make preview read-only and use ShouldProcess before recovery; plan again
+after recovery. Extend the existing reader and rollback engine rather
+than layering a second rollback implementation over the planner. Package
+the private helpers only when production invokes them, and verify process
+interruption through the packaged public path. Keep Stage 6 coordination
+and Stage 7 independent global-sync outcomes separate.

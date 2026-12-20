@@ -354,7 +354,8 @@ function New-ConfigurationPlan {
     foreach ($catalogReceipt in $catalog) {
         foreach ($pattern in $catalogReceipt.ExcludePatterns) { $null = $managedPatterns.Add($pattern) }
     }
-    foreach ($pattern in (Get-ManagedGitExcludePattern $excludeText)) {
+    $markedPatterns = Get-ManagedGitExcludePattern $excludeText
+    foreach ($pattern in $markedPatterns) {
         $null = $managedPatterns.Add($pattern)
     }
     $newPatterns = [Collections.Generic.List[string]]::new()
@@ -391,13 +392,17 @@ function New-ConfigurationPlan {
     $removePatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     if ($null -ne $receipt) {
         foreach ($pattern in $receipt.ExcludePatterns) {
-            if ($desiredManagedPatterns.Contains($pattern)) { continue }
+            if ($desiredManagedPatterns.Contains($pattern) -or -not $markedPatterns.Contains($pattern)) { continue }
             $remainingOwner = @($catalog | Where-Object {
                 -not [string]::Equals($_.Configuration, $receipt.Configuration, [StringComparison]::OrdinalIgnoreCase) -and
                 $_.ExcludePatterns -contains $pattern
             }).Count -gt 0
             if (-not $remainingOwner) { $null = $removePatterns.Add($pattern) }
         }
+    }
+    if ($removePatterns.Count -gt 0) {
+        $otherWorktreePatterns = Get-OtherWorktreeExcludePattern -ProjectRoot $root -CommonGitDirectory $excludeRoot
+        $removePatterns.ExceptWith($otherWorktreePatterns)
     }
     $updatedExcludeText = Remove-ManagedGitExcludePattern -Text $excludeText -Patterns @($removePatterns)
     if ($newPatterns.Count -gt 0) {
@@ -435,6 +440,7 @@ function New-ConfigurationPlan {
         ExcludeOriginalBytes = $excludeOriginal
         ExcludeUpdatedBytes = $excludeUpdatedBytes
         ExcludeChanged = $excludeChanged
+        ExcludeClaimsChanged = $null -ne $receipt -and -not $desiredManagedPatterns.SetEquals($receipt.ExcludePatterns)
         ExcludeExisted = $null -ne $excludeItem
         ExcludeDirectories = $excludeDirectories
         NewExcludePatterns = $newPatterns.ToArray()

@@ -877,6 +877,51 @@ function Assert-ReceiptOwnershipAvailable {
     }
 }
 
+function Get-OtherWorktreeExcludePattern {
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [Parameter(Mandatory)][string]$CommonGitDirectory
+    )
+
+    $output = @(& git -C $ProjectRoot worktree list --porcelain 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Git could not enumerate linked worktrees for '$ProjectRoot': $($output -join ' ')"
+    }
+    $worktreePaths = @($output | Where-Object { $_ -is [string] -and $_.StartsWith('worktree ') } |
+        ForEach-Object { $_.Substring('worktree '.Length) })
+    $currentRoot = [IO.Path]::GetFullPath($ProjectRoot)
+    if (-not @($worktreePaths | Where-Object {
+        [string]::Equals([IO.Path]::GetFullPath($_), $currentRoot, [StringComparison]::OrdinalIgnoreCase)
+    }).Count) {
+        throw "Git worktree metadata did not include the current project '$ProjectRoot'."
+    }
+
+    $patterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($worktreePath in $worktreePaths) {
+        $worktreeRoot = [IO.Path]::GetFullPath($worktreePath)
+        if ([string]::Equals($worktreeRoot, $currentRoot, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $item = Get-ExistingItem $worktreeRoot
+        if ($null -eq $item -or -not $item.PSIsContainer -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Cannot validate shared Git exclude ownership because linked worktree '$worktreeRoot' is missing or unsafe."
+        }
+        $linkedCommonDirectory = Get-GitPath -RepositoryPath $worktreeRoot -GitArgument '--git-common-dir'
+        if (-not [IO.Path]::IsPathRooted($linkedCommonDirectory)) {
+            $linkedCommonDirectory = Join-Path $worktreeRoot $linkedCommonDirectory
+        }
+        $linkedCommonDirectory = [IO.Path]::GetFullPath($linkedCommonDirectory)
+        if (-not [string]::Equals(
+                $linkedCommonDirectory, $CommonGitDirectory, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Linked worktree '$worktreeRoot' resolved to an unexpected Git metadata directory."
+        }
+        foreach ($receipt in @(Get-ConfigurationReceiptCatalog -ProjectRoot $worktreeRoot)) {
+            foreach ($pattern in $receipt.ExcludePatterns) { $null = $patterns.Add($pattern) }
+        }
+    }
+    return ,$patterns
+}
+
+
 Export-ModuleMember -Function Get-ConfigurationReceiptPath, Read-ConfigurationReceipt, Assert-ConfigurationReceiptState, Get-ConfigurationReceiptCatalog, Get-ReceiptObjectIdentity, Assert-ReceiptOwnershipAvailable, Get-ConfigurationRootOrigin, Add-ConfigurationRootOrigin,
     Get-ReceiptFileName, Get-ReceiptManagedSection, Assert-ReceiptRootMatch, Select-ConfigurationReceiptCandidate,
-    Find-ConfigurationInstallation, ConvertTo-StableReceiptJson
+    Find-ConfigurationInstallation, ConvertTo-StableReceiptJson, Get-OtherWorktreeExcludePattern
