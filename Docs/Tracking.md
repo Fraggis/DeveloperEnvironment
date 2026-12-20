@@ -136,19 +136,28 @@ changing production code or the existing verification requirements.
 - Custom `tester`: GPT-6 Luna with low reasoning; executes only selected
   verification commands and returns concise evidence. See
   [verification workflow](../.agent-workflow/verification.md).
-- Start with a low-cost Windows acceptance check: confirm native custom
-  agent discovery, actual model selection, PowerShell launch/version,
-  expected nonzero exit handling and return to the parent. Do not run
-  Pester or the full suite just to prove delegation.
+- Initial Windows acceptance partially passed: session metadata confirmed
+  automatic custom Tester selection, GPT-6 Luna with low reasoning and
+  return of a report. PowerShell 7.7.1 launched outside the sandbox with
+  approval and correctly returned the deliberate exit code 7. The Tester
+  executed only git diff --check; the primary executed both PowerShell
+  attempts. The original wording did not explicitly delegate prerequisite
+  and diagnostic checks. This is a workflow failure, not a PowerShell or
+  model-routing failure.
+- Tighten the delegation boundary so all selected verification, including
+  prerequisite discovery and approval-sensitive commands, is executed by
+  the Tester after guidance is read. In a fresh session repeat only the
+  inexpensive acceptance checks and independently verify command attribution
+  in the logs. Do not run Pester or the full suite just to prove delegation.
 - After acceptance, use the outstanding Stage 3B checks above. Run the
   complete corrected execution suite once in a fresh PowerShell process
   when appropriate, not repeatedly during workflow setup.
 - Retain logs outside tracked source and use tool-reported counts and exit
   status. Reuse valid evidence; do not rerun checks solely because a new
   agent has taken over. Record actual results here before resuming.
-- No local Windows acceptance results have been established by this branch
-  setup. Reusable configuration may be centralized after the workflow is
-  proven; no production implementation changes are part of this checkpoint.
+- Complete delegation on Windows remains unverified. Reusable configuration
+  may be centralized after the workflow is proven; no production implementation
+  changes are part of this checkpoint.
 
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
 before converting uninstall, synchronization or user-local execution.
