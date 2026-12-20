@@ -7,11 +7,11 @@ Import-Module (Join-Path $PSScriptRoot 'ConfigurationManifest.psm1')
 
 function Get-UserConfigurationReceiptPath {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LocalAppData, [Parameter(Mandatory)][string]$Configuration)
+    param([Parameter(Mandatory)][string]$LocalAppData, [string]$Configuration,
+        [string]$PackageId, [string]$ConfigurationRootIdentity)
 
-    $nameBytes = [Text.Encoding]::UTF8.GetBytes($Configuration.ToUpperInvariant())
-    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($nameBytes)).ToLowerInvariant()
-    return Join-Path (Join-Path $LocalAppData 'DeveloperEnvironment\Receipts') "$hash.json"
+    $leaf = Get-ReceiptFileName -Configuration $Configuration -PackageId $PackageId -ConfigurationRootIdentity $ConfigurationRootIdentity
+    return Join-Path (Join-Path $LocalAppData 'DeveloperEnvironment\Receipts') $leaf
 }
 
 function Get-ProjectDependencyOwnerKey {
@@ -30,46 +30,6 @@ function Get-UserPackageDependencyOwnerKey {
     $name = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Installation.Name))
     $path = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Installation.ReceiptPath))
     return "user|$($Installation.Id)|$name|$path"
-}
-
-function Get-UserManagedSection {
-    param([byte[]]$Bytes, [string]$BeginMarker, [string]$EndMarker)
-
-    $hasBom = $Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF
-    $offset = if ($hasBom) { 3 } else { 0 }
-    try { $text = [Text.UTF8Encoding]::new($false, $true).GetString($Bytes, $offset, $Bytes.Length - $offset) }
-    catch { throw "Managed destination is not valid UTF-8: $($_.Exception.Message)" }
-    $beginCount = [regex]::Matches($text, [regex]::Escape($BeginMarker)).Count
-    $endCount = [regex]::Matches($text, [regex]::Escape($EndMarker)).Count
-    if ($beginCount -eq 0 -and $endCount -eq 0) {
-        return [pscustomobject]@{ Found = $false; HasBom = $hasBom; Text = $text }
-    }
-    if ($beginCount -ne 1 -or $endCount -ne 1) {
-        throw 'Managed section conflict: duplicate or incomplete DeveloperEnvironment markers.'
-    }
-    $beginAt = $text.IndexOf($BeginMarker, [StringComparison]::Ordinal)
-    $endAt = $text.IndexOf($EndMarker, [StringComparison]::Ordinal)
-    if ($endAt -le $beginAt) { throw 'Managed section conflict: markers are reversed.' }
-    if (($beginAt -gt 0 -and $text[$beginAt - 1] -notin @("`n", "`r")) -or
-        ($beginAt + $BeginMarker.Length -lt $text.Length -and
-            $text.Substring($beginAt + $BeginMarker.Length, 1) -notin @("`n", "`r"))) {
-        throw 'Managed section conflict: begin marker must occupy a complete line.'
-    }
-    if (($endAt -gt 0 -and $text[$endAt - 1] -notin @("`n", "`r")) -or
-        ($endAt + $EndMarker.Length -lt $text.Length -and
-            $text.Substring($endAt + $EndMarker.Length, 1) -notin @("`n", "`r"))) {
-        throw 'Managed section conflict: end marker must occupy a complete line.'
-    }
-    $endAfter = $endAt + $EndMarker.Length
-    $prefixText = $text.Substring(0, $beginAt)
-    $blockText = $text.Substring($beginAt, $endAfter - $beginAt)
-    $suffixText = $text.Substring($endAfter)
-    return [pscustomobject]@{
-        Found = $true; HasBom = $hasBom; Text = $text; PrefixText = $prefixText
-        BlockText = $blockText; SuffixText = $suffixText; BeginAt = $beginAt; EndAfter = $endAfter
-        BlockHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
-            [Text.Encoding]::UTF8.GetBytes($blockText))).ToLowerInvariant()
-    }
 }
 
 function ConvertTo-UserFileBytes {
@@ -103,11 +63,20 @@ function Read-UserConfigurationReceipt {
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "User receipt is a reparse point: $Path" }
     $bytes = [IO.File]::ReadAllBytes($Path)
+    $document = $null
     try {
         $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes))
         if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object -or
             -not (Test-UserReceiptJsonObject $document.RootElement)) {
             throw 'receipt must be an object with unique properties.'
+        }
+        $version = [System.Text.Json.JsonElement]::new()
+        if (-not $document.RootElement.TryGetProperty('schemaVersion', [ref]$version) -or
+            $version.ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or $version.GetRawText() -cnotin @('1', '2')) {
+            throw 'Unsupported user receipt schemaVersion; expected 1 or 2.'
+        }
+        if ($version.GetRawText() -ceq '2') {
+            return Read-ConfigurationReceipt -Path $Path -Configuration $Configuration -UserScope
         }
         $allowed = @('schemaVersion', 'scope', 'configuration', 'installationId', 'configurationRoot',
             'userRoot', 'updatedUtc', 'files', 'explicitInstall', 'dependents', 'dependencies')
@@ -115,9 +84,9 @@ function Read-UserConfigurationReceipt {
             if ($property.Name -cnotin $allowed) { throw "unknown user receipt property '$($property.Name)'." }
         }
         $data = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-        $document.Dispose()
     }
     catch { throw "Invalid user receipt '$Path': $($_.Exception.Message)" }
+    finally { if ($null -ne $document) { $document.Dispose() } }
     if ($data.schemaVersion -ne 1 -or $data.scope -cne 'user') { throw "Unsupported or invalid user receipt '$Path'." }
     if ($Configuration -and $data.configuration -ine $Configuration) { throw "User receipt configuration mismatch at '$Path'." }
     foreach ($field in @('configuration', 'installationId', 'configurationRoot', 'userRoot', 'updatedUtc', 'files', 'explicitInstall', 'dependents')) {
@@ -165,7 +134,7 @@ function Read-UserConfigurationReceipt {
         }
     }
     return [pscustomobject]@{
-        Path = [IO.Path]::GetFullPath($Path); OriginalBytes = [IO.File]::ReadAllBytes($Path)
+        Path = [IO.Path]::GetFullPath($Path); OriginalBytes = $bytes
         ObjectIdentity = Get-ReceiptObjectIdentity -Path $Path
         SchemaVersion = 1; Configuration = [string]$data.configuration; InstallationId = [string]$data.installationId
         ConfigurationRoot = $data.configurationRoot; UpdatedUtc = [string]$data.updatedUtc
@@ -173,6 +142,142 @@ function Read-UserConfigurationReceipt {
         Files = @($data.files); ExplicitInstall = [bool]$data.explicitInstall
         Dependents = @($data.dependents); Dependencies = @($data.dependencies)
     }
+}
+
+function Get-UserConfigurationReceiptCatalog {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LocalAppDataPath, [string]$UserProfilePath = $env:USERPROFILE,
+        [switch]$StableOnly)
+
+    if ($null -eq (Get-ExistingItem $LocalAppDataPath)) { return }
+    $probe = Get-UserConfigurationReceiptPath $LocalAppDataPath '__catalog_probe__'
+    Assert-SafeDestinationParent -RepositoryRoot $LocalAppDataPath -Path $probe
+    $directory = Split-Path -Parent $probe
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return }
+    $ids = [Collections.Generic.HashSet[guid]]::new()
+    $catalog = [Collections.Generic.List[object]]::new()
+    $claims = [Collections.Generic.List[object]]::new()
+    foreach ($item in Get-ChildItem -LiteralPath $directory -Filter '*.json' -Force | Sort-Object Name) {
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "User receipt must be a regular file: $($item.FullName)"
+        }
+        $receipt = Read-UserConfigurationReceipt $item.FullName
+        if ($StableOnly -and $receipt.SchemaVersion -eq 1 -and $item.Name -cnotlike 'id-*') { continue }
+        $profileRoot = Get-ConfigurationRootOrigin $UserProfilePath
+        $expectedLeaf = if ($receipt.SchemaVersion -eq 1) {
+            Assert-ReceiptRootMatch -Recorded $receipt.UserRoot -Actual $profileRoot -Label 'user-profile root'
+            Get-ReceiptFileName -Configuration $receipt.Configuration
+        }
+        else {
+            Assert-ReceiptRootMatch -Recorded $receipt.DestinationRoot -Actual $profileRoot -Label 'user-profile root'
+            Get-ReceiptFileName -PackageId $receipt.PackageId -ConfigurationRootIdentity $receipt.ConfigurationRoot.Identity
+        }
+        if ($item.Name -cne $expectedLeaf -or -not $ids.Add([guid]$receipt.InstallationId)) {
+            throw "User receipt conflict: unexpected address or duplicate installation identity: $($item.FullName)"
+        }
+        $destinations = @(Get-UserReceiptClaimPath $receipt $profileRoot.Path)
+        $directories = @(if ($receipt.SchemaVersion -eq 2) {
+            $receipt.Directories | ForEach-Object { Join-Path $profileRoot.Path $_.Destination }
+        })
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($path in ($destinations + $directories)) {
+            if ($path -ieq $profileRoot.Path -or -not (Test-PathIsWithinDirectory $profileRoot.Path $path) -or -not $seen.Add($path)) {
+                throw "User receipt conflict: invalid or duplicate destination '$path'."
+            }
+        }
+        Assert-ReceiptOwnershipAvailable -Catalog $claims.ToArray() -Destinations $destinations -Directories $directories
+        $claims.Add([pscustomobject]@{
+            Configuration = $receipt.Configuration
+            Files = @($destinations | ForEach-Object { [pscustomobject]@{ Destination = $_ } })
+            Directories = @($directories | ForEach-Object { [pscustomobject]@{ Destination = $_ } })
+        })
+        $catalog.Add($receipt)
+    }
+    return $catalog.ToArray()
+}
+
+function Get-UserReceiptClaimPath {
+    param($Receipt, [string]$profileRoot)
+
+    foreach ($file in $Receipt.Files) {
+        if ($Receipt.SchemaVersion -eq 1) { [IO.Path]::GetFullPath($file.destination) }
+        else { [IO.Path]::GetFullPath((Join-Path $profileRoot $file.Destination)) }
+    }
+}
+
+function Assert-LegacyUserReceiptAvailable {
+    param([object[]]$StableReceipts, [string]$Configuration, [string[]]$Destinations, [string]$profileRoot,
+        [guid]$InstallationId = [guid]::Empty)
+
+    foreach ($receipt in $StableReceipts) {
+        if ([guid]$receipt.InstallationId -eq $InstallationId) {
+            throw "User receipt conflict: duplicate installation identity '$InstallationId' in user receipt v2: $($receipt.Path)"
+        }
+        if ($receipt.Configuration -ieq $Configuration) {
+            throw "Receipt execution is not supported for user receipt v2: $($receipt.Path)"
+        }
+        foreach ($path in @(Get-UserReceiptClaimPath $receipt $profileRoot)) {
+            foreach ($destination in $Destinations) {
+                if ($destination -ieq $path -or (Test-PathIsWithinDirectory $path $destination) -or
+                    (Test-PathIsWithinDirectory $destination $path)) {
+                    throw "Receipt execution is not supported for user receipt v2 claim at '$path'."
+                }
+            }
+        }
+        foreach ($directory in $receipt.Directories) {
+            $path = Join-Path $profileRoot $directory.Destination
+            foreach ($destination in $Destinations) {
+                if (Test-PathIsWithinDirectory $destination $path) {
+                    throw "Receipt execution is not supported for user receipt v2 directory claim at '$path'."
+                }
+            }
+        }
+    }
+}
+
+function Find-UserConfigurationInstallation {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LocalAppDataPath, [Parameter(Mandatory)][string]$ConfigurationRoot,
+        [Parameter(Mandatory)]$Manifest, [string]$UserProfilePath = $env:USERPROFILE,
+        [guid]$InstallationId = [guid]::Empty)
+
+    if ($Manifest.Scope -cne 'user') { throw 'Discovery requires a user manifest.' }
+    $profileRoot = [IO.Path]::GetFullPath($UserProfilePath)
+    $catalog = @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $LocalAppDataPath -UserProfilePath $profileRoot)
+    $receipt = Select-ConfigurationReceiptCandidate -Catalog $catalog -Manifest $Manifest -LegacyVersion 1 `
+        -Origin (Get-ConfigurationRootOrigin $ConfigurationRoot) -InstallationId $InstallationId
+    if ($null -eq $receipt) { return }
+    if ($receipt.SchemaVersion -eq 2) {
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $profileRoot
+        return $receipt
+    }
+    if ($receipt.Files.Count -eq 0 -and $receipt.Configuration -ine $Manifest.Name) {
+        throw 'Receipt conflict: an alias alone cannot establish ownership of an empty legacy receipt.'
+    }
+    # V1 has no source provenance. Require a matching package mapping and payload,
+    # in addition to the recorded filesystem identity and owned content.
+    Assert-UserConfigurationReceiptState -Receipt $receipt -UserProfilePath $profileRoot -ForDiscovery
+    foreach ($file in $receipt.Files) {
+        $mapping = @($Manifest.Files | Where-Object {
+            $_.ProviderPackage -ieq $Manifest.Name -and $_.ProviderScope -ceq 'user' -and
+            $_.InstallMode -ceq 'Copy' -and (Join-Path $profileRoot $_.Destination) -ieq $file.destination
+        })
+        if ($mapping.Count -ne 1) { throw "Receipt conflict: no unique source mapping for '$($file.destination)'." }
+        $source = [IO.File]::ReadAllBytes($mapping[0].SourcePath)
+        if ($file.managedSection) {
+            $section = Get-ReceiptManagedSection ([IO.File]::ReadAllBytes($file.destination)) $file.beginMarker $file.endMarker
+            $payload = $section.BlockText.Substring($file.beginMarker.Length,
+                $section.BlockText.Length - $file.beginMarker.Length - $file.endMarker.Length).TrimEnd("`r", "`n")
+            $payload = $payload -replace '^(?:\r\n|\n|\r)', ''
+            $sourceText = [Text.UTF8Encoding]::new($false, $true).GetString($source).TrimEnd("`r", "`n")
+            $matchesSource = ($payload -replace '\r\n|\r', "`n") -ceq ($sourceText -replace '\r\n|\r', "`n")
+        }
+        else {
+            $matchesSource = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($source)).ToLowerInvariant() -ceq $file.state
+        }
+        if (-not $matchesSource) { throw "Receipt conflict: legacy source provenance cannot be confirmed for '$($file.destination)'." }
+    }
+    return $receipt
 }
 
 function Assert-UserScopeSnapshot {
@@ -193,9 +298,17 @@ function Assert-UserScopeSnapshot {
 function Assert-UserConfigurationReceiptState {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Receipt, [string[]]$IgnoreDependentInstallation = @(),
-        [string]$UserProfilePath = $env:USERPROFILE)
+        [string]$UserProfilePath = $env:USERPROFILE, [switch]$ForDiscovery)
 
+    if ($Receipt.SchemaVersion -ne 1) { throw "Receipt execution is not supported for user receipt v2: $($Receipt.Path)" }
     $currentUserRoot = [IO.Path]::GetFullPath($UserProfilePath)
+    if (-not $ForDiscovery) {
+        $local = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Receipt.Path))
+        Assert-LegacyUserReceiptAvailable -StableReceipts @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $local `
+            -UserProfilePath $currentUserRoot -StableOnly) -Configuration $Receipt.Configuration `
+            -Destinations @($Receipt.Files | ForEach-Object destination) -ProfileRoot $currentUserRoot `
+            -InstallationId $Receipt.InstallationId
+    }
     $userRootItem = Get-ExistingItem $currentUserRoot
     if ($null -eq $userRootItem -or -not $userRootItem.PSIsContainer -or
         ($userRootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -209,6 +322,7 @@ function Assert-UserConfigurationReceiptState {
         if (-not (Test-PathIsWithinDirectory -ParentPath $currentUserRoot -ChildPath $file.destination)) {
             throw "User receipt conflict: destination escapes the user profile: $($file.destination)"
         }
+        if ($ForDiscovery) { Assert-SafeDestinationParent -RepositoryRoot $currentUserRoot -Path $file.destination }
         if (-not (Test-Path -LiteralPath $file.destination -PathType Leaf)) {
             throw "User receipt conflict: managed destination is missing: $($file.destination)"
         }
@@ -221,7 +335,7 @@ function Assert-UserConfigurationReceiptState {
         }
         $bytes = [IO.File]::ReadAllBytes($file.destination)
         if ($file.managedSection) {
-            $section = Get-UserManagedSection $bytes $file.beginMarker $file.endMarker
+            $section = Get-ReceiptManagedSection $bytes $file.beginMarker $file.endMarker
             if (-not $section.Found -or $section.BlockHash -cne $file.managedHash) {
                 throw "User receipt conflict: managed section was removed or modified: $($file.destination)"
             }
@@ -245,8 +359,14 @@ function Assert-UserConfigurationReceiptState {
             if ((Get-ReceiptObjectIdentity -Path $projectRoot) -cne $parts[1]) {
                 throw "User receipt conflict: dependent project identity changed: $projectRoot"
             }
+            if ($ForDiscovery -and (
+                $projectReceiptPath -ine (Get-ConfigurationReceiptPath $projectRoot $configuration) -or
+                [IO.Path]::GetFileNameWithoutExtension($projectReceiptPath) -cne $parts[3])) {
+                throw "User receipt conflict: unexpected legacy project holder address '$projectReceiptPath'."
+            }
             $projectReceipt = Read-ConfigurationReceipt -Path $projectReceiptPath -Configuration $configuration
-            if ($null -eq $projectReceipt -or $projectReceipt.InstallationId -cne $parts[2]) {
+            if ($null -eq $projectReceipt -or $projectReceipt.InstallationId -cne $parts[2] -or
+                (-not $ForDiscovery -and $projectReceipt.SchemaVersion -ne 4)) {
                 throw "User receipt conflict: orphaned project dependency relationship '$key'."
             }
             Assert-ConfigurationReceiptState -Receipt $projectReceipt -ProjectRoot $projectRoot
@@ -258,8 +378,12 @@ function Assert-UserConfigurationReceiptState {
                 $userReceiptPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[3]))
             }
             catch { throw "User receipt conflict: malformed user dependency relationship '$key'." }
+            if ($ForDiscovery -and $userReceiptPath -ine (Join-Path (Split-Path -Parent $Receipt.Path) (
+                Get-ReceiptFileName -Configuration $configuration))) {
+                throw "User receipt conflict: unexpected legacy user holder address '$userReceiptPath'."
+            }
             $userReceipt = Read-UserConfigurationReceipt -Path $userReceiptPath -Configuration $configuration
-            if ($null -eq $userReceipt -or $userReceipt.InstallationId -cne $parts[1]) {
+            if ($null -eq $userReceipt -or $userReceipt.InstallationId -cne $parts[1] -or $userReceipt.SchemaVersion -ne 1) {
                 throw "User receipt conflict: orphaned user dependency relationship '$key'."
             }
             $expectedOwner = Get-UserPackageDependencyOwnerKey ([pscustomobject]@{
@@ -278,7 +402,7 @@ function New-UserManagedFileContent {
         [bool]$HasReceipt, $PreviousFile)
 
     $bom = $Original.Length -ge 3 -and $Original[0] -eq 0xEF -and $Original[1] -eq 0xBB -and $Original[2] -eq 0xBF
-    $parsed = Get-UserManagedSection $Original $BeginMarker $EndMarker
+    $parsed = Get-ReceiptManagedSection $Original $BeginMarker $EndMarker
     if ($parsed.Found -and -not $HasReceipt) { throw 'Managed section conflict: markers exist without a DeveloperEnvironment receipt.' }
     if ($HasReceipt -and -not $parsed.Found) { throw 'Managed section conflict: receipt exists but its managed section is missing.' }
     if ($parsed.Found -and $parsed.BlockHash -cne $PreviousFile.managedHash) {
@@ -335,6 +459,8 @@ function Invoke-UserConfigurationInstall {
     $snapshots = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     $operations = [Collections.Generic.List[object]]::new()
     $userPackages = @($Manifest.ResolvedPackages | Where-Object Scope -eq 'user')
+    if ($userPackages.Count -eq 0) { return }
+    $stableReceipts = @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $local -UserProfilePath $root -StableOnly)
     $planned = [Collections.Generic.List[object]]::new()
     $userDestinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($package in $userPackages) {
@@ -349,6 +475,8 @@ function Invoke-UserConfigurationInstall {
         }
         $currentFiles = if ($receipt) { @($receipt.Files) } else { @() }
         $files = @($Manifest.Files | Where-Object ProviderPackage -eq $package.Name)
+        Assert-LegacyUserReceiptAvailable -StableReceipts $stableReceipts -Configuration $package.Name -ProfileRoot $root `
+            -Destinations @($files | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $root $_.Destination)) })
         $entries = [Collections.Generic.List[object]]::new()
         foreach ($file in $files) {
             $destination = [IO.Path]::GetFullPath((Join-Path $root $file.Destination))
@@ -495,11 +623,15 @@ function Remove-UserConfigurationDependency {
     param([Parameter(Mandatory)][string]$LocalAppDataPath, [Parameter(Mandatory)][string]$DependentInstallation,
         [string]$UserProfilePath = $env:USERPROFILE)
 
+    Assert-LegacyDependencyExecution -LocalAppDataPath $LocalAppDataPath -DependentInstallation $DependentInstallation `
+        -UserProfilePath $UserProfilePath
     $directory = Join-Path $LocalAppDataPath 'DeveloperEnvironment\Receipts'
     if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return }
     foreach ($path in Get-ChildItem -LiteralPath $directory -Filter '*.json' -File) {
         $receipt = Read-UserConfigurationReceipt $path.FullName
-        if (-not @($receipt.Dependents | Where-Object Key -eq $DependentInstallation).Count) { continue }
+        if ($receipt.SchemaVersion -ne 1 -or -not @($receipt.Dependents | Where-Object Key -eq $DependentInstallation).Count) {
+            continue
+        }
         Assert-UserConfigurationReceiptState $receipt -IgnoreDependentInstallation $DependentInstallation `
             -UserProfilePath $UserProfilePath
         if ((Get-ReceiptObjectIdentity -Path $receipt.Path) -cne $receipt.ObjectIdentity -or
@@ -525,15 +657,69 @@ function Test-UserConfigurationDependencyRegistration {
     param([Parameter(Mandatory)][string]$LocalAppDataPath,
         [Parameter(Mandatory)][string]$DependentInstallation)
 
+    Assert-LegacyDependencyExecution -LocalAppDataPath $LocalAppDataPath -DependentInstallation $DependentInstallation
     $directory = Join-Path $LocalAppDataPath 'DeveloperEnvironment\Receipts'
     if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return $false }
     foreach ($path in Get-ChildItem -LiteralPath $directory -Filter '*.json' -File) {
         $receipt = Read-UserConfigurationReceipt $path.FullName
-        if ($null -ne $receipt -and @($receipt.Dependents | Where-Object Key -eq $DependentInstallation).Count) {
+        if ($null -ne $receipt -and $receipt.SchemaVersion -eq 1 -and
+            @($receipt.Dependents | Where-Object Key -eq $DependentInstallation).Count) {
             return $true
         }
     }
     return $false
+}
+
+function Assert-LegacyDependencyExecution {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LocalAppDataPath, [Parameter(Mandatory)][string[]]$DependentInstallation,
+        [string]$UserProfilePath = $env:USERPROFILE)
+
+    $stable = @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $LocalAppDataPath -UserProfilePath $UserProfilePath -StableOnly)
+    if ($stable.Count -eq 0) { return }
+    $profileRoot = Get-ConfigurationRootOrigin $UserProfilePath
+    $directory = Split-Path -Parent $stable[0].Path
+    $legacy = @(Get-ChildItem -LiteralPath $directory -Filter '*.json' -File | Where-Object Name -cnotlike 'id-*' |
+        ForEach-Object { Read-UserConfigurationReceipt $_.FullName } | Where-Object SchemaVersion -eq 1)
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($key in $DependentInstallation) { $pending.Enqueue($key) }
+    while ($pending.Count -gt 0) {
+        $key = $pending.Dequeue()
+        if (-not $seen.Add($key)) { continue }
+        $parts = $key.Split('|')
+        $scope = $parts[0]
+        if ($scope -ceq 'project' -and $parts.Count -eq 7) {
+            $root = $parts[1]
+            $id = $parts[2]
+        }
+        elseif ($scope -ceq 'user' -and $parts.Count -eq 4) {
+            $root = $profileRoot.identity
+            $id = $parts[1]
+        }
+        else { throw 'Malformed legacy dependency holder identity.' }
+        foreach ($receipt in $stable) {
+            if (@(($receipt.Dependents + $receipt.Dependencies) | Where-Object {
+                $_.Scope -ceq $scope -and $_.DestinationRootIdentity -ceq $root -and $_.InstallationId -ieq $id
+            }).Count) {
+                throw "Dependency execution is not supported for user receipt v2: $($receipt.Path)"
+            }
+        }
+        foreach ($receipt in $legacy) {
+            if (-not @($receipt.Dependents | Where-Object Key -eq $key).Count) { continue }
+            Assert-LegacyUserReceiptAvailable -StableReceipts $stable -Configuration $receipt.Configuration `
+                -Destinations @($receipt.Files | ForEach-Object destination) -ProfileRoot $profileRoot.path `
+                -InstallationId $receipt.InstallationId
+            # A bulk uninstall can release every holder even if none is the
+            # last holder when considered individually.
+            if (-not $receipt.ExplicitInstall -and
+                -not @($receipt.Dependents | Where-Object { -not $seen.Contains($_.Key) }).Count) {
+                $pending.Enqueue((Get-UserPackageDependencyOwnerKey ([pscustomobject]@{
+                    Id = $receipt.InstallationId; Name = $receipt.Configuration; ReceiptPath = $receipt.Path
+                })))
+            }
+        }
+    }
 }
 
 function Remove-UserConfigurationInstallation {
@@ -567,6 +753,11 @@ function Remove-UserConfigurationInstallation {
     if ($remainingDependents.Count -gt 0 -or ($Receipt.ExplicitInstall -and -not $ClearExplicit)) {
         throw "User configuration '$($Receipt.Configuration)' is still explicitly installed or required by dependent installations."
     }
+    $localAppData = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Receipt.Path))
+    Assert-LegacyDependencyExecution -LocalAppDataPath $localAppData -UserProfilePath $UserProfilePath `
+        -DependentInstallation (Get-UserPackageDependencyOwnerKey ([pscustomobject]@{
+            Id = $Receipt.InstallationId; Name = $Receipt.Configuration; ReceiptPath = $Receipt.Path
+        }))
     $fileSnapshots = @($Receipt.Files | ForEach-Object {
         [pscustomobject]@{ Path = $_.destination; Bytes = [IO.File]::ReadAllBytes($_.destination); Entry = $_ }
     })
@@ -579,7 +770,7 @@ function Remove-UserConfigurationInstallation {
             $file = $snapshot.Entry
             $bytes = $snapshot.Bytes
             if ($file.managedSection) {
-                $section = Get-UserManagedSection $bytes $file.beginMarker $file.endMarker
+                $section = Get-ReceiptManagedSection $bytes $file.beginMarker $file.endMarker
                 $updatedText = $section.PrefixText + $section.SuffixText
                 if ($file.separatorAdded) {
                     if ($section.PrefixText.EndsWith("`r`n", [StringComparison]::Ordinal)) {
@@ -656,6 +847,8 @@ function Uninstall-UserConfiguration {
         [string]$UserProfilePath = $env:USERPROFILE)
     $path = Get-UserConfigurationReceiptPath $LocalAppDataPath $Configuration
     $receipt = Read-UserConfigurationReceipt $path $Configuration
+    Assert-LegacyUserReceiptAvailable -StableReceipts @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $LocalAppDataPath `
+        -UserProfilePath $UserProfilePath -StableOnly) -Configuration $Configuration -ProfileRoot $UserProfilePath
     if ($null -eq $receipt) { throw "No user-scoped receipt found for '$Configuration'." }
     Remove-UserConfigurationInstallation -Receipt $receipt -ClearExplicit -UserProfilePath $UserProfilePath
 }
@@ -663,4 +856,5 @@ function Uninstall-UserConfiguration {
 Export-ModuleMember -Function Get-UserConfigurationReceiptPath, Read-UserConfigurationReceipt,
     Assert-UserConfigurationReceiptState, Invoke-UserConfigurationInstall,
     Remove-UserConfigurationDependency, Remove-UserConfigurationInstallation,
-    Get-ProjectDependencyOwnerKey, Test-UserConfigurationDependencyRegistration, Uninstall-UserConfiguration
+    Get-ProjectDependencyOwnerKey, Test-UserConfigurationDependencyRegistration, Uninstall-UserConfiguration,
+    Get-UserConfigurationReceiptCatalog, Find-UserConfigurationInstallation, Assert-LegacyDependencyExecution

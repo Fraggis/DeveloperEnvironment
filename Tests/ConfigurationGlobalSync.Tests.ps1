@@ -1012,10 +1012,31 @@ Describe 'Global configuration synchronization' {
                 $blocked = Get-BlockedGlobalSync -Direction $direction
                 $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'InvalidReceipt')
                 $conflict.Count | Should -Be 1
-                $conflict[0].Message | Should -Match "Unsupported receipt schemaVersion '$Version'.*version 4 is required"
+                $conflict[0].Message | Should -Match "Unsupported receipt schemaVersion '$Version'.*expected 4 or 5"
                 @($conflict[0].Projects) | Should -Be @($one)
                 Get-GlobalState | Should -BeExactly $before
             }
+        }
+
+        It 'blocks a valid project v5 receipt at the existing global receipt-conflict boundary' {
+            $receiptPath = Get-ConfigurationReceiptPath $one LLVM
+            $stable = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable -DateKind String
+            $stable.schemaVersion = 5
+            $stable.packageId = 'example.llvm'
+            $stable.destinationRoot = Get-ConfigurationRootOrigin $one
+            $stable.dependencies = @()
+            foreach ($file in $stable.files) { $file.strategy = 'copy'; $file.createdByInstaller = $true }
+            $idPath = Get-ConfigurationReceiptPath -ProjectRoot $one -PackageId $stable.packageId `
+                -ConfigurationRootIdentity $stable.configurationRoot.identity
+            [IO.File]::WriteAllText($idPath, ($stable | ConvertTo-Json -Depth 10))
+            [IO.File]::Delete($receiptPath)
+            $before = Get-GlobalState
+
+            $blocked = Get-BlockedGlobalSync -Direction All
+            $conflict = @($blocked.Conflicts | Where-Object Kind -eq 'InvalidReceipt')
+            $conflict.Count | Should -Be 1
+            $conflict[0].Message | Should -Match 'execution is not supported for project receipt v5'
+            Get-GlobalState | Should -BeExactly $before
         }
 
         It 'leaves the per-project command working after a global synchronization' {

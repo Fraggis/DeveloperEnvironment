@@ -12,7 +12,7 @@ Imagine you work on three projects that each have their own VS Code instruction 
 
 That's why a project package can depend on the user-scoped Codex package. The project keeps its own rules. The Codex package adds the instructions for discovering those rules to a shared `~/.codex/AGENTS.md`. If you've already written personal guidance there, it needs to survive installation, updates and removal.
 
-**Where we are now** — The first version works for user-scoped packages. We've finished Stage 1 of making that behaviour available per file. We can validate the new manifest format, but we can't install it yet. [Stage 2](#why-receipts-come-next) tackles how we remember exactly what we installed.
+**Where we are now** — The first version works for user-scoped packages. Stage 1 added manifest validation for per-file behaviour without enabling installation. [Stage 2](#why-receipts-come-next) completed read-only receipt discovery and validation.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -20,23 +20,47 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 - **Active feature** — User-scoped configurations and per-file managed sections
 - **Branch** — `feature/user-scoped-configurations`
-- **Status** — Stage 1 fixes committed in DeveloperEnvironment. The related configuration source-path correction is also committed. Stage 2 has not started.
+- **Status** — Stage 2 is complete. The related configuration collection was not modified.
 
-**Implementation checkpoint** — `c788a56`, covering ownership, v2 safeguards, marker validation, tests and docs.
+**Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
+and kept v2 execution disabled. The sync follow-ups (`921ece6`, `deaf2a7`)
+keep global sync project-only, separate preserved edits from conflicts,
+and report configured worktrees, proposals and outcomes without repeating
+the same files. No synchronization failure boundary changed.
 
-**Stage 1 follow-up: project-only mappings in global sync** — Global sync now filters resolved mappings to project scope before comparing them with project receipts, matching single-project sync. Newly declared and shared user dependencies are not reported as missing project files, even when both scopes use the same relative path. Newly selected project files still report `NotInstalled`. Manifest validation, dependency resolution and v2 execution safeguards are unchanged. Global sync does not synchronize user-scoped files.
+**Stage 2 checkpoint** — The receipt infrastructure reads project v4/v5 and user v1/v2
+receipts and distinguish package IDs, installation UUIDs and filesystem
+identities. Stable addresses use the configuration-root identity and package
+ID. Discovery accepts the same configuration root after a move without
+rewriting receipts, but destination roots, dependency locators and link
+targets must still validate. Aliases are discovery hints, not ownership
+proof. Stage 5 must retain conservative source mapping and payload checks
+for user v1 receipts because they lack recorded source provenance.
 
-**Synchronization reporting cleanup** — Global sync counts configured worktrees separately from installations, groups files that need installation by destination, and keeps preserved local edits separate from conflicts. Both sync modes show the proposal before interactive confirmation and report the outcome without repeating the file list. Ordinary execution produces one final report. Intact managed links appear in global verbose output and structured results, while broken or modified links still appear as conflicts. Unchanged-file counts and receipt details are available with `-Verbose`; result objects, ownership and execution rules are unchanged. Automatic reconciliation remains a future improvement, and Stage 2 has not started.
+Normal writes remain project v4 and user v1. Worktree execution rejects
+v5 catalogs at the existing receipt-conflict boundary. Legacy user operations
+reject relevant v2 claims, stable dependency references and duplicate
+v1/v2 installation UUIDs before mutation. Unrelated valid v1 installations
+remain usable. See [receipt compatibility](ReceiptCompatibility.md).
 
-**Next action** — Proceed with Stage 2 only. Do not enable v2 execution or migrate live receipts yet.
+**Verification checkpoints** — Stage 1's affected suites passed 183 tests
+with 4 skips. The sync reporting checkpoint passed 169 with 3 native-link
+skips; focused confirmation and link-state coverage passed 22 with 1
+native-link skip. Stage 2's broad compatibility run covered installation,
+uninstall, dependencies, manifest guards, both sync modes, examples and
+packaging (362 passed, 16 native-link skips). Three example failures from
+stale module definitions passed on a fresh example, dependency and packaging
+rerun (37 passed). The relocation and UUID review's focused receipt and
+user-scope run passed 77 tests with 2 native-link skips. The separate
+installation, uninstall and cross-scope example run passed 110 with 12
+native-link skips. Neither review run failed. AST parsing passed
+for all 31 PowerShell files. PSScriptAnalyzer 1.25.0 reported no errors,
+17 existing warnings and 171 informational findings. `git diff --check`
+passed. No full repository suite was run.
 
-**Stage 1 verification** — Six affected suites ran on Windows with PowerShell 7.7.1 and Pester 6.2.0: 183 passed, 0 failed, 4 skipped. Skip reasons were not recorded. All six modified PowerShell files passed AST parsing, and JSON validation and `git diff --check` passed. PSScriptAnalyzer reported 0 errors, 7 warnings and 46 informational findings.
-
-**Global sync correction verification** — The separate run of `ConfigurationGlobalSync.Tests.ps1` and `ConfigurationSync.Tests.ps1` on Windows with PowerShell 7.7.1 reported 167 passed, 0 failed, 3 skipped (symbolic-link creation unavailable). The regressions verified that user destinations, sources and receipts were unchanged. Both modified PowerShell files passed AST parsing; PSScriptAnalyzer reported 0 errors, 0 warnings and 46 informational findings. `git diff --check` passed. Neither run was a full-suite run.
-
-**Reporting verification** — A fresh run of both synchronization suites on Windows with PowerShell 7.7.1 and Pester 6.2.0 reported 169 passed, 0 failed and 3 skipped (symbolic-link creation unavailable). An isolated no-change run showed two configured worktrees out of three, one newly selected file grouped under both affected projects, and one installation hint. All three modified PowerShell files passed AST parsing. PSScriptAnalyzer 1.25.0 reported 0 errors, 0 warnings and 46 informational findings. `git diff --check` passed. No full repository suite was run.
-
-**Confirmation and link-reporting verification** — The focused follow-up run reported 22 passed, 0 failed and 1 skipped (native symbolic-link creation unavailable). Link-state fixtures exercised intact, missing, replaced and retargeted outcomes without requiring native link creation. A separate rerun of the ten confirmation cases passed all ten, including prompt ordering, approval, decline, ordinary execution, disabled confirmation and WhatIf for both modes. All three PowerShell files passed AST parsing; PSScriptAnalyzer 1.25.0 reported 0 errors, 0 warnings and 46 informational findings, and `git diff --check` passed.
+**Next action** — Stage 3: Destination-local transaction journals and
+interruption recovery. Define the journal format and verify recovery across
+the first interruption checkpoints before enabling migration or v2 execution.
 
 ## How does it work today?
 
@@ -56,8 +80,8 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | Stage | Status | Deliverable |
 | --- | --- | --- |
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
-| 2 | Next | Receipt readers, validation, stable identity and discovery |
-| 3 | Planned | Temporary destination-local journals and interruption recovery |
+| 2 | Complete | Receipt readers, validation, stable identity and discovery |
+| 3 | Next | Destination-local transaction journals and interruption recovery |
 | 4 | Planned | Project merge planning, installation, update and uninstall |
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |
@@ -70,19 +94,19 @@ Suppose we rename the Codex package and change how its markers look. The old rec
 
 A stable package ID lets us follow the package through a rename. A separate installation ID tells us which particular installation we're dealing with. The receipt also needs to remember the exact markers we wrote. That way, we can check the old section before changing anything, even if the defaults have changed since then.
 
-Stage 2 is complete when we can read both generations of receipts, identify the right installation and explain any conflicts **without changing anything on disk during discovery**. Rewriting existing receipts comes later, once Stage 3 gives us a way to recover from an interrupted update.
+Stage 2 reads both generations of receipts, identifies installations and reports conflicts **without changing anything on disk during discovery**. Rewriting existing receipts comes later, once Stage 3 provides recovery from an interrupted update.
 
 ### Stage 2 checklist
 
 Start with `Modules/ConfigurationReceipt.psm1`, `Modules/ConfigurationUserScope.psm1` and `Modules/ConfigurationManifest.psm1`. Trace catalog consumers in planning, sync and uninstall before accepting new receipt types.
 
-- [ ] Read project v4/v5 and user v1/v2 receipts side by side. Keep legacy parsing strict. Never rewrite a receipt merely because it was read.
-- [ ] Define and test ID-derived receipt paths. Keep the package ID independent of display name and installation UUID. Preserve name-based manifest dependency resolution.
-- [ ] Discover legacy candidates by current name or declared previous names. Aliases alone cannot prove ownership. Validate scope, root identity, installation identity, destinations, provenance and file state as applicable. Preserve conflicting candidates and report ambiguity.
-- [ ] Validate mixed copy, link and merge records. Whole-file copies retain full content hashes. Merge records retain resolved markers, format, defaults version, exact managed-block hash, file identity, creation and separator metadata.
-- [ ] Represent dependency relationships with stable installation identities. Retain explicit user ownership and legacy holder readability. Defer live conversion.
-- [ ] Keep unsupported receipt types out of legacy mutation paths, especially whole-file uninstall. Test mixed catalogs, invalid records, ID/name conflicts, aliases, renamed packages and unchanged legacy bytes.
-- [ ] Document receipt formats and remaining execution restrictions. Review the diff and run focused receipt, discovery and compatibility tests.
+- [x] Read project v4/v5 and user v1/v2 receipts side by side. Keep legacy parsing strict. Never rewrite a receipt merely because it was read.
+- [x] Define and test ID-derived receipt paths. Keep the package ID independent of display name and installation UUID. Preserve name-based manifest dependency resolution.
+- [x] Discover legacy candidates by current name or declared previous names. Aliases alone cannot prove ownership. Validate scope, root identity, installation identity, destinations, provenance and file state as applicable. Preserve conflicting candidates and report ambiguity.
+- [x] Validate mixed copy, link and merge records. Whole-file copies retain full content hashes. Merge records retain resolved markers, format, defaults version, exact managed-block hash, file identity, creation and separator metadata.
+- [x] Represent dependency relationships with stable installation identities. Retain explicit user ownership and legacy holder readability. Defer live conversion.
+- [x] Keep unsupported receipt types out of legacy mutation paths, especially whole-file uninstall. Test mixed catalogs, invalid records, ID/name conflicts, aliases, renamed packages and unchanged legacy bytes.
+- [x] Document receipt formats and remaining execution restrictions. Review the diff and run focused receipt, discovery and compatibility tests.
 
 ### Compatibility and migration requirements (Stages 2 and 5)
 
@@ -111,7 +135,7 @@ package renames and receipt path changes; paths remain useful for locating and
 validating records. Convert legacy holder records only after validating their
 referenced installations.
 
-- [ ] In Stage 2, test new and old readers together, including ambiguous
+- [x] In Stage 2, test new and old readers together, including ambiguous
   candidates and conflicting root or installation identities. Keep legacy
   receipts unchanged during read-only discovery and keep new merge receipts
   out of legacy whole-file execution paths.

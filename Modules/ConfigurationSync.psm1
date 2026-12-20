@@ -157,7 +157,7 @@ function Get-ConfigurationSyncPlan {
         throw "Project directory does not exist: $ProjectPath"
     }
     $projectRoot = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution)
     $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
     if ($receiptMatches.Count -gt 1) {
         throw "Ambiguous receipts for configuration '$($manifest.Name)'."
@@ -923,7 +923,7 @@ function Invoke-ConfigurationSync {
         throw "Project directory does not exist: $ProjectPath"
     }
     $projectRoot = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution)
     $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $Configuration })
     if ($receiptMatches.Count -gt 1) { throw "Ambiguous receipts for configuration '$Configuration'." }
     $receipt = if ($receiptMatches.Count -eq 1) { $receiptMatches[0] } else { $null }
@@ -1288,7 +1288,7 @@ function Find-GlobalSyncInstallation {
 
     foreach ($worktree in @($state.Worktrees.Values | Sort-Object Root)) {
         $projectRoot = $worktree.Root
-        try { $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot) }
+        try { $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution) }
         catch {
             Add-GlobalSyncDiscoveryIssue $state 'InvalidReceipt' "Project '$projectRoot': $($_.Exception.Message)" @($projectRoot)
             continue

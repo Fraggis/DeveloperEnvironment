@@ -107,14 +107,14 @@ Describe 'Configuration receipt validation' {
     It 'clearly rejects unsupported receipt versions without modifying them' -ForEach @(
         @{ Version = 2 }
         @{ Version = 3 }
-        @{ Version = 5 }
+        @{ Version = 6 }
         @{ Version = 99 }
     ) {
         $receipt.schemaVersion = $Version
         $json = $receipt | ConvertTo-Json -Depth 6
         [IO.File]::WriteAllText($receiptPath, $json)
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } |
-            Should -Throw "*Unsupported receipt schemaVersion '$Version'*version 4 is required*"
+            Should -Throw "*Unsupported receipt schemaVersion '$Version'*expected 4 or 5*"
         [IO.File]::ReadAllText($receiptPath) | Should -BeExactly $json
     }
 
@@ -195,6 +195,7 @@ Describe 'Configuration receipt validation' {
     It 'rejects overlapping ownership already present in the catalog' {
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         $receipt.configuration = 'Other'
+        $receipt.installationId = [guid]::NewGuid().ToString('D')
         $otherPath = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration 'Other'
         [IO.File]::WriteAllText($otherPath, ($receipt | ConvertTo-Json -Depth 6))
         { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*ownership conflict*'

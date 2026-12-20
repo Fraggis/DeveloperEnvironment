@@ -62,7 +62,7 @@ function New-ConfigurationPlan {
         throw "Project directory does not exist: $ProjectPath"
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ForExecution)
     foreach ($catalogReceipt in $catalog) {
         $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
             -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)

@@ -55,6 +55,9 @@ function Uninstall-DEConfiguration {
     if (-not $PSBoundParameters.ContainsKey('ProjectPath') -or [string]::IsNullOrWhiteSpace($ProjectPath)) {
         $receiptDirectory = Join-Path $env:LOCALAPPDATA 'DeveloperEnvironment\Receipts'
         if ($PSBoundParameters.ContainsKey('Configuration')) {
+            $stable = @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $env:LOCALAPPDATA -StableOnly |
+                Where-Object Configuration -eq $Configuration)
+            if ($stable.Count) { throw "Receipt execution is not supported for user receipt v2: $($stable.Path -join ', ')" }
             $userReceipt = Read-UserConfigurationReceipt `
                 (Get-UserConfigurationReceiptPath $env:LOCALAPPDATA $Configuration) $Configuration
             if ($null -eq $userReceipt) { throw "No user-scoped receipt found for '$Configuration'." }
@@ -92,7 +95,7 @@ function Uninstall-DEConfiguration {
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ForExecution)
     if ($PSBoundParameters.ContainsKey('Configuration') -and [string]::IsNullOrWhiteSpace($Configuration)) {
         throw 'Configuration name must not be blank when specified.'
     }
@@ -118,7 +121,12 @@ function Uninstall-DEConfiguration {
         return
     }
     $selectedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($receipt in $selectedReceipts) { $null = $selectedNames.Add($receipt.Configuration) }
+    $ownerKeys = @(foreach ($receipt in $selectedReceipts) {
+        $null = $selectedNames.Add($receipt.Configuration)
+        Get-ProjectDependencyOwnerKey -ProjectRoot $root -Configuration $receipt.Configuration `
+            -InstallationId $receipt.InstallationId
+    })
+    Assert-LegacyDependencyExecution -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKeys
     $remainingReceipts = @($catalog | Where-Object { -not $selectedNames.Contains($_.Configuration) })
     $sharedDestinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $filesToRemove = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
