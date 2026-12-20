@@ -124,6 +124,32 @@ verification as its first meaningful application:
   process. The eight previously failing cases passed targeted reruns,
   but the complete corrected suite has not been run.
 
+### Delegated verification workflow checkpoint
+
+Development remains paused at Stage 3B. The experimental
+`feature/multi-agent-verification` branch is based on the committed
+`feature/user-scoped-configurations` checkpoint (`0079e1b`). It tracks
+the project-local agent configuration directly for iteration, without
+changing production code or the existing verification requirements.
+
+- Primary agent: plans verification and implements fixes.
+- Custom `tester`: GPT-6 Luna with low reasoning; executes only selected
+  verification commands and returns concise evidence. See
+  [verification workflow](../.agent-workflow/verification.md).
+- Start with a low-cost Windows acceptance check: confirm native custom
+  agent discovery, actual model selection, PowerShell launch/version,
+  expected nonzero exit handling and return to the parent. Do not run
+  Pester or the full suite just to prove delegation.
+- After acceptance, use the outstanding Stage 3B checks above. Run the
+  complete corrected execution suite once in a fresh PowerShell process
+  when appropriate, not repeatedly during workflow setup.
+- Retain logs outside tracked source and use tool-reported counts and exit
+  status. Reuse valid evidence; do not rerun checks solely because a new
+  agent has taken over. Record actual results here before resuming.
+- No local Windows acceptance results have been established by this branch
+  setup. Reusable configuration may be centralized after the workflow is
+  proven; no production implementation changes are part of this checkpoint.
+
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
 before converting uninstall, synchronization or user-local execution.
 Do not begin later stages or change global synchronization's failure boundary.
