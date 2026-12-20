@@ -12,6 +12,38 @@ The module manifest and root module are at the repository root. Public commands 
 
 ## Run tests
 
+For focused verification, pass explicit test file paths to the launcher. The
+following PowerShell example uses the verified PowerShell 7 executable
+(`$verifiedPwsh` is its absolute path). Use the same array with one or more
+elements. Paths are passed as arguments, not interpolated into command text,
+so spaces, brackets and other wildcard characters remain literal:
+
+```powershell
+$launcher = Join-Path (Get-Location).Path 'Build/Invoke-PesterVerification.ps1'
+$testPaths = @(
+    '.\Tests\ExampleConfigurations.Tests.ps1'
+    '.\Tests\ConfigurationManifest.Tests.ps1'
+)
+& $verifiedPwsh -NoLogo -NoProfile -NonInteractive -CommandWithArgs '
+    & $args[0] -TestPath @($args | Select-Object -Skip 1)
+    exit $LASTEXITCODE
+' $launcher @testPaths
+$verificationExit = $LASTEXITCODE
+```
+
+In an existing PowerShell 7.7.1+ session, invoke the launcher directly with
+`& $launcher -TestPath $testPaths` and capture `$LASTEXITCODE` immediately.
+Use `exit $verificationExit` if an outer script needs to forward the code.
+Do not pass an array through the native `pwsh -File` interface.
+
+The JSON reports counts per run, discovery per selected file, aggregated
+skip reasons (null if unavailable), failures, execution errors and the detailed
+log location. A selected file with no tests blocks an otherwise passing run.
+A worker exiting without a result is an execution error even if it exits 0.
+The [isolated launcher regressions](../Build/Tests/Test-PesterVerification.ps1)
+can be run with `.\Build\Tests\Test-PesterVerification.ps1`; they do not run
+production tests.
+
 From the repository root, run the full suite sequentially:
 
 ```powershell

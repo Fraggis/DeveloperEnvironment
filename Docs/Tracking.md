@@ -19,7 +19,8 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 ## Current checkpoint
 
 - **Active feature** — User-scoped configurations and per-file managed sections
-- **Branch** — `feature/user-scoped-configurations`
+- **Branch** — `feature/user-scoped-configurations`, incorporating the
+  verification pilot through Tester adapter commit `2469949`.
 - **Status** — Stage 3A is committed as `5ba57b1`, including the journal
   preflight and hard-link regression. Stage 3B preparation is committed as
   `3192258`. Stage 3B project-only install/update integration is implemented
@@ -109,10 +110,19 @@ files; PSScriptAnalyzer 1.25.0 reported no errors, 18 existing warnings
 and 176 informational findings. Git whitespace checks passed. No full
 repository suite was run.
 
-**Next action** — Development is temporarily paused while the separate
-Multi-Agent Engineering Workflow initiative establishes an economical
-Tester subagent workflow. Use this outstanding Stage 3B review and
-verification as its first meaningful application:
+The complete corrected ConfigurationExecution.Tests.ps1 suite was subsequently
+reported as run once, sequentially in a fresh PowerShell 7.7.1 process with
+Pester 6.2.0: 77 passed, 0 failed, 8 skipped in 4 min 49.1 s. All skips
+were symbolic-link tests for which Windows reported that creating symbolic
+links required administrator privileges. Detailed log basename:
+ConfigurationExecution-Stage3B.log (local log, not independently inspected).
+No other suites or source/test/configuration changes were reported. These
+counts replace the earlier execution-suite result for the corrected code;
+do not add overlapping focused rerun counts.
+
+**Next action** — Continue the outstanding Stage 3B production integration
+review on the user-scoped configurations branch. The corrected execution
+suite has been run; reuse its evidence for unchanged relevant inputs.
 
 - Review production preflight: it creates transaction infrastructure
   before completing duplicate-identity and overlapping-path validation.
@@ -120,9 +130,105 @@ verification as its first meaningful application:
   execution tests were redirected to legacy execution.
 - Investigate whether temporarily replacing receipts with unchanged Git
   exclude claims needs additional shared pending-state protection.
-- Rerun the complete corrected execution suite in a fresh PowerShell
-  process. The eight previously failing cases passed targeted reruns,
-  but the complete corrected suite has not been run.
+
+### Delegated verification workflow checkpoint
+
+The experimental `feature/multi-agent-verification` branch is based on
+the committed `feature/user-scoped-configurations` checkpoint (`0079e1b`).
+It tracks the project-local agent configuration directly for iteration,
+without changing production code or existing verification requirements.
+
+**Initial Windows smoke acceptance passed.** The first run confirmed automatic
+custom agent selection and model routing but the primary executed
+PowerShell prerequisites itself. The delegation boundary was corrected
+in `29931d4`. In a fresh session with the same unassisted verification
+prompt, the user inspected the local session records and confirmed:
+
+- The primary used GPT-6.2 Sol with medium reasoning; the custom
+  `tester` role used GPT-6 Luna with low reasoning.
+- The Tester issued PowerShell discovery and launch probes, requested
+  the required outside-sandbox approvals, launched PowerShell 7.7.1,
+  ran the deliberate exit-7 command and executed git diff --check.
+- The isolated command reported exit 7 as expected; git diff --check
+  reported exit 0. The primary returned the concise Tester report.
+- No production files were changed, Pester was not run and no full
+  suite was executed. Auto-review guardian activity was separate from
+  execution delegation.
+
+Do not repeat the synthetic acceptance test unless the relevant agent
+configuration or execution environment changes. The subsequent real
+verification request automatically selected the custom Tester with GPT-6 Luna
+and low reasoning. Initially it performed discovery but did not attempt the
+known executable launch or outside-sandbox approval; no tests ran. After a
+targeted continuation request, the complete corrected execution suite was
+reported to have run once, with the results above. Inspection of the local
+session records confirmed that the same custom Tester (GPT-6 Luna, low
+reasoning) performed the actual PowerShell launch attempts, requested the
+required outside-sandbox approvals, executed the single Pester suite and
+extracted its compact report from the retained log. The primary performed
+instruction and project-state reads, not Pester execution. Approval-review
+agents were separate from the Tester.
+
+The initial blocked report was not evidence that the approval interface
+was unavailable: the Tester used it on continuation. The records establish
+inconsistent execution behavior requiring intervention, but do not
+establish whether the runtime's available capabilities changed between
+turns. No additional run of the unchanged execution suite is needed.
+
+The global PowerShell discovery guidance and the final Codex Tester
+adapter (`2469949`) address the escalation issue. The adapter requires
+an actual narrow escalation request when inherited policy permits one,
+and concrete evidence before reporting that escalation is unavailable.
+The user reported four consecutive successful smoke runs after that
+change: PowerShell 7.7.1 launched, deliberate exit code 7 propagated,
+and Git whitespace checks passed in each run. These four reports were
+not independently inspected for this integration and were not rerun.
+
+The [focused Pester launcher](../Build/Invoke-PesterVerification.ps1) is
+part of the accepted workflow. It takes explicit test files, runs Pester sequentially
+in a fresh PowerShell process, and returns JSON built from the Pester result.
+Detailed logs remain in the system temporary directory outside the checkout.
+The JSON accounts for each selected file and groups identical skip reasons
+with their counts. An empty selected file blocks a pass even when another
+file passes. The Tester uses the
+[canonical invocation](Development.md#run-tests), consumes the JSON and reads
+log excerpts only when needed.
+Approvals remain with the client, and the incremental verification policy is
+unchanged. No CI, release or production execution code changed.
+
+The delegated Tester verified the launcher with
+[reusable isolated fixtures](../Build/Tests/Test-PesterVerification.ps1).
+All 11 scenarios matched expectations under PowerShell 7.7.1 using the
+canonical argument-array invocation. The original fixture pass established
+Pester 6.2.0 on this host.
+Counts below are passed/failed/skipped/not run:
+
+| Fixture | Outcome (exit) | Counts | Evidence |
+| --- | --- | --- | --- |
+| Single selected file | Passed (0) | 1/0/0/0 | Exact exit propagated |
+| Two selected files with spaces and brackets | Passed (0) | 1/0/3/0 | The repeated runtime reason has count 2; the unspecified reason has count 1 |
+| Passing file plus empty file | Blocked (3) | 1/0/0/0 | Both files reported; empty file identified |
+| Assertion failure | Failed (1) | 0/1/0/0 | Test identity, fixture source location, assertion message and stack |
+| Discovery throw | Execution error (2) | 0/0/0/0 | Discovery error and fixture source |
+| BeforeAll throw | Execution error (2) | 0/1/0/0 | Setup error and fixture source |
+| Empty selection | Blocked (3) | 0/0/0/0 | Rejected before launch; no log needed |
+| Selected file without tests | Blocked (3) | 0/0/0/0 | Zero executed tests; external log retained |
+| All tests statically skipped | Blocked (3) | 0/0/1/0 | Pester supplied no reason for the static skip |
+| Worker exits 0 before reporting | Execution error (2) | Unavailable | No structured worker result; cannot pass |
+| Worker exits 17 before reporting | Execution error (17) | Unavailable | No structured worker result; nonzero exit preserved |
+
+Both scripts parsed without errors, and PSScriptAnalyzer 1.25.0 reported
+no findings. The sandbox could not launch the user PowerShell alias, so
+the Tester used the existing narrow outside-sandbox approval procedure.
+No production tests ran during launcher acceptance.
+
+The [engineering workflow](../.github/agent-workflow/workflow.md) and
+[Tester role](../.github/agent-workflow/roles/tester.md) are accepted for
+production verification in this repository. The primary owns design,
+implementation and verification planning; the GPT-6 Luna low-reasoning
+Tester owns execution under the existing incremental verification policy.
+Keep the workflow repository-local for now. This merge does not change
+production code or migrate workflow configuration.
 
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
 before converting uninstall, synchronization or user-local execution.
