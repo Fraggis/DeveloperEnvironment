@@ -227,6 +227,66 @@ without declaring one. This remains an outstanding Stage 8 task.
 
 We want to remember these ideas without making them prerequisites for finishing the current feature. The examples below illustrate possible designs. They aren't supported configuration syntax.
 
+### Reconcile installed configurations when their manifests change
+
+Imagine adding a new instruction file to a shared configuration used by four
+projects. Today, synchronization reports the new file as not installed in
+each project. The user must run the installer separately for every affected
+configuration, even though those configurations are already installed. This
+makes maintaining a centralized configuration collection unnecessarily
+cumbersome.
+
+Our intended workflow is to install a configuration once, then synchronize it
+as its definition evolves. Installation establishes which configurations a
+project uses; synchronization keeps those installations consistent with their
+current definitions; uninstallation releases their ownership claims.
+
+This means synchronization should eventually reconcile changes to the set of
+installed files and dependencies, not just changes to the contents of files
+already recorded in receipts. For example, adding Codex as a dependency of an
+already installed project package should eventually register that project's
+hold on the shared user installation without requiring a manual reinstall.
+
+The desired behaviour includes adding new mappings, releasing removed
+mappings, reconciling destination changes, adding and releasing dependencies,
+and safely transitioning supported installation strategies. Apply existing
+ownership rules rather than treating a changed manifest as permission to
+overwrite or delete arbitrary files. A new mapping that encounters an
+unmanaged destination must be reported as a conflict. Removing a mapping
+must preserve other owners' claims, unmanaged surrounding content and local
+modifications unless a safe, explicitly authorized resolution applies.
+A final dependency holder may release the user installation only when
+explicit ownership and other holders no longer require it.
+
+Reconciliation should use the existing installer, receipt validation and
+transaction infrastructure rather than a separate ownership mechanism.
+Keep state at the destinations, use project-local transaction boundaries
+and continue unrelated projects after a conflict or failure. Preview must
+describe proposed changes without mutating files or receipts. Report newly
+deployed and removed files as actual or proposed changes instead of asking
+the user to reinstall each configuration.
+
+This is a future feature, not part of Stage 2 or the immediate report cleanup.
+Implement it after stable receipt identities, durable local transactions,
+cross-scope ownership and independent project synchronization are available.
+Reconcile user dependency installation and removal through the supported
+ownership workflow; do not implicitly enable general user-content
+synchronization. The exact reconciliation policy for each synchronization
+direction and any separate opt-in remain to be decided.
+
+- [ ] Define how the planner compares current desired mappings and dependencies
+  with recorded installation claims, including direction and preview semantics.
+- [ ] Reuse validated install, update and removal operations in destination-local
+  transactions. Cover new, removed and renamed mappings and safe strategy
+  transitions without overwriting unmanaged files.
+- [ ] Test shared dependencies, explicit user ownership, multiple project
+  holders, local edits and managed-section preservation.
+- [ ] Verify conflict isolation, rollback, recovery and repeat synchronization
+  across several projects. Ensure the second successful run is a no-op.
+- [ ] Update documentation and synchronization reporting to describe actual
+  additions, removals and outstanding conflicts instead of routine manual
+  reinstalls.
+
 ### Separate portable instructions from machine-specific guidance
 
 **Why did this come up?** We spent time diagnosing the same PowerShell problem across several sessions. PowerShell 7 was installed and worked for the signed-in user, but the sandbox couldn't launch the same executable. Recording that discovery saved us from repeating the investigation. Copying the exact paths and account names to another machine, however, could send the next session looking in the wrong place.
