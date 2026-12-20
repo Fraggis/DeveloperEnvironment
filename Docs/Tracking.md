@@ -283,6 +283,7 @@ these are distinct guarantees.
     Ensure diagnostics distinguish boundary, content, and identity conflicts.
     Design an explicitly authorized recovery path that preserves unmanaged
     content and receipt ownership; do not make Force silently ignore hashes.
+    See [future conflict-resolution workflow](#resolve-managed-configuration-conflicts-without-manual-receipt-repair).
 - [ ] Stage 5 — Test legacy-to-ID receipt migration failures at each phase,
   preserving UUIDs, explicit ownership and holder registrations.
 - [ ] Stage 6 — Test cross-scope failure before and after registration,
@@ -333,6 +334,43 @@ without declaring one. This remains an outstanding Stage 8 task.
 ## Future improvements
 
 We want to remember these ideas without making them prerequisites for finishing the current feature. The examples below illustrate possible designs. They aren't supported configuration syntax.
+
+### Resolve managed configuration conflicts without manual receipt repair
+
+A user removed duplicate instructions outside a managed section and then
+attempted to reinstall an updated configuration. The installer reported a
+managed-section conflict. Reconstructing the original block to match its
+receipt would have required Git history and knowledge of the marker and hash
+format. The user instead removed the existing installation and reinstalled.
+That is an unacceptable recovery experience, even when the ownership
+protection is correctly detecting a conflict. The precise edit responsible
+for the hash mismatch remains unknown.
+
+The tool should explain what is in conflict and offer a supported way to
+resolve it. For example, a user should be able to explicitly authorize
+replacing locally modified managed content with the current configuration,
+without losing unrelated personal content or other installations' ownership
+claims. Users should not need to edit receipts, reconstruct hashes, or
+remove and reinstall configurations to perform a routine repair.
+
+- [ ] Design a documented, explicitly authorized repair or conflict-resolution
+  operation, with a preview of the affected content and a clear outcome.
+  Decide whether this belongs in install, synchronization or a separate
+  repair command; do not silently weaken existing Force or ownership rules.
+- [ ] Preserve unmanaged content, file ownership, explicit installation
+  state, dependency holders and unrelated receipts. Revalidate identities
+  and boundaries before replacing a uniquely identifiable managed section;
+  refuse ambiguous or unsafe repairs with actionable guidance.
+- [ ] Reuse the transaction and receipt infrastructure to update the managed
+  content and its recorded baseline together, with safe rollback and recovery.
+- [ ] Verify ordinary edits outside the managed section, editor-induced
+  formatting changes, intentional edits inside it, missing or malformed
+  markers, multiple holders and interrupted repairs. Verify that repeating
+  a successful repair is a no-op.
+
+The prerequisite conflict detection and diagnostics remain part of Stage 4.
+The supported repair workflow is a future improvement, not a prerequisite
+for completing the current feature.
 
 ### Reconcile installed configurations when their manifests change
 
