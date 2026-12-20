@@ -38,13 +38,13 @@ The command supports version 4 receipts only. Version 2, version 3, and other un
 ## Safety and errors
 
 `-WhatIf` reports proposed changes and conflicts without changing files or receipts; it does not
-imply that an update is needed. The report counts destination entries, one per selected or
-previously claimed destination path, rather than distinct source files. It separately counts
-entries proposing destination updates, entries proposing source updates, entries whose destination
-matches its source, conflicted entries, and unsupported entries. A matching entry may still need a
-receipt baseline update. Conflicts and unsupported entries do not prevent independent eligible
-entries from being synchronized. The default report summarizes matching entries; use `-Verbose`
-to list them individually. `-Confirm` controls execution. Replacements are staged beside their
+imply that an update is needed. The report lists source and destination updates separately,
+alongside conflicts and unsupported paths. It counts updates per destination entry rather than
+per distinct source file and distinguishes proposals from committed changes. Conflicts and
+unsupported entries do not prevent independent eligible entries from being synchronized.
+Use `-Verbose` for unchanged entries and receipt details; a matching entry may still need a
+receipt baseline update. The command shows the proposal before any PowerShell confirmation
+prompt and reports the outcome without repeating the file list. Replacements are staged beside their
 targets and backed up; the receipt baseline is written only after file operations succeed.
 Handled failures roll back project, source, and receipt changes together.
 

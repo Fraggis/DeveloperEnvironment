@@ -61,7 +61,7 @@ unchanged.
 
 ## Conflicts and result
 
-Examples of blocking conflicts include invalid or unsupported receipts, unverified or foreign roots, unresolved packages, ambiguous worktree paths, discovery errors, stale/remapped claims, missing or unsafe sources, modified/replaced destinations, divergent changes, and duplicate filesystem identities. Symbolic-link-managed files and selected-but-not-installed destinations are reported as not synchronized.
+Examples of blocking conflicts include invalid or unsupported receipts, unverified or foreign roots, unresolved packages, ambiguous worktree paths, discovery errors, stale/remapped claims, missing or unsafe sources, modified/replaced destinations, divergent changes, and duplicate filesystem identities. Intact managed symbolic links already reference their sources directly; they appear only in verbose output and the structured `NotSynchronized` result. Missing, replaced, or retargeted managed links remain visible as conflicts.
 
 With `-PassThru`, the command returns an object with `Status`, `Discovery`, `Projects`, `Collection`, `Distribution`, `BaselineUpdates`, `Conflicts`, `NotSynchronized`, `Notes`, `Failure`, and `Summary`. Planned outcomes and executed outcomes are distinct: a change is `Updated` only after commit. The summary keeps planned and executed counts separate.
 
@@ -72,31 +72,32 @@ and collection can leave a source-only edit for a later distribution. `Planned` 
 have been proposed but not executed; `Completed` means they were applied. A blocked or failed
 operation reports the conflict or failure instead. The result status values remain available to
 scripts through `-PassThru` or the error target object. Report sections use tree markers, and
-label/value rows align within each section for easier scanning.
-Evaluated Collection and Distribution sections show their direction in the heading and, when
-updates are planned, a separate `Status: Planned` row. The report is printed before execution,
-including for operations that subsequently succeed; the completion message reports executed
-updates. No section status row is added for a no-change or blocked plan.
-Actionable files appear under `Files (proposed)`, grouped by project name and destination
-directory. Collection entries identify contributions and source-update outcomes; distribution
-entries distinguish updates, preserved local edits, and conflicts. Projects with identical names
-are numbered in the report. Full project and source-to-destination paths are available with
-`-Verbose`; already-current entries remain verbose-only.
+label/value rows align within each section for easier scanning. Discovery shows configured
+worktrees out of the total inspected, even when a worktree has several installations.
+The report lists affected files under **Source updates** and **Destination updates**, labels
+proposed or unexecuted changes explicitly, and omits empty update sections.
+When `-Confirm` or the confirmation preference requests a prompt, the proposal is shown before
+PowerShell asks whether to proceed. After the decision, the report states the outcome without
+repeating the file list.
+
+Preserved local edits appear separately from updates and conflicts. **Configuration updates
+required** groups newly selected but uninstalled files by destination and lists their affected
+projects and configurations; rerun installation to deploy them. Project paths are shown
+relative to a search root where unambiguous, and as full paths when needed to distinguish them.
 
 Collection groups destinations by source file path. Its count of source files requiring no collection
 update includes sources with no eligible destination contribution, even if a source and
 destination differ. Distribution instead counts distinct destination paths that match their
-source files or have local modifications preserved. These counts are shown only when the
-corresponding phase was evaluated; `All` evaluates distribution against the proposed collection
+source files or have local modifications preserved. These counts are shown with `-Verbose`
+when the corresponding phase was evaluated; `All` evaluates distribution against the proposed collection
 result. Matching destination files can still require receipt baseline updates.
 
-The summary counts proposed source-file and destination-file writes, destination files whose
-receipt baseline or recorded identity must be updated, receipt files to write, and conflict
-records. A shared destination is counted once for the destination and baseline counts, even if
-multiple receipt files need updates. Conflict records can describe discovery, sources, or several
-destinations; they are not file counts. Proposed updates in a blocked plan are not executed.
-After a successful commit, the report also identifies the numbers actually executed. Use
-`-Verbose` to show individual current entries and detailed discovery information.
+The default summary shows source updates, destination updates, and conflicts. A preview counts
+proposed updates; a completed run counts committed updates. A blocked or rolled-back run
+does not count proposed writes as executed. Conflict records can describe discovery, sources,
+or several destinations; they are not file counts. Use `-Verbose` for installation counts,
+full source and destination paths, unchanged files, receipt and baseline details, and detailed
+discovery information. The structured result retains both planned and executed counts.
 
 A blocked plan throws `GlobalSynchronizationBlocked` and includes the full result in the error's `TargetObject`. Handled execution failure throws `GlobalSynchronizationFailed`; failed rollback throws `GlobalSynchronizationRollbackFailed`. The result records original/rollback errors, affected paths, staging and backup information, and recovery guidance.
 

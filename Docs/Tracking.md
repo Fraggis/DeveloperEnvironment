@@ -26,11 +26,17 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 **Stage 1 follow-up: project-only mappings in global sync** — Global sync now filters resolved mappings to project scope before comparing them with project receipts, matching single-project sync. Newly declared and shared user dependencies are not reported as missing project files, even when both scopes use the same relative path. Newly selected project files still report `NotInstalled`. Manifest validation, dependency resolution and v2 execution safeguards are unchanged. Global sync does not synchronize user-scoped files.
 
+**Synchronization reporting cleanup** — Global sync counts configured worktrees separately from installations, groups files that need installation by destination, and keeps preserved local edits separate from conflicts. Both sync modes show the proposal before interactive confirmation and report the outcome without repeating the file list. Ordinary execution produces one final report. Intact managed links appear in global verbose output and structured results, while broken or modified links still appear as conflicts. Unchanged-file counts and receipt details are available with `-Verbose`; result objects, ownership and execution rules are unchanged. Automatic reconciliation remains a future improvement, and Stage 2 has not started.
+
 **Next action** — Proceed with Stage 2 only. Do not enable v2 execution or migrate live receipts yet.
 
 **Stage 1 verification** — Six affected suites ran on Windows with PowerShell 7.7.1 and Pester 6.2.0: 183 passed, 0 failed, 4 skipped. Skip reasons were not recorded. All six modified PowerShell files passed AST parsing, and JSON validation and `git diff --check` passed. PSScriptAnalyzer reported 0 errors, 7 warnings and 46 informational findings.
 
 **Global sync correction verification** — The separate run of `ConfigurationGlobalSync.Tests.ps1` and `ConfigurationSync.Tests.ps1` on Windows with PowerShell 7.7.1 reported 167 passed, 0 failed, 3 skipped (symbolic-link creation unavailable). The regressions verified that user destinations, sources and receipts were unchanged. Both modified PowerShell files passed AST parsing; PSScriptAnalyzer reported 0 errors, 0 warnings and 46 informational findings. `git diff --check` passed. Neither run was a full-suite run.
+
+**Reporting verification** — A fresh run of both synchronization suites on Windows with PowerShell 7.7.1 and Pester 6.2.0 reported 169 passed, 0 failed and 3 skipped (symbolic-link creation unavailable). An isolated no-change run showed two configured worktrees out of three, one newly selected file grouped under both affected projects, and one installation hint. All three modified PowerShell files passed AST parsing. PSScriptAnalyzer 1.25.0 reported 0 errors, 0 warnings and 46 informational findings. `git diff --check` passed. No full repository suite was run.
+
+**Confirmation and link-reporting verification** — The focused follow-up run reported 22 passed, 0 failed and 1 skipped (native symbolic-link creation unavailable). Link-state fixtures exercised intact, missing, replaced and retargeted outcomes without requiring native link creation. A separate rerun of the ten confirmation cases passed all ten, including prompt ordering, approval, decline, ordinary execution, disabled confirmation and WhatIf for both modes. All three PowerShell files passed AST parsing; PSScriptAnalyzer 1.25.0 reported 0 errors, 0 warnings and 46 informational findings, and `git diff --check` passed.
 
 ## How does it work today?
 
