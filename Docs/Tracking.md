@@ -126,38 +126,44 @@ verification as its first meaningful application:
 
 ### Delegated verification workflow checkpoint
 
-Development remains paused at Stage 3B. The experimental
-`feature/multi-agent-verification` branch is based on the committed
-`feature/user-scoped-configurations` checkpoint (`0079e1b`). It tracks
-the project-local agent configuration directly for iteration, without
-changing production code or the existing verification requirements.
+The experimental `feature/multi-agent-verification` branch is based on
+the committed `feature/user-scoped-configurations` checkpoint (`0079e1b`).
+It tracks the project-local agent configuration directly for iteration,
+without changing production code or existing verification requirements.
 
-- Primary agent: plans verification and implements fixes.
-- Custom `tester`: GPT-6 Luna with low reasoning; executes only selected
-  verification commands and returns concise evidence. See
-  [verification workflow](../.agent-workflow/verification.md).
-- Initial Windows acceptance partially passed: session metadata confirmed
-  automatic custom Tester selection, GPT-6 Luna with low reasoning and
-  return of a report. PowerShell 7.7.1 launched outside the sandbox with
-  approval and correctly returned the deliberate exit code 7. The Tester
-  executed only git diff --check; the primary executed both PowerShell
-  attempts. The original wording did not explicitly delegate prerequisite
-  and diagnostic checks. This is a workflow failure, not a PowerShell or
-  model-routing failure.
-- Tighten the delegation boundary so all selected verification, including
-  prerequisite discovery and approval-sensitive commands, is executed by
-  the Tester after guidance is read. In a fresh session repeat only the
-  inexpensive acceptance checks and independently verify command attribution
-  in the logs. Do not run Pester or the full suite just to prove delegation.
-- After acceptance, use the outstanding Stage 3B checks above. Run the
-  complete corrected execution suite once in a fresh PowerShell process
-  when appropriate, not repeatedly during workflow setup.
-- Retain logs outside tracked source and use tool-reported counts and exit
-  status. Reuse valid evidence; do not rerun checks solely because a new
-  agent has taken over. Record actual results here before resuming.
-- Complete delegation on Windows remains unverified. Reusable configuration
-  may be centralized after the workflow is proven; no production implementation
-  changes are part of this checkpoint.
+**Windows smoke acceptance passed.** The first run confirmed automatic
+custom agent selection and model routing but the primary executed
+PowerShell prerequisites itself. The delegation boundary was corrected
+in `29931d4`. In a fresh session with the same unassisted verification
+prompt, the user inspected the local session records and confirmed:
+
+- The primary used GPT-6.2 Sol with medium reasoning; the custom
+  `tester` role used GPT-6 Luna with low reasoning.
+- The Tester issued PowerShell discovery and launch probes, requested
+  the required outside-sandbox approvals, launched PowerShell 7.7.1,
+  ran the deliberate exit-7 command and executed git diff --check.
+- The isolated command reported exit 7 as expected; git diff --check
+  reported exit 0. The primary returned the concise Tester report.
+- No production files were changed, Pester was not run and no full
+  suite was executed. Auto-review guardian activity was separate from
+  execution delegation.
+
+Do not repeat the synthetic acceptance test unless the relevant agent
+configuration or execution environment changes. The next meaningful
+application is the outstanding Stage 3B review and verification listed
+above. Delegate the required complete corrected execution suite once
+in a fresh PowerShell process, as appropriate to the review checkpoint;
+reuse valid existing evidence for unchanged inputs. Capture actual test
+counts, skip reasons, failure details and tool versions, not full
+successful logs. Record results here and retain the established focused
+verification policy. Do not start later roadmap stages.
+
+The smoke test establishes correct routing, approval handling and
+reporting, not full Pester verification or quantified credit savings.
+The [verification workflow](../.agent-workflow/verification.md) remains
+the local pilot contract; centralize reusable configuration only after
+real verification proves useful. No production changes are part of
+this checkpoint.
 
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
 before converting uninstall, synchronization or user-local execution.
