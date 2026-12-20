@@ -1,22 +1,11 @@
 # Destination-local transaction journals
 
-Stage 3A implements an internal executor and recovery primitive for regular
-file creation, replacement and removal, including receipt creation and
-replacement. Nothing in the shipped module calls this code yet. Receipt
-versions, ownership rules and public command behavior are unchanged. The
-curated build packages only the script helpers the public module loads;
-the inactive journal and test harnesses stay in the source checkout.
-
-The existing install executor and uninstall use in-memory records for
-created objects, moved originals or receipts, and in-place Git exclusion
-edits; Undo-TransactionRecord restores them on handled failures. Sync
-already stages replacements beside the target, moves originals aside and
-verifies replacement identity across renames. The user installer keeps
-original byte snapshots and restores them in place. Stage 3A reuses
-receipt identity and relative-path validation, Git path resolution, safe
-parent checks, and the stage/backup/checkpoint pattern. The old rollback
-routines are not recovery entry points because they depend on live records
-or streams.
+The packaged module uses destination-local journals for eligible project-only
+install and update transactions. Version 1 is the Stage 3A regular-file and
+receipt prototype, and remains readable. Version 2 supports the production
+install planner without changing project receipts from schema v4 or enabling
+manifest v2 execution. Uninstall, synchronization and user execution still
+use their existing transaction mechanisms.
 
 ## Location and ownership
 
@@ -159,82 +148,95 @@ Absent, never Committed.
   deleting on the strength of a name. The same rule applies to corrupt
   complete frames and unverified replacements.
 
-## Stage 3B handoff
+## Production project install and update (journal version 2)
 
-No production path uses the durable journal yet. The initial integration
-target is a complete project-only install or update. Today its executor
-creates worktree directories, applies planned copies or links, edits the
-Git exclude file in place, releases obsolete project dependency claims
-and moves aside their final-owned destinations, then writes the primary
-and affected shared-owner v4 receipts. Existing directory claims and
-ordinary obsolete mappings are not removed during install. Handled
-rollback runs the in-memory records in reverse, including restoring
-parent timestamps when directory contents match. User dependencies can
-register before the project write or release an existing registration
-after it, including when a manifest no longer lists a user dependency.
-Those cases still need a clearly reported whole-transaction legacy
-path until Stage 6.
+The installer reuses the project plan and existing receipt validators.
+Before applying anything, it reserves project directories, file and link
+destinations, dependency releases, Git exclude changes, and primary and
+shared-owner receipt paths. An original file or file link is moved, not
+copied, to a sibling backup. A new directory starts as an empty sibling
+stage. Records identify newly created parents before child operations use
+them. Cleanup deletes directories only when empty and never follows file
+links to their targets. Rollback restores original file identities and, when
+the verified inventory is unchanged, restores captured parent timestamps.
+
+Receipt paths and original states are reserved in the header, but their new
+bytes are deferred until the actual installed identities are available.
+Before a receipt is replaced, its staged bytes and identity are bound to
+its reserved operation by a flushed Stage record. The same record protocol
+binds payload stages before publishing them. The commit frame requires
+validated source and installed content, Git excludes, shared ownership and
+v4 receipts, and actual installed identities for all planned replacements.
+Handled failures and process recovery use the same rollback code.
+
+The version 2 header binds the Git common directory and resolved exclude
+path as well as the worktree Git directory. It records operation areas,
+parent identities, original and intended states, and existing parent
+metadata. Applying authorizes ordered staging and publication; a
+CommitDecided frame binds the installed identities. A terminal Finalized
+frame is written only after verified rollback or commit cleanup.
 
 ### Shared Git exclude recovery boundary
 
-The worktree Git directory owns the receipts and project journal;
-`git rev-parse --git-path info/exclude` can resolve to the *common* Git
-directory. A sibling can rely on a pending managed rule even without
-changing the exclude file. In an isolated Git fixture, removing a clean
-linked worktree deleted its administrative directory and the journal in
-it, but an edit to the common exclude file survived. Scanning registered
-worktrees alone would make this pending shared state disappear from
-discovery.
+Git resolves both the common directory and the individual worktree's Git
+directory; the implementation does not assume either is a local .git
+directory. Before applying shared exclude bytes or changing exclusion
+claims in a receipt, the journal publishes a checksummed pending record at:
 
-Proposed: keep the authoritative journal worktree-local and publish a
-temporary pending-exclude record in the repository's common Git directory
-before the first shared mutation. Bind it to independently resolved Git
-metadata and the owner journal's identity. Install, uninstall and sync
-must honor overlapping pending state before trusting excludes or receipts;
-the record is not a global index or a permanent lock. Missing or
-ambiguous owner evidence must block affected operations. The protocol
-must durably record that shared state is finalized before releasing the
-record, and make cleanup retryable after either record is removed.
-Separately, install/update planning now uses the same sibling-receipt
-ownership check as uninstall before removing a marked rule. A rule stays
-until the final worktree claim is released. This corrects the legacy
-planner but does not detect or recover pending transactions.
+    <Git common directory>/developer-environment/pending-exclude/<id>.jsonl
 
-Alternatives are making the shared Git directory an authoritative
-participant, which changes the worktree-local journal design, or leaving
-entire transactions that touch shared excludes on the legacy path,
-which does not complete linked-worktree integration. A worktree-only
-scan can be sufficient only with an explicit limitation that removing
-the owner worktree can silently lose overlap evidence.
+This temporary record binds the journal, owner root and worktree Git
+directory identities to the common directory's identity. It makes pending
+state visible to siblings even if Git removes the owner's metadata. It is
+not a second commit record, an installation catalog or a lock. Recovery
+resolves the owner against Git's registered worktrees and authenticates
+neither paths nor outcomes merely from the pending file. The referenced
+journal and its actual identities must agree. A missing, inaccessible or
+inconsistent owner blocks affected operations and preserves the evidence.
 
-### Compatibility and write-ahead staging
+Publication and cleanup order:
 
-Legacy project installation requires Windows and usable filesystem
-identities, not a local fixed NTFS drive. Applying the Stage 3A eligibility
-check as a new installation requirement would reject working
-configurations outside that set. Check the worktree and actual Git
-metadata volumes separately. Retaining and reporting the complete legacy
-transaction outside the verified recovery envelope avoids dropping
-support. Wider durable support requires filesystem-specific evidence for
-object identity and same-parent moves, not just a successful legacy
-install. For example, [Microsoft documents that FAT file IDs can change
-on rename and that ReFS's 64-bit IDs are not necessarily unique](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information#remarks);
-the current network API can also [return partial identity data](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle#remarks).
-An unresolved journal must never trigger legacy fallback.
+1. Flush the worktree header and then publish the common pending record.
+   Only then authorize application. A header interrupted before application
+   cannot have published or replaced a destination; it is not permission
+   to restore older excludes over later changes.
+2. On recovery or normal completion, validate and finish rollback or
+   committed cleanup, with the pending record still present.
+3. Flush Finalized in the worktree journal. Verify and remove the pending
+   record, then remove the unchanged worktree journal last. Recovery of a
+   finalized journal only cleans up its own records; it does not revalidate
+   or undo the exclude bytes or receipt claims that a sibling can now change.
 
-For versioned production operations, reserve the exact primary and
-affected receipt paths and their original states in the initial plan.
-Persist each directory or link operation before publishing it; verify
-already-created parents by identity and roll back children first. Read
-actual installed identities before generating v4 receipt bytes, then
-persist and verify the resulting receipt intent and its stage *before*
-moving a receipt. A receipt that has not been materialized must remain
-untouched. No completion record should be valid until all planned
-receipts, payloads, link targets, ownership and excludes validate.
+Empty infrastructure directories may remain. A process killed between
+creating a stage and obtaining its recorded identity can leave evidence
+requiring inspection. An unrecognized partially written stage, an
+unexpected file in a directory being rolled back, or a corrupt complete
+record also stops recovery rather than authorizing deletion. There is no
+power-loss or concurrent-writer guarantee.
 
-Make preview read-only and use ShouldProcess before recovery; plan again
-after recovery. Extend the existing reader and rollback engine rather
-than layering a second rollback implementation over the planner. Package
-the private helpers only when production invokes them, and verify process
-interruption through the packaged public path. Keep Stage 6 coordination
-and Stage 7 independent global-sync outcomes separate.
+### Invoking recovery and filesystem compatibility
+
+Install discovers pending worktree and shared records before planning.
+WhatIf reports valid pending recovery and does not change it; an invalid
+record reports a conflict. For a live operation, ShouldProcess approves
+recovery first. After successful recovery the installer constructs a new
+plan from current state. Declining recovery does not proceed to planning.
+Legacy uninstall and synchronization refuse overlapping pending state
+and direct the caller to Install. Global synchronization continues to
+block the overall run on conflicts, including pending state in a destination
+or a worktree containing a source to be written.
+
+Check local fixed NTFS capability for the project, worktree metadata
+and common Git metadata independently. Configurations outside the verified
+capabilities, including hard-linked excludes that legacy edits in place,
+use the whole legacy transaction and report that choice. Cross-scope
+dependency registration or release also uses the whole legacy path until
+Stage 6. An unresolved journal, ownership failure or ambiguous evidence
+never authorizes fallback. The installer does not claim portable durable
+recovery from merely obtaining a Windows file ID; see the filesystem
+differences in Microsoft's [file information documentation](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information#remarks).
+
+Next: review this project-only install/update integration before converting
+the remaining project or user execution paths. Stage 4 merge execution,
+Stage 5 receipt migration, Stage 6 coordination and Stage 7 independent
+synchronization are not part of this boundary.

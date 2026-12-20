@@ -325,7 +325,8 @@ Describe 'Configuration execution' {
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
     }
 
-    It 'preserves transaction and rollback failures through the public command' {
+    It 'preserves transaction and rollback failures through the public command on the legacy path' {
+        Mock -ModuleName ConfigurationExecution Test-JournalVolume { $false }
         $rollbackPaths = [Collections.Generic.List[string]]::new()
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
@@ -465,7 +466,8 @@ Describe 'Configuration execution' {
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
-    It 'removes a directory created before its creation command fails' {
+    It 'removes a directory created before its creation command fails on the legacy path' {
+        Mock -ModuleName ConfigurationExecution Test-JournalVolume { $false }
         Mock -ModuleName ConfigurationExecution New-Item {
             if ($ItemType -ne 'Directory') { throw 'unexpected item type' }
             [IO.Directory]::CreateDirectory($Path) | Out-Null
@@ -507,7 +509,8 @@ Describe 'Configuration execution' {
         [IO.Directory]::GetLastWriteTimeUtc($repo) | Should -Be $timestamp
     }
 
-    It 'documents and validates manual cleanup after a committed installation backup warning' {
+    It 'documents and validates manual cleanup after a committed installation backup warning on the legacy path' {
+        Mock -ModuleName ConfigurationExecution Test-JournalVolume { $false }
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
             throw 'injected cleanup failure'
@@ -541,7 +544,8 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText($destination) | Should -BeExactly 'new one'
     }
 
-    It 'reports the original and rollback failures without overwriting the remaining file' {
+    It 'reports the original and rollback failures without overwriting the remaining file on the legacy path' {
+        Mock -ModuleName ConfigurationExecution Test-JournalVolume { $false }
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
             throw 'injected execution failure'
@@ -572,14 +576,15 @@ Describe 'Configuration execution' {
         $caught = $null
         try { Invoke-TestInstallFromPlanContext $plan -Confirm:$false } catch { $caught = $_ }
         $caught.Exception.Message | Should -Match 'injected execution failure'
-        $caught.Exception.Message | Should -Match 'Rollback failed'
+        $caught.Exception.Message | Should -Match 'Recovery incomplete.*Unexpected backup'
         [IO.File]::Exists((Join-Path $repo 'existing.txt')) | Should -BeFalse
         $backups = @(Get-ChildItem -LiteralPath $repo -Filter '.developer-environment-*.backup')
         $backups.Count | Should -Be 1
         [IO.File]::ReadAllText($backups[0].FullName) | Should -BeExactly 'unexpected contents'
     }
 
-    It 'does not overwrite an exclusion changed after installation wrote it' {
+    It 'does not overwrite an exclusion changed after installation wrote it on the legacy path' {
+        Mock -ModuleName ConfigurationExecution Test-JournalVolume { $false }
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
             [IO.File]::WriteAllText($Path, 'unexpected exclusion')
@@ -1199,7 +1204,8 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText((Join-Path $repo 'one.txt')) | Should -BeExactly 'new one'
     }
 
-    It 'preserves a committed receipt backup and documents safe manual cleanup' {
+    It 'preserves a committed receipt backup and documents safe manual cleanup on the legacy path' {
+        Mock -ModuleName ConfigurationExecution Test-JournalVolume { $false }
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
         Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
@@ -1246,7 +1252,7 @@ Describe 'Configuration execution' {
         $caught = $null
         try { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false }
         catch { $caught = $_ }
-        $caught.Exception.Message | Should -Match 'Rollback failed.*identity changed'
+        $caught.Exception.Message | Should -Match 'Recovery incomplete.*Cannot safely roll back'
         [IO.File]::ReadAllText($script:managedFile) | Should -BeExactly 'new one'
         [IO.File]::ReadAllText($script:movedFile) | Should -BeExactly 'new one'
     }

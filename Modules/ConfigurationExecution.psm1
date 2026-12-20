@@ -4,6 +4,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationPlan.psm1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
+. (Join-Path $PSScriptRoot '..\Scripts\ConfigurationTransactionJournal.ps1')
 
 function Invoke-TransactionCheckpoint {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Intentionally empty test seam; mocks use Phase and Path to inject failures at transaction boundaries.')]
@@ -522,6 +523,133 @@ function Assert-ConfigurationPlanContract {
     }
 }
 
+function Test-ProjectInstallationJournalCapability {
+    param($Plan)
+
+    $gitLocation = Get-ProjectJournalGitLocation -Root $Plan.ProjectRoot
+    foreach ($directory in @($gitLocation.Root, $gitLocation.Anchor, $gitLocation.Common)) {
+        if (-not (Test-JournalVolume -Path $directory)) { return $false }
+        for ($parent = $directory; $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+            if ((Get-Item -LiteralPath $parent -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                return $false
+            }
+        }
+    }
+    if ($Plan.ExcludeChanged -and $Plan.ExcludeExisted -and
+        (Get-Item -LiteralPath $Plan.ExcludePath -Force -ErrorAction Stop).LinkType -eq 'HardLink') { return $false }
+    return $true
+}
+
+function Invoke-DurableProjectInstallation {
+    param($Plan)
+
+    Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot
+    $gitLocation = Get-ProjectJournalGitLocation -Root $Plan.ProjectRoot
+    $operations = [Collections.Generic.List[object]]::new()
+    foreach ($directory in $Plan.Directories) {
+        $operations.Add(@{ Area = 'Project'; Kind = 'Directory'; RelativePath = [IO.Path]::GetRelativePath($Plan.ProjectRoot, $directory)
+            Original = $null; Bytes = $null; Target = $null })
+    }
+    foreach ($entry in $Plan.Entries) {
+        Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $entry.DestinationPath
+        Assert-TransactionFile -Path $entry.SourcePath -Expected $entry.SourceBytes
+        if ($entry.ReceiptOwned) {
+            $owned = @($Plan.Receipt.Files | Where-Object Destination -eq $entry.RelativePath)[0]
+            if ((Get-ReceiptObjectIdentity -Path $entry.DestinationPath) -cne $owned.Identity) {
+                throw "Receipt conflict: installed object identity has changed: $($entry.DestinationPath)"
+            }
+        }
+        if ($entry.Action -in @('Unchanged','AdoptCopy')) { continue }
+        $original = $null
+        if ($entry.Action -in @('ReplaceCopy','ReplaceWithSymbolicLink')) {
+            Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.OriginalBytes
+            $original = Get-JournalFileState -Path $entry.DestinationPath
+        }
+        $link = $entry.InstallMode -ceq 'SymbolicLink'
+        $operations.Add(@{ Area = 'Project'; Kind = $(if ($link) { 'Link' } else { 'File' }); RelativePath = $entry.RelativePath
+            Original = $original; Bytes = $(if (-not $link) { ,$entry.SourceBytes }); Target = $(if ($link) { $entry.SourcePath }) })
+    }
+    if ($Plan.ExcludeChanged) {
+        if ($Plan.ExcludePath -ne $gitLocation.Exclude -or $Plan.ExcludeRoot -ne $gitLocation.Common) {
+            throw 'Git exclude location changed after installation planning.'
+        }
+        foreach ($directory in $Plan.ExcludeDirectories) {
+            $operations.Add(@{ Area = 'Exclude'; Kind = 'Directory'; RelativePath = [IO.Path]::GetRelativePath($gitLocation.Common, $directory)
+                Original = $null; Bytes = $null; Target = $null })
+        }
+        $original = $null
+        if ($Plan.ExcludeExisted) {
+            Assert-SafeDestinationParent -RepositoryRoot $gitLocation.Common -Path $gitLocation.Exclude
+            Assert-TransactionFile -Path $gitLocation.Exclude -Expected $Plan.ExcludeOriginalBytes
+            $original = Get-JournalFileState -Path $gitLocation.Exclude
+        }
+        $operations.Add(@{ Area = 'Exclude'; Kind = 'File'; RelativePath = [IO.Path]::GetRelativePath($gitLocation.Common, $gitLocation.Exclude)
+            Original = $original; Bytes = $Plan.ExcludeUpdatedBytes; Target = $null })
+    }
+    foreach ($release in $Plan.DependencyReleases | Where-Object RemoveDestination) {
+        Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $release.DestinationPath
+        Assert-UninstallObject -ProjectRoot $Plan.ProjectRoot -Path $release.DestinationPath -Entry $release.Entry
+        $original = Get-JournalFileState -Path $release.DestinationPath -Typed
+        $operations.Add(@{ Area = 'Project'; Kind = 'File'; RelativePath = $release.Entry.Destination
+            Original = $original; Bytes = $null; Target = $null })
+    }
+    foreach ($directory in $Plan.ReceiptDirectories) {
+        # The transaction store itself initializes its metadata container.
+        if ($directory -eq (Join-Path $Plan.ReceiptRoot 'developer-environment')) { continue }
+        $operations.Add(@{ Area = 'Receipt'; Kind = 'Directory'; RelativePath = 'receipts'
+            Original = $null; Bytes = $null; Target = $null })
+    }
+    $receipts = @(@{ Path = $Plan.ReceiptPath; Original = $Plan.Receipt; Configuration = $Plan.Configuration; Update = $null })
+    $receipts += @(foreach ($update in $Plan.SharedReceiptUpdates) {
+        @{ Path = $update.Receipt.Path; Original = $update.Receipt; Configuration = $update.Receipt.Configuration; Update = $update }
+    })
+    foreach ($receipt in $receipts) {
+        $original = if ($receipt.Original) {
+            @{ Identity = $receipt.Original.ObjectIdentity; Hash = Get-JournalHash -Bytes $receipt.Original.OriginalBytes }
+        }
+        $operations.Add(@{ Area = 'Receipt'; Kind = 'Receipt'; RelativePath = [IO.Path]::GetFileName($receipt.Path)
+            Original = $original; Bytes = $null; Target = $null; Update = $receipt.Update })
+    }
+    $parameters = @{
+        Root = $Plan.ProjectRoot; Operations = $operations.ToArray()
+        Shared = $Plan.ExcludeChanged -or $Plan.ExcludeClaimsChanged -or (-not $Plan.Receipt -and $Plan.ManagedExcludePatterns.Count -gt 0)
+        Context = @{ Plan = $Plan; Receipts = $receipts }
+        Checkpoint = { param($Phase, $Path) Invoke-TransactionCheckpoint -Phase $Phase -Path $Path }
+        Materialize = {
+            param($InputOperation, $Context)
+            if ($InputOperation.Update) { Get-SharedTransactionReceiptContent -Update $InputOperation.Update }
+            else { Get-TransactionReceiptContent -Plan $Context.Plan }
+        }
+        Validate = {
+            param($Context, $ReceiptBackups)
+            $currentPlan = $Context.Plan
+            foreach ($entry in $currentPlan.Entries) {
+                Assert-TransactionFile -Path $entry.SourcePath -Expected $entry.SourceBytes
+                if ($entry.InstallMode -eq 'Copy') {
+                    Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.SourceBytes
+                }
+                else { Assert-TransactionLink -Path $entry.DestinationPath -Target $entry.SourcePath }
+            }
+            Assert-TransactionIgnored -Plan $currentPlan
+            Assert-SafeDestinationParent -RepositoryRoot $currentPlan.ExcludeRoot -Path $currentPlan.ExcludePath
+            if ($currentPlan.ExcludeChanged -or $currentPlan.ExcludeExisted) {
+                Assert-TransactionFile -Path $currentPlan.ExcludePath -Expected $currentPlan.ExcludeUpdatedBytes
+            }
+            elseif (Get-ExistingItem $currentPlan.ExcludePath) { throw 'Git exclude appeared during installation.' }
+            $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $currentPlan.ProjectRoot -ForExecution -TransactionBackups $ReceiptBackups)
+            foreach ($targetReceipt in $Context.Receipts) {
+                $written = @($catalog | Where-Object Path -eq $targetReceipt.Path)
+                if ($written.Count -ne 1 -or $written[0].SchemaVersion -ne 4 -or
+                    $written[0].Configuration -cne $targetReceipt.Configuration) {
+                    throw "Installed receipt did not validate: '$($targetReceipt.Path)'."
+                }
+                Assert-ConfigurationReceiptState -Receipt $written[0] -ProjectRoot $currentPlan.ProjectRoot
+            }
+        }
+    }
+    Invoke-ProjectConfigurationJournal @parameters
+}
+
 function Invoke-ConfigurationTransaction {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Plan)
@@ -893,4 +1021,5 @@ function Assert-UninstallObject {
 Export-ModuleMember -Function Invoke-ConfigurationTransaction, Assert-ConfigurationPlanContract,
     Assert-TransactionIgnored,
     Invoke-TransactionCheckpoint, Read-TransactionStream, Assert-TransactionFile,
-    Undo-TransactionRecord, Assert-UninstallObject
+    Undo-TransactionRecord, Assert-UninstallObject, Test-ProjectInstallationJournalCapability,
+    Invoke-DurableProjectInstallation, Get-PendingProjectJournal, Repair-ConfigurationJournal, Assert-NoPendingProjectJournal

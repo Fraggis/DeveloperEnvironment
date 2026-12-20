@@ -5,11 +5,24 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..\Scripts\ConfigurationPresentation.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationManifest.psm1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
+. (Join-Path $PSScriptRoot '..\Scripts\ConfigurationTransactionJournal.ps1')
 
 function Get-SyncHash {
     param([Parameter(Mandatory)][byte[]]$Bytes)
 
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+}
+
+function Assert-NoPendingSyncSourceJournal {
+    param([string]$Path)
+
+    for ($directory = [IO.Path]::GetDirectoryName($Path); $directory;
+        $directory = [IO.Path]::GetDirectoryName($directory)) {
+        if (Get-ExistingItem (Join-Path $directory '.git')) {
+            Assert-NoPendingProjectJournal -Root $directory
+            return
+        }
+    }
 }
 
 function Get-SyncContentSnapshot {
@@ -157,6 +170,7 @@ function Get-ConfigurationSyncPlan {
         throw "Project directory does not exist: $ProjectPath"
     }
     $projectRoot = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
+    Assert-NoPendingProjectJournal -Root $projectRoot
     $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution)
     $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
     if ($receiptMatches.Count -gt 1) {
@@ -923,6 +937,7 @@ function Invoke-ConfigurationSync {
         throw "Project directory does not exist: $ProjectPath"
     }
     $projectRoot = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
+    Assert-NoPendingProjectJournal -Root $projectRoot
     $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution)
     $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $Configuration })
     if ($receiptMatches.Count -gt 1) { throw "Ambiguous receipts for configuration '$Configuration'." }
@@ -942,6 +957,9 @@ function Invoke-ConfigurationSync {
     $changes = @($plan.Entries | Where-Object {
             $_.Action -in @('ToProject', 'ToSource') -or $_.BaselineAdvance
         })
+    foreach ($entry in $changes | Where-Object Action -eq 'ToSource') {
+        Assert-NoPendingSyncSourceJournal -Path $entry.SourcePath
+    }
     $hasProblems = @($plan.Entries | Where-Object Action -in @('Conflict', 'Unsupported')).Count -gt 0
     if ($changes.Count -eq 0) {
         $status = if ($hasProblems) { 'Conflicts or unsupported files' } else { 'No changes required' }
@@ -1288,6 +1306,11 @@ function Find-GlobalSyncInstallation {
 
     foreach ($worktree in @($state.Worktrees.Values | Sort-Object Root)) {
         $projectRoot = $worktree.Root
+        try { Assert-NoPendingProjectJournal -Root $projectRoot }
+        catch {
+            Add-GlobalSyncDiscoveryIssue $state 'PendingRecovery' "Project '$projectRoot': $($_.Exception.Message)" @($projectRoot)
+            continue
+        }
         try { $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution) }
         catch {
             Add-GlobalSyncDiscoveryIssue $state 'InvalidReceipt' "Project '$projectRoot': $($_.Exception.Message)" @($projectRoot)
@@ -1864,6 +1887,10 @@ function Get-ConfigurationGlobalSyncPlan {
     }
 
     $sourceWrites = @($orderedGroups | Where-Object { $_.Valid -and $_.VirtualHash -cne $_.Hash })
+    foreach ($group in $sourceWrites) {
+        try { Assert-NoPendingSyncSourceJournal -Path $group.SourcePath }
+        catch { Add-GlobalSyncConflict -Conflicts $conflicts -Kind 'PendingRecovery' -Message $_.Exception.Message -Groups @($group) }
+    }
     $destinationWrites = @($orderedPhysicals | Where-Object { $_.Write })
     $baselineChanges = @($orderedPhysicals | Where-Object {
             $_.Valid -and -not $_.Linked -and ($_.Write -or $_.VirtualBaseline -cne $_.Baseline)

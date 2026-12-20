@@ -21,9 +21,10 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 - **Active feature** — User-scoped configurations and per-file managed sections
 - **Branch** — `feature/user-scoped-configurations`
 - **Status** — Stage 3A is committed as `5ba57b1`, including the journal
-  preflight correction and hard-link regression tests. Stage 3B production
-  integration is pending a decision on shared Git exclude recovery. The
-  related configuration collection was not modified.
+  preflight and hard-link regression. Stage 3B preparation is committed as
+  `3192258`. Stage 3B project-only install/update integration is implemented
+  and initially verified; final review and corrections remain pending.
+  The related configuration collection was not modified.
 
 **Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
 and kept v2 execution disabled. The sync follow-ups (`921ece6`, `deaf2a7`)
@@ -64,15 +65,22 @@ externally changed objects. Tests exercise process termination, not arbitrary
 power loss. Directory, link, exclusion and coordinated operations are not
 implemented by this prototype.
 
-**Stage 3B preparation** — An isolated linked-worktree fixture showed that
-the current installer could remove a common Git exclude rule still claimed
-by a sibling receipt. Install/update now shares uninstall's ownership check
-and persists receipt-only claim changes even when the shared file is unchanged.
-An independent fixture showed that Git can remove the owner worktree's
-journal while leaving its shared exclude edit. The package now excludes
-the inactive journal, which the build had previously copied along with
-all other scripts. The repository-local pending-record design in the
-handoff is a proposal, not runtime behavior.
+**Stage 3B project installation** — Eligible project-only install/update
+transactions now journal directories, copies, file links, dependency
+releases, Git excludes and all updated v4 receipts. The authoritative
+journal stays in individual worktree metadata. Shared Git exclude edits
+and receipt-only claim changes publish a temporary pending record in the
+common Git directory. Siblings discover it before using shared state.
+The journal must record finalization before removing the pending record
+that releases shared ownership. Late cleanup does not undo later sibling
+changes.
+
+Install can recover before replanning with ShouldProcess approval.
+Uninstall and synchronization block overlapping legacy operations but
+still use their earlier execution mechanisms. Cross-scope dependency
+registration/release and otherwise supported layouts outside the
+verified recovery envelope explicitly use the complete legacy path.
+Missing or corrupt evidence never permits fallback.
 
 **Verification checkpoints** — Stage 2's broad compatibility run recorded
 362 passes, 16 native-link skips and three stale-module example failures.
@@ -80,39 +88,45 @@ All three passed in a fresh example/dependency/packaging run (37 passed).
 The later receipt/user-scope review passed 77 with 2 skips and the separate
 installation/uninstall/examples run passed 110 with 12 skips.
 
-Stage 3A's focused ConfigurationTransactionJournal suite passed **32 tests,
-0 failed, 0 skipped** on Windows with PowerShell 7.7.1 and Pester 6.2.0.
-Fresh child processes verify rollback, committed cleanup, interruption during
-recovery, refusal to touch ambiguous objects and linked-worktree isolation.
-The hard-link regression verifies rejection without creating a journal or
-temporary files, and a separate test verifies rejection of duplicate original
-identities in a persisted journal.
-AST parsing passed for all 34 PowerShell files. PSScriptAnalyzer 1.25.0
-reported 0 errors, 17 existing warnings, one test-harness unused-parameter
-false positive (Fault is read by the checkpoint), and 171 informational
-findings. Git whitespace checks passed, including the new files. No shared
-helpers or production entry points changed, so existing and full suites
-were not rerun.
+On Windows with PowerShell 7.7.1 and Pester 6.2.0, the retained Stage 3A
+journal suite passed 32 with no failures or skips. The packaged Stage 3B
+suite passed 19 with one native-link skip. Actual process interruption
+tests cover rollback, committed cleanup, exact file and v4 receipt identity
+restoration, recovery from a sibling, owner removal, and cleanup after
+the release of shared state. They also cover read-only WhatIf, declined
+recovery, corrupt and inconsistent evidence, and a simulated unsupported
+filesystem capability result.
 
-After the Stage 3B preparation, the unchanged journal suite again passed
-32 tests with no failures or skips. Execution, planning, receipt and
-stable-receipt compatibility, dependency, uninstall, packaging and example
-suites passed 216 tests with no failures and 15 native-link skips on their
-latest fresh-process runs. The execution regression covers both receipt-only
-release and final shared-rule removal, including a non-mutating preview.
-The exact-file-list packaging check verifies the journal is not staged.
-Final AST parsing passed for all 34 PowerShell files, analyzer totals
-remained unchanged, and the Git whitespace check passed. There were no
-production interruption tests or full-suite run in this pass.
+Planning, receipts and stable receipts, dependencies, packaging, examples,
+uninstall, and both synchronization suites passed 323 with 10 skips and
+no failures. The execution suite first passed 69 with 8 failures and 8
+skips. Six cases were explicitly routed to the legacy path to retain their
+handled-failure expectations; two were corrected for durable recovery.
+All eight passed the focused rerun. Final spot checks passed for exact
+v4 receipt identity restoration after interrupted update and rejection of
+an inconsistent pending record. AST parsing covered all 37 PowerShell
+files; PSScriptAnalyzer 1.25.0 reported no errors, 18 existing warnings
+and 176 informational findings. Git whitespace checks passed. No full
+repository suite was run.
 
-**Next action** — Decide how to retain evidence for pending changes to shared
-Git excludes across worktrees and preserve the legacy path for filesystems
-outside the journal's verified capabilities. Then map the complete project
-install/update operation set into recovery. See the [Stage 3B handoff](TransactionJournal.md#stage-3b-handoff)
-for the proposed repository-local pending record and the receipt materialization
-boundary. Retain semantic receipt validation, existing confirmation, and
-current sync failure boundaries. Do not mix journaled and legacy mutations
-in a transaction claimed to be recoverable.
+**Next action** — Development is temporarily paused while the separate
+Multi-Agent Engineering Workflow initiative establishes an economical
+Tester subagent workflow. Use this outstanding Stage 3B review and
+verification as its first meaningful application:
+
+- Review production preflight: it creates transaction infrastructure
+  before completing duplicate-identity and overlapping-path validation.
+- Verify durable-path failure coverage for scenarios whose existing
+  execution tests were redirected to legacy execution.
+- Investigate whether temporarily replacing receipts with unchanged Git
+  exclude claims needs additional shared pending-state protection.
+- Rerun the complete corrected execution suite in a fresh PowerShell
+  process. The eight previously failing cases passed targeted reruns,
+  but the complete corrected suite has not been run.
+
+Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
+before converting uninstall, synchronization or user-local execution.
+Do not begin later stages or change global synchronization's failure boundary.
 
 ## How does it work today?
 
@@ -133,7 +147,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | --- | --- | --- |
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
-| 3 | 3A committed; 3B design review | Destination-local transaction journals and interruption recovery |
+| 3 | 3A committed; 3B project installation pending review | Destination-local transaction journals and interruption recovery |
 | 4 | Planned | Project merge planning, installation, update and uninstall |
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |

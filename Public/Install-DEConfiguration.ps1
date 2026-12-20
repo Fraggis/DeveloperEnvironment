@@ -118,6 +118,18 @@ function Install-DEConfiguration {
         throw "ProjectPath is required for project-scoped configuration '$Configuration'."
     }
 
+    if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
+        throw "Project directory does not exist: $ProjectPath"
+    }
+    foreach ($pending in @(Get-PendingProjectJournal -Root $ProjectPath)) {
+        if ($WhatIfPreference -or -not $PSCmdlet.ShouldProcess($pending.Root, "Recover pending installation at '$($pending.Path)'")) {
+            Write-Information -MessageData "Pending recovery at '$($pending.Path)'; no installation plan was made."
+            return
+        }
+        $outcome = Repair-ConfigurationJournal -Scope Project -Root $pending.Root -Id $pending.Id
+        Write-Information -MessageData "Pending installation recovery: $outcome ($($pending.Root))."
+    }
+
     $plan = New-ConfigurationPlan -ProjectPath $ProjectPath -ConfigurationRoot $ConfigurationRoot `
         -Configuration $Configuration -Force:$Force
     Assert-ConfigurationPlanContract $plan
@@ -253,6 +265,7 @@ function Install-DEConfiguration {
     }
 
     if ($plan.UserScopeDependencies.Count -gt 0) {
+        Write-Information -MessageData 'Using legacy installation rollback: project-to-user dependency changes are not durably journaled.'
         Invoke-UserConfigurationInstall -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot `
             -DependentInstallations @($ownerKey) -Confirm:$false
         try { Invoke-ConfigurationTransaction -Plan $plan }
@@ -264,12 +277,16 @@ function Install-DEConfiguration {
             throw
         }
     }
-    else {
+    elseif ($registrationAlreadyExisted -or -not (Test-ProjectInstallationJournalCapability -Plan $plan)) {
+        $reason = if ($registrationAlreadyExisted) { 'release of an existing user dependency registration' }
+            else { 'a worktree or Git metadata location is outside the verified NTFS recovery envelope' }
+        Write-Information -MessageData "Using legacy installation rollback: $reason."
         Invoke-ConfigurationTransaction -Plan $plan
         if ($registrationAlreadyExisted) {
             Remove-UserConfigurationDependency -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey
         }
     }
+    else { Invoke-DurableProjectInstallation -Plan $plan }
     Write-Information -MessageData "Installation completed successfully for configuration '$($plan.Configuration)'."
     Write-InstallConfigurationSummary -Plan $plan -Planned $false
 }

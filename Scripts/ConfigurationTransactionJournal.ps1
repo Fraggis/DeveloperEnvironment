@@ -1,7 +1,6 @@
 #Requires -Version 7.7.1
 
-# Stage 3A: dot-source with InstallerSafety and ConfigurationReceipt available.
-# No production entry point loads this file.
+# Dot-source with InstallerSafety and ConfigurationReceipt available.
 
 function Get-JournalDirectoryIdentity {
     param([string]$Path)
@@ -13,11 +12,23 @@ function Get-JournalDirectoryIdentity {
 }
 
 function Get-JournalFileState {
-    param([string]$Path)
+    param([string]$Path, [switch]$Typed, [switch]$ParentVerified)
 
-    $null = Get-JournalDirectoryIdentity -Path ([IO.Path]::GetDirectoryName($Path))
+    if (-not $ParentVerified) {
+        $null = Get-JournalDirectoryIdentity -Path ([IO.Path]::GetDirectoryName($Path))
+    }
     $item = Get-ExistingItem $Path
     if (-not $item) { return $null }
+    if ($Typed -and $item.LinkType -eq 'SymbolicLink' -and -not $item.PSIsContainer) {
+        return @{
+            Identity = Get-ReceiptObjectIdentity -Path $Path
+            Hash = Get-JournalHash -Bytes ([Text.Encoding]::UTF8.GetBytes([string]$item.Target))
+            Type = 'Link'
+        }
+    }
+    if ($Typed -and $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        return @{ Identity = Get-ReceiptObjectIdentity -Path $Path; Hash = Get-JournalHash -Bytes @(); Type = 'Directory' }
+    }
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Expected a regular file: $Path"
     }
@@ -37,7 +48,7 @@ function Test-JournalState {
     param($Actual, $Expected, [switch]$AfterRename)
 
     if ($null -eq $Actual -or $null -eq $Expected) { return $null -eq $Actual -and $null -eq $Expected }
-    if ($Actual.Hash -cne $Expected.Hash) { return $false }
+    if ($Actual.Hash -cne $Expected.Hash -or $Actual['Type'] -cne $Expected['Type']) { return $false }
     if ($AfterRename) {
         # Volume and NTFS file index survive a rename; creation time can tunnel.
         return $Actual.Identity.Substring(0, 24) -ceq $Expected.Identity.Substring(0, 24)
@@ -69,9 +80,7 @@ function Get-ConfigurationJournalLocation {
         $transactions = Join-Path $metadata 'Transactions'
     }
     foreach ($directory in @($rootPath, $anchor)) {
-        $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($directory))
-        if ($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS' -or
-            $directory -notmatch '^[A-Za-z]:\\') {
+        if (-not (Test-JournalVolume -Path $directory)) {
             throw "Journal operations require a local NTFS path: $directory"
         }
     }
@@ -80,6 +89,14 @@ function Get-ConfigurationJournalLocation {
         Anchor = $anchor; AnchorIdentity = Get-JournalDirectoryIdentity -Path $anchor
         Metadata = $metadata; Receipts = $receipts; Transactions = $transactions
     }
+}
+
+function Test-JournalVolume {
+    param([string]$Path)
+
+    if ($Path -notmatch '^[A-Za-z]:\\') { return $false }
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path))
+    return $drive.DriveType -eq [IO.DriveType]::Fixed -and $drive.DriveFormat -eq 'NTFS'
 }
 
 function Resolve-JournalOperationPath {
@@ -216,6 +233,9 @@ function Read-ConfigurationJournal {
     if (-not $state) { return }
     $records = @(Read-JournalRecord -Path $path)
     $header = $records[0]
+    if ($header.Version -eq 2) {
+        return Read-ProjectJournal -Location $Location -Id $Id -Path $path -State $state -Records $records
+    }
     Assert-JournalRecordShape -Record $header -Names @(
         'Version', 'Id', 'Scope', 'Root', 'RootIdentity', 'Anchor', 'AnchorIdentity', 'StoreIdentity',
         'JournalIdentity', 'Operations'
@@ -312,13 +332,25 @@ function Get-JournalOperationState {
     param($Operation)
 
     $paths = $Operation.Paths
-    if ((Get-JournalDirectoryIdentity -Path $paths.Parent) -cne $Operation.Plan.ParentIdentity) {
+    $typed = $Operation.ContainsKey('Type')
+    if ($typed -and $Operation.Parent) {
+        Assert-SafeDestinationParent -RepositoryRoot ([IO.Path]::GetPathRoot($paths.Parent)) -Path $paths.Target
+        if (-not (Get-ExistingItem $paths.Parent)) {
+            return @{ Target = $null; Stage = $null; Backup = $null }
+        }
+        $parentIdentity = Get-JournalDirectoryIdentity -Path $paths.Parent
+        if (-not $Operation.Parent.Intended -or
+            $parentIdentity.Substring(0, 24) -cne $Operation.Parent.Intended.Identity.Substring(0, 24)) {
+            throw "Journal destination parent changed: $($paths.Parent)"
+        }
+    }
+    elseif ((Get-JournalDirectoryIdentity -Path $paths.Parent) -cne $Operation.Plan.ParentIdentity) {
         throw "Journal destination parent changed: $($paths.Parent)"
     }
     @{
-        Target = Get-JournalFileState -Path $paths.Target
-        Stage = Get-JournalFileState -Path $paths.Stage
-        Backup = Get-JournalFileState -Path $paths.Backup
+        Target = Get-JournalFileState -Path $paths.Target -Typed:$typed -ParentVerified
+        Stage = Get-JournalFileState -Path $paths.Stage -Typed:$typed -ParentVerified
+        Backup = Get-JournalFileState -Path $paths.Backup -Typed:$typed -ParentVerified
     }
 }
 
@@ -331,7 +363,8 @@ function Assert-JournalRecoveryState {
     $atOriginal = Test-JournalState -Actual $State.Target -Expected $original -AfterRename:($Phase -eq 'Applying')
     $atIntended = Test-JournalState -Actual $State.Target -Expected $intended -AfterRename:($Phase -eq 'Applying')
     if ($State.Stage) {
-        $emptyStage = $Phase -eq 'Preparing' -and $intended -and
+        $emptyStage = ($Phase -eq 'Preparing' -or ($Operation.ContainsKey('Type') -and $Phase -eq 'Applying')) -and
+            $intended -and -not $intended['Type'] -and
             $State.Stage.Identity -ceq $intended.Identity -and $State.Stage.Hash -ceq (Get-JournalHash -Bytes @())
         if ((-not $emptyStage -and -not (Test-JournalState -Actual $State.Stage -Expected $intended)) -or
             ($State.Target -and $atIntended)) { throw "Unexpected stage for '$path'." }
@@ -355,6 +388,8 @@ function Assert-JournalRecoveryState {
     }
 }
 
+. (Join-Path $PSScriptRoot 'ProjectTransactionJournal.ps1')
+
 function Repair-ConfigurationJournal {
     param(
         [ValidateSet('Project', 'User')][string]$Scope,
@@ -370,6 +405,21 @@ function Repair-ConfigurationJournal {
     if (-not (Get-ExistingItem $location.Transactions)) { return 'Absent' }
     $journal = Read-ConfigurationJournal -Location $location -Id $Id
     if (-not $journal) { return 'Absent' }
+    if ($journal.ContainsKey('Shared')) {
+        Assert-ProjectJournalPending -Journal $journal
+        if ($journal.FinalOutcome) { return Complete-ProjectJournal -Journal $journal -Checkpoint $Checkpoint }
+        if ($journal.Phase -eq 'Preparing') {
+            # Version 2 has not staged or published anything yet. In particular,
+            # a sibling could have changed the exclude before our marker existed.
+            foreach ($operation in $journal.Operations) {
+                if ((Get-ExistingItem $operation.Paths.Stage) -or (Get-ExistingItem $operation.Paths.Backup)) {
+                    throw "Unexpected artifacts for a project journal that never started: '$($journal.Path)'."
+                }
+            }
+            Add-ProjectJournalFinalization -Journal $journal -Outcome RolledBack
+            return Complete-ProjectJournal -Journal $journal -Checkpoint $Checkpoint
+        }
+    }
     $phase = $journal.Phase
     foreach ($operation in $journal.Operations) {
         Assert-JournalRecoveryState -Operation $operation -State (Get-JournalOperationState -Operation $operation) -Phase $phase
@@ -380,29 +430,39 @@ function Repair-ConfigurationJournal {
         $state = Get-JournalOperationState -Operation $operation
         Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
         if ($phase -eq 'Applying') {
+            Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'BeforeRollback' -Path $paths.Target
+            $state = Get-JournalOperationState -Operation $operation
+            Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
             if ($state.Target -and (Test-JournalState -Actual $state.Target -Expected $operation.Intended -AfterRename)) {
-                [IO.File]::Delete($paths.Target)
+                Remove-JournalObject -Path $paths.Target -State $state.Target
                 Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'DuringRollback' -Path $paths.Target
             }
             $state = Get-JournalOperationState -Operation $operation
             Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
-            if ($state.Backup) { [IO.File]::Move($paths.Backup, $paths.Target) }
+            if ($state.Backup) { Move-JournalObject -Source $paths.Backup -Destination $paths.Target -State $state.Backup }
             $restored = Get-JournalOperationState -Operation $operation
             Assert-JournalRecoveryState -Operation $operation -State $restored -Phase $phase
             if ($operation.Plan.Original -and
                 -not (Test-JournalState -Actual $restored.Target -Expected $operation.Plan.Original)) {
                 # Restore creation time if the restore rename itself tunneled it.
                 $fileTime = [Convert]::ToInt64($operation.Plan.Original.Identity.Substring(24), 16)
-                [IO.File]::SetCreationTimeUtc($paths.Target, [datetime]::FromFileTimeUtc($fileTime))
+                if ($restored.Target['Type'] -eq 'Link') {
+                    Set-ReceiptLinkCreationTime -Path $paths.Target -FileTime $fileTime
+                }
+                else { [IO.File]::SetCreationTimeUtc($paths.Target, [datetime]::FromFileTimeUtc($fileTime)) }
             }
         }
         elseif ($phase -eq 'CommitDecided' -and $state.Backup) {
-            [IO.File]::Delete($paths.Backup)
+            Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'BeforeBackupCleanup' -Path $paths.Backup
+            $state = Get-JournalOperationState -Operation $operation
+            Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
+            if (-not $state.Backup) { throw "Backup disappeared during cleanup: '$($paths.Backup)'." }
+            Remove-JournalObject -Path $paths.Backup -State $state.Backup
             Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'DuringCommittedCleanup' -Path $paths.Backup
         }
         $state = Get-JournalOperationState -Operation $operation
         Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
-        if ($state.Stage) { [IO.File]::Delete($paths.Stage) }
+        if ($state.Stage) { Remove-JournalObject -Path $paths.Stage -State $state.Stage }
     }
     $outcome = if ($phase -eq 'CommitDecided') { 'Committed' } else { 'RolledBack' }
     foreach ($operation in $journal.Operations) {
@@ -415,8 +475,36 @@ function Repair-ConfigurationJournal {
     if (-not (Test-JournalState -Actual (Get-JournalFileState -Path $journal.Path) -Expected $journal.State)) {
         throw "Journal changed during recovery: $($journal.Path)"
     }
+    if ($journal.ContainsKey('Shared')) {
+        if ($outcome -eq 'RolledBack') {
+            foreach ($parent in $journal.Header.Parents) {
+                if ((Get-JournalDirectoryIdentity -Path $parent.Path) -ceq $parent.Identity -and
+                    (Get-ProjectJournalDirectoryHash -Path $parent.Path) -ceq $parent.Inventory) {
+                    [IO.Directory]::SetLastWriteTimeUtc($parent.Path, [datetime]::new($parent.WriteTime, [DateTimeKind]::Utc))
+                }
+            }
+        }
+        Add-ProjectJournalFinalization -Journal $journal -Outcome $outcome
+        return Complete-ProjectJournal -Journal $journal -Checkpoint $Checkpoint
+    }
     [IO.File]::Delete($journal.Path)
     return $outcome
+}
+
+function Move-JournalObject {
+    param([string]$Source, [string]$Destination, $State)
+
+    if ($State['Type'] -eq 'Directory') { [IO.Directory]::Move($Source, $Destination) }
+    else { [IO.File]::Move($Source, $Destination) }
+}
+
+function Remove-JournalObject {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'The public command approves the complete transaction or recovery before verified cleanup.')]
+    param([string]$Path, $State)
+
+    if ($State['Type'] -eq 'Directory') { [IO.Directory]::Delete($Path, $false) }
+    else { [IO.File]::Delete($Path) }
 }
 
 function Invoke-ConfigurationJournal {

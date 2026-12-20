@@ -508,7 +508,7 @@ function Assert-ConfigurationReceiptState {
 
 function Get-ConfigurationReceiptCatalog {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$ProjectRoot, [switch]$ForExecution)
+    param([Parameter(Mandatory)][string]$ProjectRoot, [switch]$ForExecution, [string[]]$TransactionBackups = @())
 
     $probePath = Get-ConfigurationReceiptPath -ProjectRoot $ProjectRoot -Configuration '__catalog_probe__'
     $directory = Split-Path -Parent $probePath
@@ -521,6 +521,8 @@ function Get-ConfigurationReceiptCatalog {
     $receipts = [Collections.Generic.List[object]]::new()
     $installationIds = [Collections.Generic.HashSet[guid]]::new()
     foreach ($entry in @(Get-ChildItem -LiteralPath $directory -Force | Sort-Object Name)) {
+        if ($entry.Name -cmatch '^\.developer-environment-txn-[0-9a-f]{32}-[0-9]+\.backup$' -and
+            $entry.FullName -in $TransactionBackups) { continue }
         if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $entry.Name -cnotmatch '^(?:id-)?[0-9a-f]{64}\.json$') {
             throw "Unexpected item in receipt directory '$directory': $($entry.Name). Inspect it manually before retrying."
@@ -766,6 +768,22 @@ namespace DeveloperEnvironment {
         private static extern bool GetFileInformationByHandle(
             SafeFileHandle handle, out FileInformation information);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileTime(
+            SafeFileHandle handle, ref long creation, IntPtr access, IntPtr write);
+
+        public static void RestoreLinkCreationTime(string path, long fileTime) {
+            const uint FileWriteAttributes = 0x100;
+            const uint ShareReadWriteDelete = 0x7;
+            const uint OpenExisting = 3;
+            const uint OpenReparsePoint = 0x00200000;
+            using (SafeFileHandle handle = CreateFileW(path, FileWriteAttributes, ShareReadWriteDelete,
+                    IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero)) {
+                if (handle.IsInvalid || !SetFileTime(handle, ref fileTime, IntPtr.Zero, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+        }
+
         public static string Read(string path) {
             const uint FileReadAttributes = 0x80;
             const uint ShareReadWriteDelete = 0x7;
@@ -800,6 +818,16 @@ namespace DeveloperEnvironment {
         return [DeveloperEnvironment.ReceiptFileIdentity]::Read($nativePath)
     }
     catch { throw "Cannot establish receipt object identity at '$Path': $($_.Exception.Message)" }
+}
+
+function Set-ReceiptLinkCreationTime {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'The public command approves recovery before the journal restores a verified link.')]
+    param([string]$Path, [long]$FileTime)
+
+    $nativePath = [IO.Path]::GetFullPath($Path)
+    if ($nativePath.Length -ge 260) { $nativePath = '\\?\' + $nativePath }
+    [DeveloperEnvironment.ReceiptFileIdentity]::RestoreLinkCreationTime($nativePath, $FileTime)
 }
 
 function Get-ConfigurationRootOrigin {
@@ -924,4 +952,5 @@ function Get-OtherWorktreeExcludePattern {
 
 Export-ModuleMember -Function Get-ConfigurationReceiptPath, Read-ConfigurationReceipt, Assert-ConfigurationReceiptState, Get-ConfigurationReceiptCatalog, Get-ReceiptObjectIdentity, Assert-ReceiptOwnershipAvailable, Get-ConfigurationRootOrigin, Add-ConfigurationRootOrigin,
     Get-ReceiptFileName, Get-ReceiptManagedSection, Assert-ReceiptRootMatch, Select-ConfigurationReceiptCandidate,
-    Find-ConfigurationInstallation, ConvertTo-StableReceiptJson, Get-OtherWorktreeExcludePattern
+    Find-ConfigurationInstallation, ConvertTo-StableReceiptJson, Get-OtherWorktreeExcludePattern,
+    Set-ReceiptLinkCreationTime, ConvertTo-ReceiptRelativePath

@@ -94,6 +94,7 @@ function Uninstall-DEConfiguration {
         throw "Project directory does not exist: $ProjectPath"
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
+    Assert-NoPendingProjectJournal -Root $root
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
     $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ForExecution)
     if ($PSBoundParameters.ContainsKey('Configuration') -and [string]::IsNullOrWhiteSpace($Configuration)) {

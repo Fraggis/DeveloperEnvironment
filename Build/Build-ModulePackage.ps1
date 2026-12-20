@@ -57,7 +57,8 @@ foreach ($directory in @('Modules', 'Public')) {
 
 $scriptsDirectory = Join-Path $moduleDirectory 'Scripts'
 $null = New-Item -ItemType Directory -Path $scriptsDirectory
-foreach ($scriptFile in @('InstallerSafety.ps1', 'ConfigurationPresentation.ps1')) {
+foreach ($scriptFile in @('InstallerSafety.ps1', 'ConfigurationPresentation.ps1',
+    'ConfigurationTransactionJournal.ps1', 'ProjectTransactionJournal.ps1')) {
     Copy-Item -LiteralPath (Join-Path $repositoryRoot (Join-Path 'Scripts' $scriptFile)) -Destination $scriptsDirectory
 }
 

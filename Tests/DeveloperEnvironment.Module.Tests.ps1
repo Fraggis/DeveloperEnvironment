@@ -81,6 +81,8 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             'Public\Uninstall-DEConfiguration.ps1'
             'Scripts\InstallerSafety.ps1'
             'Scripts\ConfigurationPresentation.ps1'
+            'Scripts\ConfigurationTransactionJournal.ps1'
+            'Scripts\ProjectTransactionJournal.ps1'
             'Resources\Defaults.json'
             'Docs\CommandReference.md'
             'Docs\ConfigurationManifest.md'
