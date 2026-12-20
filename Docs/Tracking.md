@@ -273,6 +273,16 @@ these are distinct guarantees.
   default/override marker changes and uninstall preserving surrounding
   content. Inject failures during install and uninstall and verify exact
   restoration of files and receipts.
+  - Revisit observed managed-section editing conflict: after removing a
+    duplicate unmanaged prefix from a user instruction file, reinstall
+    reported a modified managed block. Normalizing line endings alone did not
+    reproduce the recorded hash; the original collection payload with the
+    original markers and CRLF did. The precise edit that changed the block
+    remains unknown. Reproduce in-place edits outside the section, editor
+    formatting/line-ending conversion, and actual edits inside the section.
+    Ensure diagnostics distinguish boundary, content, and identity conflicts.
+    Design an explicitly authorized recovery path that preserves unmanaged
+    content and receipt ownership; do not make Force silently ignore hashes.
 - [ ] Stage 5 — Test legacy-to-ID receipt migration failures at each phase,
   preserving UUIDs, explicit ownership and holder registrations.
 - [ ] Stage 6 — Test cross-scope failure before and after registration,
