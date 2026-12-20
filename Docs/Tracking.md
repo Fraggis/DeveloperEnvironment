@@ -12,7 +12,7 @@ Imagine you work on three projects that each have their own VS Code instruction 
 
 That's why a project package can depend on the user-scoped Codex package. The project keeps its own rules. The Codex package adds the instructions for discovering those rules to a shared `~/.codex/AGENTS.md`. If you've already written personal guidance there, it needs to survive installation, updates and removal.
 
-**Where we are now** — The first version works for user-scoped packages. Stage 1 added manifest validation for per-file behaviour without enabling installation. [Stage 2](#why-receipts-come-next) completed read-only receipt discovery and validation.
+**Where we are now** — The first version works for user-scoped packages. Stage 1 added manifest validation for per-file behaviour without enabling installation. [Stage 2](#why-receipts-come-next) completed read-only receipt discovery. Stage 3A adds a tested journal prototype without changing production execution.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -20,7 +20,7 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 - **Active feature** — User-scoped configurations and per-file managed sections
 - **Branch** — `feature/user-scoped-configurations`
-- **Status** — Stage 2 is complete. The related configuration collection was not modified.
+- **Status** — Stage 3A is local and uncommitted; Stage 3B has not started. The related configuration collection was not modified.
 
 **Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
 and kept v2 execution disabled. The sync follow-ups (`921ece6`, `deaf2a7`)
@@ -28,8 +28,8 @@ keep global sync project-only, separate preserved edits from conflicts,
 and report configured worktrees, proposals and outcomes without repeating
 the same files. No synchronization failure boundary changed.
 
-**Stage 2 checkpoint** — The receipt infrastructure reads project v4/v5 and user v1/v2
-receipts and distinguish package IDs, installation UUIDs and filesystem
+**Stage 2 checkpoint (`d771a50`)** — The receipt infrastructure reads project v4/v5 and user v1/v2
+receipts and distinguishes package IDs, installation UUIDs and filesystem
 identities. Stable addresses use the configuration-root identity and package
 ID. Discovery accepts the same configuration root after a move without
 rewriting receipts, but destination roots, dependency locators and link
@@ -43,24 +43,49 @@ reject relevant v2 claims, stable dependency references and duplicate
 v1/v2 installation UUIDs before mutation. Unrelated valid v1 installations
 remain usable. See [receipt compatibility](ReceiptCompatibility.md).
 
-**Verification checkpoints** — Stage 1's affected suites passed 183 tests
-with 4 skips. The sync reporting checkpoint passed 169 with 3 native-link
-skips; focused confirmation and link-state coverage passed 22 with 1
-native-link skip. Stage 2's broad compatibility run covered installation,
-uninstall, dependencies, manifest guards, both sync modes, examples and
-packaging (362 passed, 16 native-link skips). Three example failures from
-stale module definitions passed on a fresh example, dependency and packaging
-rerun (37 passed). The relocation and UUID review's focused receipt and
-user-scope run passed 77 tests with 2 native-link skips. The separate
-installation, uninstall and cross-scope example run passed 110 with 12
-native-link skips. Neither review run failed. AST parsing passed
-for all 31 PowerShell files. PSScriptAnalyzer 1.25.0 reported no errors,
-17 existing warnings and 171 informational findings. `git diff --check`
-passed. No full repository suite was run.
+**Stage 3A checkpoint** — The internal journal handles regular file creation,
+replacement and removal, including receipt writes. Project journals use
+individual worktree Git metadata; user journals use local app data. Verified
+sibling stages and backups allow same-parent renames. The checksummed log
+persists the plan before mutation, makes the commit decision explicit, and
+remains until verified rollback or committed cleanup is complete. See the
+[journal format and recovery contract](TransactionJournal.md).
 
-**Next action** — Stage 3: Destination-local transaction journals and
-interruption recovery. Define the journal format and verify recovery across
-the first interruption checkpoints before enabling migration or v2 execution.
+Preflight rejects destinations that share an original file identity before
+creating transaction state. The journal reader independently rejects the
+same conflict during recovery.
+
+Stage 3A is limited to serialized, local NTFS activity with existing
+destination parents. It preserves ambiguous bootstrap, partial writes and
+externally changed objects. Tests exercise process termination, not arbitrary
+power loss. Directory, link, exclusion and coordinated operations are not
+implemented by this prototype.
+
+**Verification checkpoints** — Stage 2's broad compatibility run passed 362
+tests with 16 native-link skips; the latest focused receipt/user-scope review
+passed 77 with 2 skips and the separate installation/uninstall/examples run
+passed 110 with 12 skips.
+
+Stage 3A's focused ConfigurationTransactionJournal suite passed **32 tests,
+0 failed, 0 skipped** on Windows with PowerShell 7.7.1 and Pester 6.2.0.
+Fresh child processes verify rollback, committed cleanup, interruption during
+recovery, refusal to touch ambiguous objects and linked-worktree isolation.
+The hard-link regression verifies rejection without creating a journal or
+temporary files, and a separate test verifies rejection of duplicate original
+identities in a persisted journal.
+AST parsing passed for all 34 PowerShell files. PSScriptAnalyzer 1.25.0
+reported 0 errors, 17 existing warnings, one test-harness unused-parameter
+false positive (Fault is read by the checkpoint), and 171 informational
+findings. Git whitespace checks passed, including the new files. No shared
+helpers or production entry points changed, so existing and full suites
+were not rerun.
+
+**Next action** — Review Stage 3A, then use Stage 3B to integrate the journal
+at existing execution boundaries. Start with a production planner's complete
+operation set and make recovery precede overlapping writes. Retain semantic
+receipt validation, existing public behavior and current sync failure
+boundaries. Do not mix journaled and legacy mutations in one transaction
+claimed to be recoverable.
 
 ## How does it work today?
 
@@ -81,7 +106,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | --- | --- | --- |
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
-| 3 | Next | Destination-local transaction journals and interruption recovery |
+| 3 | 3A local; 3B next | Destination-local transaction journals and interruption recovery |
 | 4 | Planned | Project merge planning, installation, update and uninstall |
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |
@@ -197,7 +222,8 @@ Use the existing failure-injection/checkpoint conventions where practical.
 Test ordinary handled exceptions and simulated process interruption/recovery;
 these are distinct guarantees.
 
-- [ ] Stage 3 — Test interruption during journal creation, partial staging,
+- [ ] Stage 3B — Integrate complete production transactions and test
+  interruption during journal creation, partial staging,
   original-to-backup moves, replacement creation, receipt replacement,
   commit-decision writes and cleanup. Repeat recovery to establish idempotence.
   Verify original bytes and identities after rollback, intended state after
