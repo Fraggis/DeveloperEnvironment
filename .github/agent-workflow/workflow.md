@@ -21,6 +21,9 @@ workflow supplements those instructions; it does not lower verification quality.
 - Select focused tests, relevant builds, parsing, static analysis and diff checks
   according to the project's incremental policy. Include broader checks when
   shared infrastructure changes or a review/release checkpoint requires them.
+- For focused Pester verification, assign explicit test files to
+  [Invoke-PesterVerification.ps1](../../Build/Invoke-PesterVerification.ps1).
+  Keep the existing CI and release procedures for those checkpoints.
 - Delegate the entire selected verification set to one Tester before running
   any verification command. Include prerequisite discovery, tool/OS version
   checks, launch probes, sandbox and exit-code diagnostics, and diff checks as
@@ -35,7 +38,8 @@ workflow supplements those instructions; it does not lower verification quality.
   verification processes on the same worktree/build directory.
 - Reuse evidence only when the command, options, environment and relevant
   inputs remain unchanged. After edits, invalidate affected checks and plan
-  the minimum sufficient rerun. If validity is uncertain, rerun.
+  the minimum sufficient rerun. If validity is uncertain, explicitly assign
+  a new check; the Tester never reruns a check automatically.
 - Wait for the report. Resolve implementation defects yourself; update the
   plan and delegate affected reruns. Never substitute unverified or blocked
   checks for required verification. Stop and report unavailable delegation

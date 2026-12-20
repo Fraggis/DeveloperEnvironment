@@ -19,7 +19,8 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 ## Current checkpoint
 
 - **Active feature** — User-scoped configurations and per-file managed sections
-- **Branch** — `feature/user-scoped-configurations`
+- **Branch** — `feature/multi-agent-verification` at `512b339`, with local
+  launcher and workflow changes. Production Stage 3B remains on hold.
 - **Status** — Stage 3A is committed as `5ba57b1`, including the journal
   preflight and hard-link regression. Stage 3B preparation is committed as
   `3192258`. Stage 3B project-only install/update integration is implemented
@@ -177,25 +178,45 @@ establish whether the runtime's available capabilities changed between
 turns. Do not treat successful continuation as proof of unattended
 reliability. No additional run of the unchanged execution suite is needed.
 
-The next workflow improvement is a deterministic project-owned focused
-Pester launcher. Currently the Tester constructs a long inline command,
-requests approval for execution and extracts summary lines from the log.
-Replace this repeated model work with a narrow script accepting explicit
-test paths, enforcing the required PowerShell and Pester versions, running
-sequentially, retaining a detailed log outside the working tree, and
-returning structured counts, skip reasons, failure details, duration and
-a reliable exit status. Distinguish blocked or incomplete execution from
-success, including zero discovered tests. Keep approval handling in the
-client adapter; do not broaden permissions or silently bypass the sandbox.
-Validate the launcher using small isolated fixtures before reusing it for
-production verification. The existing incremental verification policy
-remains authoritative.
+The [focused Pester launcher](../Build/Invoke-PesterVerification.ps1) is
+implemented locally. It takes explicit test files, runs Pester sequentially
+in a fresh PowerShell process, and returns JSON built from the Pester result.
+Detailed logs remain in the system temporary directory outside the checkout.
+The JSON accounts for each selected file and groups identical skip reasons
+with their counts. An empty selected file blocks a pass even when another
+file passes. The Tester uses the
+[canonical invocation](Development.md#run-tests), consumes the JSON and reads
+log excerpts only when needed.
+Approvals remain with the client, and the incremental verification policy is
+unchanged. No CI, release or production execution code changed.
 
-Next, complete the outstanding production review concerns above. Reuse valid
-existing evidence for unchanged inputs. Capture actual test counts, skip
-reasons, failure details and tool versions, not full successful logs. Record
-results here and retain the established focused verification policy. Do not
-start later roadmap stages.
+The delegated Tester verified the launcher with
+[reusable isolated fixtures](../Build/Tests/Test-PesterVerification.ps1).
+All 11 scenarios matched expectations under PowerShell 7.7.1 using the
+canonical argument-array invocation. The original fixture pass established
+Pester 6.2.0 on this host.
+Counts below are passed/failed/skipped/not run:
+
+| Fixture | Outcome (exit) | Counts | Evidence |
+| --- | --- | --- | --- |
+| Single selected file | Passed (0) | 1/0/0/0 | Exact exit propagated |
+| Two selected files with spaces and brackets | Passed (0) | 1/0/3/0 | The repeated runtime reason has count 2; the unspecified reason has count 1 |
+| Passing file plus empty file | Blocked (3) | 1/0/0/0 | Both files reported; empty file identified |
+| Assertion failure | Failed (1) | 0/1/0/0 | Test identity, fixture source location, assertion message and stack |
+| Discovery throw | Execution error (2) | 0/0/0/0 | Discovery error and fixture source |
+| BeforeAll throw | Execution error (2) | 0/1/0/0 | Setup error and fixture source |
+| Empty selection | Blocked (3) | 0/0/0/0 | Rejected before launch; no log needed |
+| Selected file without tests | Blocked (3) | 0/0/0/0 | Zero executed tests; external log retained |
+| All tests statically skipped | Blocked (3) | 0/0/1/0 | Pester supplied no reason for the static skip |
+| Worker exits 0 before reporting | Execution error (2) | Unavailable | No structured worker result; cannot pass |
+| Worker exits 17 before reporting | Execution error (17) | Unavailable | No structured worker result; nonzero exit preserved |
+
+Both scripts parsed without errors, and PSScriptAnalyzer 1.25.0 reported
+no findings. The sandbox could not launch the user PowerShell alias, so
+the Tester used the existing narrow outside-sandbox approval procedure.
+No production tests ran. Review the launcher and workflow before adopting
+them for production verification; leave Stage 3B review and integration
+untouched at this checkpoint.
 
 The smoke test and real Pester run establish correct model routing,
 delegated execution, approval handling on successful continuation and

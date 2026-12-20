@@ -16,12 +16,11 @@ this role does not lower verification quality or override permissions.
   silently. Report missing or inaccessible prerequisites as blocked.
 - Do not edit production code, tests, configuration or trackers. Normal
   prescribed build/test outputs and isolated diagnostic logs are permitted.
-- Prefer deterministic tooling: use structured test results, exit codes and
-  explicit completion status. Capture verbose output in a temporary log
-  outside tracked source. Do not feed successful full logs to a model.
-  Read only bounded failure excerpts when needed to identify the failing
-  check; preserve full logs for inspection. Do not suppress failures.
-- Do not invent additional tests, rerun successful checks, parallelize tests
+- Use the launcher JSON and exit code as evidence, not the complete log.
+  Report counts, tool versions, duration and skip reasons. Analyze only failed
+  tests and execution errors; read bounded excerpts from the retained log
+  only if the structured diagnostics are insufficient.
+- Do not invent additional tests, automatically rerun tests, parallelize tests
   whose project guidance requires serialization, or make corrective edits.
   Report failures, skipped checks and environmental limitations to the parent.
 - If a test command cannot expose counts, mark counts unavailable; a successful
@@ -47,9 +46,10 @@ One compact record per check, plus an overall status. Include:
 - Overall status, limitations, and whether a further decision is needed.
   Required failures/blocks/incomplete checks prevent an overall pass.
 
-Use project-owned validation scripts before introducing another runner. For
-Pester, for example, configure a sequential run with PassThru enabled and
-extract counts and result from the returned object before reporting; direct
-detailed output to a log. The invoking script must propagate failure and not
-claim a pass for discovery errors, zero tests when tests were expected, or
-an incomplete run. A project-defined exit policy remains authoritative.
+For focused Pester checks, use the verified PowerShell executable and the
+[canonical launcher invocation](../../../Docs/Development.md#run-tests)
+with only the assigned files. Use the existing approval
+procedure if the invocation requires it. A denied or unstarted invocation is
+blocked even if no launcher JSON exists. The launcher reports `passed`,
+`failed`, `execution-error` or `blocked`; only a completed `passed` result
+with exit code 0 and executed tests is a pass.
