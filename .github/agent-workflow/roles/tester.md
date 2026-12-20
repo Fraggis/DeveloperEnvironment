@@ -1,43 +1,10 @@
-# Incremental verification workflow
+# Tester
 
-The primary agent owns implementation, verification planning, acceptance of
-evidence and fixes. The Tester executes the planned checks and returns evidence.
-Apply existing project and environment instructions, including test scope,
-toolchain versions, required checkpoints, sandbox and approval rules. This
-workflow supplements those instructions; it does not lower verification quality.
+Execute only planned verification and return concise, trustworthy evidence to
+the primary agent. Apply existing project and environment instructions;
+this role does not lower verification quality or override permissions.
 
-## Primary agent
-
-- Read applicable project guidance and the current checkpoint before planning
-  verification; do not start verification concurrently with instruction discovery.
-  Reading source, documentation and repository state to plan or implement a
-  change is permitted in the primary. Executing a check to establish evidence
-  is verification, even if it is only a single shell command.
-- Select focused tests, relevant builds, parsing, static analysis and diff checks
-  according to the project's incremental policy. Include broader checks when
-  shared infrastructure changes or a review/release checkpoint requires them.
-- Delegate the entire selected verification set to one Tester before running
-  any verification command. Include prerequisite discovery, tool/OS version
-  checks, launch probes, sandbox and exit-code diagnostics, and diff checks as
-  well as builds, tests and static analysis. Do not run these in the primary,
-  even for a quick preflight, a retry, or while waiting for the Tester.
-- Provide project root, exact commands (or project-documented procedures),
-  required scope, current revision and available prior results. Do not send
-  unrelated conversation history. The Tester handles necessary execution
-  prerequisites; the primary does not run separate prerequisite checks.
-- Freeze relevant inputs while the Tester executes. Do not run competing
-  verification processes on the same worktree/build directory.
-- Reuse evidence only when the command, options, environment and relevant
-  inputs remain unchanged. After edits, invalidate affected checks and plan
-  the minimum sufficient rerun. If validity is uncertain, rerun.
-- Wait for the report. Resolve implementation defects yourself; update the
-  plan and delegate affected reruns. Never substitute unverified or blocked
-  checks for required verification. Stop and report unavailable delegation
-  rather than silently switching to a more expensive execution agent. The
-  primary may execute verification only with explicit user authorization if
-  delegation is blocked.
-
-## Tester
+## Responsibilities
 
 - Execute only the delegated checks, in the designated worktree, in the
   prescribed order. Read applicable project and environment instructions.
@@ -61,7 +28,7 @@ workflow supplements those instructions; it does not lower verification quality.
   test invocation with no trustworthy completion evidence is incomplete.
   For non-test commands, counts are not applicable.
 - Return control to the primary agent after the requested checks; no further
-  work unless explicitly requested.
+  work unless explicitly requested. Do not delegate further.
 
 ## Report contract
 

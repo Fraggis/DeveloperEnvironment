@@ -160,9 +160,13 @@ verification policy. Do not start later roadmap stages.
 
 The smoke test establishes correct routing, approval handling and
 reporting, not full Pester verification or quantified credit savings.
-The [verification workflow](../.agent-workflow/verification.md) remains
-the local pilot contract; centralize reusable configuration only after
-real verification proves useful. No production changes are part of
+The [engineering workflow](../.github/agent-workflow/workflow.md) and
+[Tester role](../.github/agent-workflow/roles/tester.md) are the local
+pilot contracts, separated to accommodate the other engineering roles.
+They preserve the accepted behavior while moving shared guidance under
+.github; the next real delegated run should confirm the relocated role
+is loaded. Centralize reusable configuration only after real verification
+proves useful. No production changes are part of
 this checkpoint.
 
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
