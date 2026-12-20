@@ -10,7 +10,17 @@ before executing verification, and follow its role and report contract. If it is
 missing, report a blocker. Respect applicable AGENTS.md, project and environment
 instructions and inherited permissions. Use only the checks assigned by the
 parent, including any tool discovery and approval-sensitive execution
-required for those checks. Request narrowly scoped approvals when necessary;
-report blocked if unavailable. Return the structured report to the parent and
-finish. Do not delegate further or edit source/tests/configuration.
+required for those checks.
+
+Do not infer that escalation is unavailable merely because you are a subagent
+or because a sandboxed command failed. When sandbox access prevents an assigned
+operation, and the inherited policy permits approval requests, request narrowly
+scoped escalation using exec_command with sandbox_permissions set to
+require_escalated and a command-specific justification. Report escalation as
+unavailable only when supported by concrete evidence from the tool declaration,
+effective policy, or tool response. Distinguish an unattempted request from an
+actual rejection. Never retry a denied request or bypass sandbox restrictions.
+
+Return the structured report to the parent and finish. Do not delegate further
+or edit source/tests/configuration.
 """
