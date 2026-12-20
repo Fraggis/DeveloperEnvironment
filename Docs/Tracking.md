@@ -109,10 +109,19 @@ files; PSScriptAnalyzer 1.25.0 reported no errors, 18 existing warnings
 and 176 informational findings. Git whitespace checks passed. No full
 repository suite was run.
 
-**Next action** — Development is temporarily paused while the separate
-Multi-Agent Engineering Workflow initiative establishes an economical
-Tester subagent workflow. Use this outstanding Stage 3B review and
-verification as its first meaningful application:
+The complete corrected ConfigurationExecution.Tests.ps1 suite was subsequently
+reported as run once, sequentially in a fresh PowerShell 7.7.1 process with
+Pester 6.2.0: 77 passed, 0 failed, 8 skipped in 4 min 49.1 s. All skips
+were symbolic-link tests for which Windows reported that creating symbolic
+links required administrator privileges. Detailed log basename:
+ConfigurationExecution-Stage3B.log (local log, not independently inspected).
+No other suites or source/test/configuration changes were reported. These
+counts replace the earlier execution-suite result for the corrected code;
+do not add overlapping focused rerun counts.
+
+**Next action** — Continue the outstanding Stage 3B production integration
+review on the multi-agent verification workstream. The corrected execution
+suite has been run; reuse its evidence for unchanged relevant inputs.
 
 - Review production preflight: it creates transaction infrastructure
   before completing duplicate-identity and overlapping-path validation.
@@ -120,9 +129,8 @@ verification as its first meaningful application:
   execution tests were redirected to legacy execution.
 - Investigate whether temporarily replacing receipts with unchanged Git
   exclude claims needs additional shared pending-state protection.
-- Rerun the complete corrected execution suite in a fresh PowerShell
-  process. The eight previously failing cases passed targeted reruns,
-  but the complete corrected suite has not been run.
+- Complete corrected execution-suite rerun: reported 77 passed, 0 failed,
+  8 symbolic-link skips. No repeat is required solely for a session handoff.
 
 ### Delegated verification workflow checkpoint
 
@@ -149,25 +157,31 @@ prompt, the user inspected the local session records and confirmed:
   execution delegation.
 
 Do not repeat the synthetic acceptance test unless the relevant agent
-configuration or execution environment changes. The next meaningful
-application is the outstanding Stage 3B review and verification listed
-above. Delegate the required complete corrected execution suite once
-in a fresh PowerShell process, as appropriate to the review checkpoint;
-reuse valid existing evidence for unchanged inputs. Capture actual test
-counts, skip reasons, failure details and tool versions, not full
-successful logs. Record results here and retain the established focused
-verification policy. Do not start later roadmap stages.
+configuration or execution environment changes. The subsequent real
+verification request automatically selected the custom Tester with GPT-6 Luna
+and low reasoning. Initially it performed discovery but did not attempt the
+known executable launch or outside-sandbox approval; no tests ran. After a
+targeted continuation request, the complete corrected execution suite was
+reported to have run once, with the results above. Actual command attribution
+and approval handling for the successful continuation remain to be checked
+against the local session records; no additional test run is needed for that.
 
-The smoke test establishes correct routing, approval handling and
-reporting, not full Pester verification or quantified credit savings.
+Next, complete the outstanding production review concerns above. Reuse valid
+existing evidence for unchanged inputs. Capture actual test counts, skip
+reasons, failure details and tool versions, not full successful logs. Record
+results here and retain the established focused verification policy. Do not
+start later roadmap stages.
+
+The smoke test establishes correct routing, approval handling and reporting.
+A real Pester result is now available; attribution of the successful run
+and quantified credit savings remain unverified.
 The [engineering workflow](../.github/agent-workflow/workflow.md) and
 [Tester role](../.github/agent-workflow/roles/tester.md) are the local
 pilot contracts, separated to accommodate the other engineering roles.
 They preserve the accepted behavior while moving shared guidance under
-.github; the next real delegated run should confirm the relocated role
-is loaded. Centralize reusable configuration only after real verification
-proves useful. No production changes are part of
-this checkpoint.
+.github; the real verification request confirmed discovery of the relocated
+Tester role. Centralize reusable configuration only after real verification
+proves useful. No production changes are part of this checkpoint.
 
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
 before converting uninstall, synchronization or user-local execution.
