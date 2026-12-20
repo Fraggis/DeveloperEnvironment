@@ -372,6 +372,69 @@ The prerequisite conflict detection and diagnostics remain part of Stage 4.
 The supported repair workflow is a future improvement, not a prerequisite
 for completing the current feature.
 
+### Revisit user-scoped receipt and transaction locations
+
+Project receipts live in the project's Git metadata, close to the files
+they manage. User packages currently install relative to the user profile,
+but their receipts live under `%LOCALAPPDATA%/DeveloperEnvironment/Receipts/`.
+When investigating a managed file such as `~/.codex/AGENTS.md`, it would
+be easier to discover the corresponding ownership and recovery records
+near that file rather than knowing a separate application-data location.
+Consider whether we can apply the same destination-root principle more
+consistently to user installations.
+
+Compare three layouts (illustrative, not supported syntax):
+
+- Current application-data location: a predictable, machine-local home
+  for receipt discovery across all user packages, independent of the
+  applications or directories they configure.
+- User-profile-root location, such as `~/.developerenvironment/receipts/`:
+  one metadata area rooted at the user installation destination, analogous
+  to project metadata, while supporting packages spanning several folders.
+- Destination-adjacent location, such as
+  `~/.codex/.developerenvironment/receipts/`: the ownership record is
+  easy to find alongside the managed file or application's configuration.
+
+Destination-adjacent storage is particularly attractive for a package
+that manages one directory. But a package may manage several unrelated
+directories and file entries, with one installation identity and shared
+dependency holders. Splitting its authoritative receipt by file or folder
+would introduce additional coordination and discovery problems. Choosing
+one destination arbitrarily would make renames or changed mappings
+difficult and other destinations less discoverable. An application might
+also remove, reset, synchronize or otherwise manage its configuration
+directory, inadvertently affecting ownership or recovery records. Check
+whether profile-root or adjacent storage is subject to roaming, backup,
+version control, or filesystem redirection; machine-specific identities
+must not be treated as valid on another machine just because metadata
+was copied there.
+
+Application-data storage avoids some of these issues, but is less
+discoverable from the managed destination. It should not become a global
+registry of project installations. Regardless of layout, provide supported
+inspection and conflict diagnostics that identify the exact receipt and
+transaction location, without requiring the user to know the internal
+directory layout or edit state manually.
+
+- [ ] Compare the layouts using single-directory and multi-directory user
+  packages, multiple holders, renamed or removed mappings, and explicit
+  user installations. Prefer discoverable, predictable placement while
+  retaining one authoritative installation identity and receipt.
+- [ ] Evaluate destination cleanup, directory moves, permissions,
+  profile synchronization, and filesystem boundaries. Keep ownership and
+  durable recovery evidence safe, and avoid requiring unrelated applications
+  to tolerate DeveloperEnvironment metadata.
+- [ ] If relocating existing metadata, integrate the change with the
+  receipt migration and cross-scope transaction protocols. Preserve UUIDs,
+  holder relationships and ownership; validate old and new locations,
+  reject ambiguous duplicates, and cover interrupted relocation and
+  recovery. Do not introduce a central project registry merely to find
+  relocated user receipts.
+
+Review this refinement alongside Stage 5 receipt migration and Stage 6
+cross-scope recovery design. No location change has been approved, and
+the evaluation need not block the current implementation.
+
 ### Reconcile installed configurations when their manifests change
 
 Imagine adding a new instruction file to a shared configuration used by four
