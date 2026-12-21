@@ -25,7 +25,7 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 - **Status** — Stage 3A is committed as `5ba57b1`, including the journal
   preflight and hard-link regression. Stage 3B preparation is committed as
   `3192258`. Stage 3B project-only install/update integration is implemented
-  and reviewed. Stage 3B is complete, including rollback precheck and native
+  and reviewed. Stage 3B is complete (`447170a`), including rollback precheck and native
   symbolic-link verification.
   The related configuration collection was not modified.
 
@@ -217,7 +217,38 @@ symbolic link and receipt passed in 13.39 s. The targeted run took 22.3 s:
 2 passed, 0 failed, 0 skipped, and 27 intentionally not run. This closes the
 native-link gap; it was not a repeat of the complete packaged v2 or repository suite.
 
-**Next action** — Implement
+**Post-3B installation reporting (local)** — Project and user installations
+share a proposed file tree and a file-count summary. Mixed installs show
+Project and User branches. User file actions come from the same validated
+plan used for execution; receipt and holder writes do not affect counts.
+Routine legacy rollback details are verbose; recovery warnings and failures
+remain visible. This does not change receipt formats or transaction ownership.
+
+The configured Tester used PowerShell 7.7.1 and Pester 6.2.0. The execution
+suite passed 80 (8 link skips), the packaged project journal suite passed 28
+(2 link skips), and the user-scope suite passed 12 with no skips or failures.
+The link skips were due to Windows symbolic-link creation privileges; the
+earlier Stage 3B native-link evidence remains recorded above. After naming and
+test-encoding adjustments, all 12 user-scope tests passed again and the focused
+project confirmation test passed (29 intentionally not run). No full
+repository suite was run.
+All five changed PowerShell files parsed successfully. PSScriptAnalyzer
+1.25.0 reported no errors. Remaining warnings concern existing user-scope
+helpers, the test fixture's `$profile` variable, and Unicode encoding in
+the existing presentation script. An isolated mixed installation showed one
+new project copy and one unchanged user merge: Installed 1, Unchanged 1,
+Managed 2, Unmanaged 0.
+
+The reporting review restored planned project-dependency file deletions to
+the proposed tree as `Remove`, with a nonzero `Removed` count separate from
+remaining managed files. Ownership-only releases remain verbose.
+The focused dependency suite passed 18/18 with no skips on PowerShell 7.7.1
+and Pester 6.2.0. It verified the non-mutating removal preview, completed
+counts and preservation of shared files. Both edited PowerShell files parsed;
+PSScriptAnalyzer 1.25.0 reported only existing informational positioning
+findings in the dependency tests. No unrelated suites were rerun.
+
+**Next action** — Review the reporting change, then implement
 [deterministic PowerShell static verification](#deterministic-powershell-static-verification)
 before beginning Stage 4.
 
@@ -488,6 +519,12 @@ these are distinct guarantees.
   release and final dependency removal. Verify recovery starting from either
   participant and that other committed holders survive. Test unavailable
   coordinator/participant handling and user-to-user dependency chains.
+  Include validated user-dependency release effects in install previews and
+  completed summaries. The legacy release currently resolves final holders,
+  follows nested releases and decides whether to delete a file or retain it
+  without its managed section after project execution; no install preflight
+  plan exists for these effects. Reuse the coordinated release plan rather
+  than predicting them independently in the report.
 
 ### Independent global synchronization (Stage 7)
 

@@ -1,30 +1,97 @@
 function Write-InstallConfigurationSummary {
-    param($Plan, [bool]$Planned)
+    param([object[]]$Entries, [bool]$Planned)
 
-    $installed = @($Plan.Entries | Where-Object Action -in @('CreateCopy', 'CreateSymbolicLink')).Count
-    $updated = @($Plan.Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')).Count
-    $adopted = @($Plan.Entries | Where-Object Action -eq 'AdoptCopy').Count
-    $unchanged = @($Plan.Entries | Where-Object Action -eq 'Unchanged').Count
-    $unmanaged = @($Plan.Entries | Where-Object {
+    $installed = @($Entries | Where-Object Action -in @('CreateCopy', 'CreateSymbolicLink')).Count
+    $updated = @($Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')).Count
+    $adopted = @($Entries | Where-Object Action -eq 'AdoptCopy').Count
+    $unchanged = @($Entries | Where-Object Action -eq 'Unchanged').Count
+    $unmanaged = @($Entries | Where-Object {
             $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and @($_.SharedClaims).Count -eq 0
         }).Count
-    $managed = $Plan.Entries.Count - $unmanaged
+    $removed = @($Entries | Where-Object Action -eq 'Remove').Count
+    $managed = $Entries.Count - $unmanaged - $removed
     $heading = if ($Planned) { 'Summary (planned; not executed):' } else { 'Summary:' }
     Write-Information -MessageData $heading
-    Write-ConfigurationTreeRow -Rows @(
+    $rows = @(
         @{ Label = 'Installed'; Value = $installed }
         @{ Label = 'Updated'; Value = $updated }
         @{ Label = 'Adopted'; Value = $adopted }
         @{ Label = 'Unchanged'; Value = $unchanged }
+        if ($removed) { @{ Label = 'Removed'; Value = $removed } }
         @{ Label = 'Managed'; Value = $managed }
         @{ Label = 'Unmanaged'; Value = $unmanaged }
     )
-    if (@($Plan.Entries | Where-Object {
+    Write-ConfigurationTreeRow -Rows $rows
+    if (@($Entries | Where-Object {
                 $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and
                 @($_.SharedClaims).Count -eq 0 -and $_.InstallMode -eq 'Copy'
             }).Count -gt 0) {
         Write-Information -MessageData 'Use -Force to adopt identical existing files.'
     }
+}
+
+function Get-InstallReportEntry {
+    param($Plan, $UserPlan)
+
+    foreach ($scope in @('Project', 'User')) {
+        $scopePlan = if ($scope -eq 'Project') { $Plan } else { $UserPlan }
+        if (-not $scopePlan) { continue }
+        $root = if ($scope -eq 'Project') { $scopePlan.ProjectRoot } else { $scopePlan.Root }
+        foreach ($entry in $scopePlan.Entries) {
+            [pscustomobject]@{
+                Action = $entry.Action; InstallMode = $entry.InstallMode; ReceiptOwned = $entry.ReceiptOwned
+                SharedClaims = $entry.SharedClaims; SourcePath = $entry.SourcePath
+                DestinationPath = $entry.DestinationPath; Root = $root; Scope = $scope
+            }
+        }
+    }
+    if ($Plan) {
+        foreach ($release in $Plan.DependencyReleases | Where-Object RemoveDestination) {
+            [pscustomobject]@{
+                Action = 'Remove'; InstallMode = $release.Entry.Type; ReceiptOwned = $true
+                SharedClaims = @(); SourcePath = $null; DestinationPath = $release.DestinationPath
+                Root = $Plan.ProjectRoot; Scope = 'Project'
+            }
+        }
+    }
+}
+
+function Write-InstallConfigurationFileTree {
+    param([object[]]$Entries)
+
+    $scopes = @($Entries | Group-Object Scope)
+    $files = @(
+        foreach ($entry in $Entries) {
+            $status = switch ($entry.Action) {
+                { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
+                { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink') } { 'Update' }
+                'AdoptCopy' { 'Adopt' }
+                'Unchanged' { 'Unchanged' }
+                'Remove' { 'Remove' }
+                default { throw "Unknown configuration action: $($entry.Action)" }
+            }
+            $mode = $entry.InstallMode
+            if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
+                @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
+            if (@($entry.SharedClaims).Count -gt 0) {
+                Write-Verbose "Shared ownership: $($entry.DestinationPath)"
+            }
+            $relative = [IO.Path]::GetRelativePath($entry.Root, $entry.DestinationPath)
+            $directory = [IO.Path]::GetDirectoryName($relative)
+            if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
+            [pscustomobject]@{
+                Scope = $entry.Scope
+                Directory = $directory
+                Text      = "${status} [${mode}]: $([IO.Path]::GetFileName($relative))"
+            }
+            if ($entry.SourcePath) {
+                Write-Verbose "Proposed ${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
+            }
+            else { Write-Verbose "Proposed ${status} [${mode}]: $($entry.DestinationPath)" }
+        }
+    )
+    Write-Information -MessageData 'Files (proposed):'
+    Write-ConfigurationFileTree -Files $files -GroupByScope:($scopes.Count -gt 1)
 }
 
 function Install-DEConfiguration {
@@ -104,14 +171,19 @@ function Install-DEConfiguration {
         Write-ConfigurationTreeRow -Rows @(
             @{ Label = 'Configuration'; Value = $resolvedManifest.Name }
             @{ Label = 'Destination root'; Value = $env:USERPROFILE }
-            @{ Label = 'Receipt root'; Value = (Join-Path $env:LOCALAPPDATA 'DeveloperEnvironment\Receipts') }
         )
+        $userPlan = Get-UserConfigurationInstallPlan -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot -ExplicitInstall
+        $reportEntries = @(Get-InstallReportEntry -UserPlan $userPlan)
+        Write-InstallConfigurationFileTree -Entries $reportEntries
+        Write-Verbose 'Automatic interruption recovery is unavailable for this installation. User-scope writes use legacy rollback.'
         if ($WhatIfPreference -or -not $PSCmdlet.ShouldProcess($env:USERPROFILE, "Install user configuration $Configuration")) {
+            Write-InstallConfigurationSummary -Entries $reportEntries -Planned $true
             return
         }
         Invoke-UserConfigurationInstall -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot `
-            -ExplicitInstall -Confirm:$false
+            -PreparedPlan $userPlan -Confirm:$false
         Write-Information -MessageData "User-scoped configuration '$Configuration' installed successfully."
+        Write-InstallConfigurationSummary -Entries $reportEntries -Planned $false
         return
     }
     if (-not $PSBoundParameters.ContainsKey('ProjectPath') -or [string]::IsNullOrWhiteSpace($ProjectPath)) {
@@ -149,6 +221,11 @@ function Install-DEConfiguration {
     $registrationAlreadyExisted = Test-UserConfigurationDependencyRegistration `
         -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey
 
+    $userPlan = if ($plan.UserScopeDependencies.Count -gt 0) {
+        Get-UserConfigurationInstallPlan -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot -DependentInstallations @($ownerKey)
+    }
+    $reportEntries = @(Get-InstallReportEntry -Plan $plan -UserPlan $userPlan)
+
     Write-Information -MessageData 'Configuration installation:'
     $configurationRootName = Split-Path -Leaf $plan.ConfigurationRoot
     if ([string]::IsNullOrEmpty($configurationRootName)) { $configurationRootName = $plan.ConfigurationRoot }
@@ -174,45 +251,10 @@ function Install-DEConfiguration {
         Write-Information -MessageData 'Directories (proposed):'
         Write-ConfigurationTreeRow -Rows $directoryRows
     }
-    $files = @(
-        foreach ($entry in $plan.Entries) {
-            $status = switch ($entry.Action) {
-                { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
-                { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink') } { 'Update' }
-                'AdoptCopy' { 'Adopt' }
-                'Unchanged' { 'Unchanged' }
-                default { throw "Unknown configuration action: $($entry.Action)" }
-            }
-            $mode = $entry.InstallMode
-            if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
-                @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
-            elseif ($entry.Action -eq 'Unchanged' -and @($entry.SharedClaims).Count -gt 0) { $mode += ', shared' }
-            $relative = [IO.Path]::GetRelativePath($plan.ProjectRoot, $entry.DestinationPath)
-            $directory = [IO.Path]::GetDirectoryName($relative)
-            if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
-            [pscustomobject]@{
-                Directory = $directory
-                Text      = "${status} [${mode}]: $([IO.Path]::GetFileName($relative))"
-            }
-            Write-Verbose "Proposed ${status} [${mode}]: $($entry.SourcePath) -> $($entry.DestinationPath)"
-        }
-    )
-    Write-Information -MessageData 'Files (proposed):'
-    Write-ConfigurationFileTree -Files $files
-    $releaseRows = @(
-        foreach ($release in $plan.DependencyReleases) {
-            if ($release.RemoveDestination) {
-                @{ Text = "Release dependency claim and remove final file: $($release.Entry.Destination)" }
-            }
-            else {
-                $owners = @($release.RemainingClaims.Configuration | Sort-Object -Unique) -join ', '
-                @{ Text = "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))" }
-            }
-        }
-    )
-    if ($releaseRows.Count -gt 0) {
-        Write-Information -MessageData 'Dependency releases (proposed):'
-        Write-ConfigurationTreeRow -Rows $releaseRows
+    Write-InstallConfigurationFileTree -Entries $reportEntries
+    foreach ($release in $plan.DependencyReleases | Where-Object { -not $_.RemoveDestination }) {
+        $owners = @($release.RemainingClaims.Configuration | Sort-Object -Unique) -join ', '
+        Write-Verbose "Release dependency claim; preserve file required by: $owners ($($release.Entry.Destination))"
     }
     if ($plan.ExclusionOutcomes.Count -gt 0) {
         $exclusionCounts = @{
@@ -243,11 +285,11 @@ function Install-DEConfiguration {
         $originChanged = $plan.Receipt.ConfigurationRoot.Identity -cne $origin.identity -or
         $plan.Receipt.ConfigurationRoot.Path -cne $origin.path
         if ($originChanged) {
-            Write-Information -MessageData "Receipt (proposed): record configuration root $($origin.path)"
+            Write-Verbose "Receipt (proposed): record configuration root $($origin.path)"
         }
     }
     if ($plan.ExcludeClaimsChanged -and -not $plan.ExcludeChanged) {
-        Write-Information -MessageData 'Receipt (proposed): update managed Git exclusion claims.'
+        Write-Verbose 'Receipt (proposed): update managed Git exclusion claims.'
     }
     $hasChanges = @($plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
     $plan.DependencyReleases.Count -gt 0 -or $plan.ExcludeChanged -or $plan.ExcludeClaimsChanged -or
@@ -255,19 +297,19 @@ function Install-DEConfiguration {
     ($registrationAlreadyExisted -and $plan.UserScopeDependencies.Count -eq 0)
     if (-not $hasChanges) {
         Assert-TransactionIgnored $plan
-        Write-InstallConfigurationSummary -Plan $plan -Planned ([bool]$WhatIfPreference)
+        Write-InstallConfigurationSummary -Entries $reportEntries -Planned ([bool]$WhatIfPreference)
         return
     }
     if ($WhatIfPreference -or
         -not $PSCmdlet.ShouldProcess($plan.ProjectRoot, "Install configuration $($plan.Configuration)")) {
-        Write-InstallConfigurationSummary -Plan $plan -Planned $true
+        Write-InstallConfigurationSummary -Entries $reportEntries -Planned $true
         return
     }
 
     if ($plan.UserScopeDependencies.Count -gt 0) {
-        Write-Information -MessageData 'Using legacy installation rollback: project-to-user dependency changes are not durably journaled.'
+        Write-Verbose 'Automatic interruption recovery is unavailable for this installation. This installation changes project-to-user dependency registrations.'
         Invoke-UserConfigurationInstall -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot `
-            -DependentInstallations @($ownerKey) -Confirm:$false
+            -PreparedPlan $userPlan -Confirm:$false
         try { Invoke-ConfigurationTransaction -Plan $plan }
         catch {
             if (-not $registrationAlreadyExisted) {
@@ -280,7 +322,7 @@ function Install-DEConfiguration {
     elseif ($registrationAlreadyExisted -or -not (Test-ProjectInstallationJournalCapability -Plan $plan)) {
         $reason = if ($registrationAlreadyExisted) { 'release of an existing user dependency registration' }
             else { 'a worktree or Git metadata location is outside the verified NTFS recovery envelope' }
-        Write-Information -MessageData "Using legacy installation rollback: $reason."
+        Write-Verbose "Automatic interruption recovery is unavailable for this installation. Reason: $reason."
         Invoke-ConfigurationTransaction -Plan $plan
         if ($registrationAlreadyExisted) {
             Remove-UserConfigurationDependency -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey
@@ -288,5 +330,5 @@ function Install-DEConfiguration {
     }
     else { Invoke-DurableProjectInstallation -Plan $plan }
     Write-Information -MessageData "Installation completed successfully for configuration '$($plan.Configuration)'."
-    Write-InstallConfigurationSummary -Plan $plan -Planned $false
+    Write-InstallConfigurationSummary -Entries $reportEntries -Planned $false
 }

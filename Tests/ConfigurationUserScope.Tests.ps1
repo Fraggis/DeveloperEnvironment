@@ -35,6 +35,67 @@ Describe 'User-scoped configuration receipts and managed sections' {
         [IO.Path]::GetFileName($receiptPath) | Should -Match '^[0-9a-f]{64}\.json$'
     }
 
+    It 'reports direct and mixed installations without counting dependency registrations as file changes' {
+        Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
+        $previousProfile = $env:USERPROFILE
+        $previousLocal = $env:LOCALAPPDATA
+        try {
+            $env:USERPROFILE = $profile
+            $env:LOCALAPPDATA = $local
+            $userInstall = @{ ConfigurationRoot = $configurationRoot; Configuration = 'Codex'; Confirm = $false }
+            $preview = (Install-DEConfiguration @userInstall -WhatIf 6>&1) -join "`n"
+            $preview | Should -Match 'Install \[Merge\]: AGENTS\.md'
+            $preview | Should -Match 'Summary \(planned; not executed\)'
+            $destination | Should -Not -Exist
+            (Get-UserConfigurationReceiptPath $local Codex) | Should -Not -Exist
+
+            $direct = (Install-DEConfiguration @userInstall 6>&1) -join "`n"
+            $direct | Should -Match 'Installed:\s+1'
+            $direct | Should -Not -Match '(?m)[\u251c\u2514]\u2500 User$'
+
+            $repo = Join-Path $case 'repository'
+            $app = Join-Path $configurationRoot 'App'
+            New-Item -ItemType Directory -Path $repo, $app | Out-Null
+            & git -C $repo init --quiet
+            if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+            [IO.File]::WriteAllText((Join-Path $app 'app.txt'), 'project content')
+            [IO.File]::WriteAllText((Join-Path $app 'manifest.json'),
+                '{"name":"App","description":"Fixture","dependencies":[{"package":"Codex"}],"files":[{"source":"app.txt","destination":"app.txt"}]}')
+            $mixedInstall = @{ ProjectPath = $repo; ConfigurationRoot = $configurationRoot; Configuration = 'App'; Confirm = $false }
+            $mixed = (Install-DEConfiguration @mixedInstall 6>&1) -join "`n"
+            $mixed | Should -Match '(?m)[\u251c\u2514]\u2500 Project$'
+            $mixed | Should -Match '(?m)[\u251c\u2514]\u2500 User$'
+            ([regex]::Matches($mixed, 'Unchanged \[Merge\]: AGENTS\.md')).Count | Should -Be 1
+            $mixed | Should -Match 'Installed:\s+1'
+            $mixed | Should -Match 'Unchanged:\s+1'
+            $mixed | Should -Match 'Managed:\s+2'
+            $mixed | Should -Not -Match 'Automatic interruption recovery is unavailable'
+            Write-Information -MessageData $mixed
+
+            [IO.File]::WriteAllText((Join-Path $files 'AGENTS.md'), 'updated guidance')
+            $updated = @(Install-DEConfiguration @mixedInstall -Verbose 6>&1 4>&1)
+            ($updated | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }) -join "`n" |
+                Should -Match 'Update \[Merge\]: AGENTS\.md'
+            ($updated -join "`n") | Should -Match 'Updated:\s+1'
+            ($updated | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] }) -join "`n" |
+                Should -Match 'Automatic interruption recovery is unavailable'
+
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint { throw 'injected project failure' }
+            $failed = @(try { Install-DEConfiguration @mixedInstall 6>&1 } catch { $_.Exception.Message })
+            ($failed -join "`n") | Should -Match 'injected project failure'
+            ($failed -join "`n") | Should -Not -Match 'successfully|(?m)^Summary:'
+
+            [IO.File]::WriteAllText($destination, 'externally edited')
+            $failed = @(try { Install-DEConfiguration @userInstall 6>&1 } catch { $_.Exception.Message })
+            ($failed -join "`n") | Should -Match 'conflict'
+            ($failed -join "`n") | Should -Not -Match 'successfully|(?m)^Summary:'
+        }
+        finally {
+            $env:USERPROFILE = $previousProfile
+            $env:LOCALAPPDATA = $previousLocal
+        }
+    }
+
     It 'updates owned whole files and adds only destinations that do not already exist' {
         $manifestPath = Join-Path $package 'manifest.json'
         $manifestData.Remove('managedSection')

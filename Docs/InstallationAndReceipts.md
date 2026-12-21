@@ -28,12 +28,24 @@ host-specific message objects. Consumers should use message text or stream 6,
 not rely on the former host metadata. Confirmation and `WhatIf` output are
 separate from installation information messages.
 
-Install and uninstall group destination files beneath project-relative directories.
-Their proposed-operation sections describe the plan before confirmation; summaries
-distinguish plans that were not executed from completed transactions. Use
+Install groups destination files under paths relative to their project or user
+profile. Mixed installations show separate Project and User branches in one
+proposed file tree and combine their file counts in one summary. A shared
+dependency appears once; registering a dependency is not a file change.
+When a project dependency release deletes a file, the proposed tree shows
+`Remove` and the summary includes a `Removed` count. Releases that preserve
+the file are shown only with `-Verbose`. The legacy release of a user dependency
+can also delete a file or remove a managed section, but those changes are
+determined during execution and are not listed or counted in the preview.
+Single-scope installations omit the scope branch. Uninstall groups destinations
+beneath project-relative directories. Proposed operations are shown before
+confirmation; summaries distinguish plans that were not executed from completed
+transactions. Use
 `-Verbose` to see full file paths (including installation sources), the full
 configuration-root path, and individual Git exclusion patterns with their
-outcomes. Normal Git exclusion output reports counts by outcome. Uninstall
+outcomes, receipt and dependency details, and why automatic interruption recovery
+is unavailable when installation uses legacy rollback. Actual recovery warnings
+and errors are still reported. Normal Git exclusion output reports counts by outcome. Uninstall
 continues to display its information messages even when `-InformationAction
 SilentlyContinue` is supplied; stream 6 can still be redirected or discarded.
 

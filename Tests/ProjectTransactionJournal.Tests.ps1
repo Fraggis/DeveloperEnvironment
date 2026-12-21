@@ -291,10 +291,21 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
     It 'reports whole-transaction legacy fallback when capability is unavailable' {
         $installed = Invoke-ProjectJournalChild -Project $root -Legacy -Force
         $installed.Code | Should -Be 0 -Because $installed.Text
-        $installed.Text | Should -Match 'Using legacy installation rollback'
+        $installed.Text | Should -Not -Match 'Automatic interruption recovery is unavailable'
         (Join-Path $root '.git\developer-environment\transactions') | Should -Not -Exist
         (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
         Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path (Get-ConfigurationReceiptPath $root Example)) -ProjectRoot $root
+    }
+
+    It 'reports a compact project-only plan when installation confirmation is declined' {
+        $declined = Invoke-ProjectJournalChild -Project $root -Force -Decline
+        $declined.Code | Should -Be 0 -Because $declined.Text
+        $declined.Text | Should -Match 'Files \(proposed\)'
+        $declined.Text | Should -Match 'Summary \(planned; not executed\)'
+        $declined.Text | Should -Not -Match '(?m)[\u251c\u2514]\u2500 Project$|completed successfully'
+        (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $script:original
+        (Join-Path $root 'nested') | Should -Not -Exist
+        (Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example) | Should -Not -Exist
     }
 
     It 'does not fall back when the pending <Evidence> is corrupt' -ForEach @(
@@ -311,7 +322,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
             $attempt = Invoke-ProjectJournalChild -Project $root -Force -Legacy:$legacyPath
             $attempt.Code | Should -Not -Be 0
             $attempt.Text | Should -Match 'Cannot validate pending transaction'
-            $attempt.Text | Should -Not -Match 'Using legacy installation rollback'
+            $attempt.Text | Should -Not -Match 'Automatic interruption recovery is unavailable'
         }
         (Get-FileHash -LiteralPath $damaged.FullName).Hash | Should -BeExactly $before
         [IO.File]::ReadAllText($replace) | Should -BeExactly 'old'

@@ -76,6 +76,7 @@ function Write-ConfigurationFileTree {
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Files,
         [switch]$GroupByProject,
+        [switch]$GroupByScope,
         [switch]$ForceInformation
     )
 
@@ -98,6 +99,11 @@ function Write-ConfigurationFileTree {
             }
             Write-Verbose "Project ${name}: $($projects[$index].Name)"
             @{ Text = $name; Children = @(& $directoryRows $projects[$index].Group) }
+        }
+    }
+    elseif ($GroupByScope) {
+        foreach ($group in @($Files | Group-Object Scope | Sort-Object Name)) {
+            @{ Text = $group.Name; Children = @(& $directoryRows $group.Group) }
         }
     }
     else { & $directoryRows $Files })

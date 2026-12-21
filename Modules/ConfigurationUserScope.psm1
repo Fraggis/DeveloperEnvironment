@@ -430,8 +430,8 @@ function New-UserManagedFileContent {
     return [pscustomobject]@{ Bytes = $bytes; Hash = $blockHash; SeparatorAdded = [bool]$separator; HasBom = $bom }
 }
 
-function Invoke-UserConfigurationInstall {
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+function Get-UserConfigurationInstallPlan {
+    [CmdletBinding()]
     param(
         [Parameter(Mandatory)]$Manifest,
         [Parameter(Mandatory)][string]$ConfigurationRoot,
@@ -516,7 +516,15 @@ function Invoke-UserConfigurationInstall {
                     createdByInstaller = if ($oldEntry) { [bool]$oldEntry.createdByInstaller } else { -not $existing }
                     managedSection = $false; state = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($newBytes)).ToLowerInvariant() }
             }
-            $entries.Add([pscustomobject]@{ Path = $destination; Bytes = $newBytes; Entry = $entry; Existing = $existing })
+            $action = if (-not $existing) { 'CreateCopy' }
+                elseif ($null -eq $oldEntry -or -not (Test-BytesEqual $oldBytes $newBytes)) { 'ReplaceCopy' }
+                else { 'Unchanged' }
+            $entries.Add([pscustomobject]@{
+                Path = $destination; Bytes = $newBytes; Entry = $entry
+                DestinationPath = $destination; SourcePath = $file.SourcePath
+                Action = $action; InstallMode = $(if ($package.ManagedSection) { 'Merge' } else { 'Copy' })
+                ReceiptOwned = $true; SharedClaims = @()
+            })
             if (-not $snapshots.ContainsKey($destination)) {
                 $snapshots.Add($destination, [pscustomobject]@{
                     Existed = $existing; Bytes = $oldBytes; ExpectedBytes = $null
@@ -557,11 +565,43 @@ function Invoke-UserConfigurationInstall {
         }
     }
     foreach ($operation in $planned) { $operations.Add($operation) }
+    @{
+        Root = $root; Local = $local; RootOrigin = $rootOrigin; Snapshots = $snapshots
+        Operations = $operations; Entries = @($operations | ForEach-Object Entries)
+    }
+}
+
+function Invoke-UserConfigurationInstall {
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    param(
+        [Parameter(Mandatory)]$Manifest,
+        [Parameter(Mandatory)][string]$ConfigurationRoot,
+        [string]$UserProfilePath = $env:USERPROFILE,
+        [string]$LocalAppDataPath = $env:LOCALAPPDATA,
+        [switch]$ExplicitInstall,
+        [string[]]$DependentInstallations = @(),
+        $PreparedPlan
+    )
+
+    $plan = $PreparedPlan
+    Assert-ConfigurationExecutionSupported $Manifest.ResolvedPackages
+    if (-not $plan) {
+        $plan = Get-UserConfigurationInstallPlan -Manifest $Manifest -ConfigurationRoot $ConfigurationRoot `
+            -UserProfilePath $UserProfilePath -LocalAppDataPath $LocalAppDataPath `
+            -ExplicitInstall:$ExplicitInstall -DependentInstallations $DependentInstallations
+    }
+    if (-not $plan) { return }
     if (-not $PSCmdlet.ShouldProcess($Manifest.Name, 'Install user-scoped configuration')) { return }
+    $root = $plan.Root
+    $local = $plan.Local
+    $rootOrigin = $plan.RootOrigin
+    $snapshots = $plan.Snapshots
+    $operations = $plan.Operations
     $written = [Collections.Generic.List[string]]::new()
     try {
         foreach ($path in $snapshots.Keys) { Assert-UserScopeSnapshot $path $snapshots[$path] }
         foreach ($operation in $operations) {
+            Write-Verbose "User receipt for '$($operation.Name)': $($operation.ReceiptPath); dependency holders: $($operation.Dependents.Count)."
             foreach ($entry in $operation.Entries) {
                 $parent = Split-Path -Parent $entry.Path
                 if (-not (Test-Path -LiteralPath $parent -PathType Container)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
@@ -854,7 +894,7 @@ function Uninstall-UserConfiguration {
 }
 
 Export-ModuleMember -Function Get-UserConfigurationReceiptPath, Read-UserConfigurationReceipt,
-    Assert-UserConfigurationReceiptState, Invoke-UserConfigurationInstall,
+    Assert-UserConfigurationReceiptState, Invoke-UserConfigurationInstall, Get-UserConfigurationInstallPlan,
     Remove-UserConfigurationDependency, Remove-UserConfigurationInstallation,
     Get-ProjectDependencyOwnerKey, Test-UserConfigurationDependencyRegistration, Uninstall-UserConfiguration,
     Get-UserConfigurationReceiptCatalog, Find-UserConfigurationInstallation, Assert-LegacyDependencyExecution
