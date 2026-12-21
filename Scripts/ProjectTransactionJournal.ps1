@@ -353,6 +353,7 @@ function Initialize-ProjectJournalPlan {
     $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $parents = @{}
     $plans = [Collections.Generic.List[object]]::new()
+    $receiptDirectory = $null
     for ($index = 0; $index -lt $Inputs.Count; $index++) {
         $inputOperation = $Inputs[$index]
         $plan = [ordered]@{
@@ -365,18 +366,20 @@ function Initialize-ProjectJournalPlan {
         foreach ($candidate in @($operation.Paths.Target, $operation.Paths.Stage, $operation.Paths.Backup)) {
             if (-not $paths.Add($candidate)) { throw "Overlapping project transaction path: '$candidate'." }
         }
+        $isReceiptDirectory = $plan.Area -eq 'Receipt' -and $plan.Kind -eq 'Directory'
+        if ($isReceiptDirectory) { $receiptDirectory = $operation }
         if ($operation.Parent) {
             if (Get-ExistingItem $operation.Paths.Parent) { throw "Planned directory already exists: '$($operation.Paths.Parent)'." }
             if ($plan.Original) { throw 'An original object cannot be under an absent parent.' }
         }
-        else {
+        elseif (-not $isReceiptDirectory -or (Get-ExistingItem $location.Metadata)) {
             $plan.ParentIdentity = Get-JournalDirectoryIdentity -Path $operation.Paths.Parent
             $state = Get-JournalOperationState -Operation $operation
             if ($state.Stage -or $state.Backup -or -not (Test-JournalState -Actual $state.Target -Expected $plan.Original)) {
                 throw "Project transaction state changed before preparation: '$($operation.Paths.Target)'."
             }
             $parent = $operation.Paths.Parent
-            if (-not $parents.ContainsKey($parent)) {
+            if (-not $isReceiptDirectory -and -not $parents.ContainsKey($parent)) {
                 $parents[$parent] = @{ Path = $parent; Identity = $plan.ParentIdentity
                     Inventory = Get-ProjectJournalDirectoryHash -Path $parent
                     WriteTime = [IO.Directory]::GetLastWriteTimeUtc($parent).Ticks }
@@ -395,7 +398,7 @@ function Initialize-ProjectJournalPlan {
         elseif ($null -ne $inputOperation.Bytes) { $plan.IntendedHash = Get-JournalHash -Bytes $inputOperation.Bytes }
         $plans.Add($plan)
     }
-    @{ Operations = $plans.ToArray(); Parents = @($parents.Values | Sort-Object Path) }
+    @{ Operations = $plans.ToArray(); Parents = $parents; ReceiptDirectory = $receiptDirectory }
 }
 
 function Get-ProjectJournalDirectoryHash {
@@ -509,14 +512,30 @@ function Invoke-ProjectConfigurationJournal {
     $id = [guid]::NewGuid().ToString('N')
     $path = Join-Path $location.Transactions "$id.jsonl"
     Assert-SafeDestinationParent -RepositoryRoot $location.Anchor -Path $path
-    $null = [IO.Directory]::CreateDirectory($location.Transactions)
     $plan = Initialize-ProjectJournalPlan -Location $location -GitLocation $gitLocation -Id $id -Inputs $Operations
+    $null = [IO.Directory]::CreateDirectory($location.Transactions)
+    if ($plan.ReceiptDirectory) {
+        # Bootstrapping the store can create or change the receipt directory's
+        # parent. Capture its rollback inventory only after that change.
+        $operation = $plan.ReceiptDirectory
+        $parent = $operation.Paths.Parent
+        if (-not $operation.Plan.ParentIdentity) {
+            $operation.Plan.ParentIdentity = Get-JournalDirectoryIdentity -Path $parent
+        }
+        $state = Get-JournalOperationState -Operation $operation
+        if ($state.Target -or $state.Stage -or $state.Backup) {
+            throw "Project transaction state changed before preparation: '$($operation.Paths.Target)'."
+        }
+        $plan.Parents[$parent] = @{ Path = $parent; Identity = $operation.Plan.ParentIdentity
+            Inventory = Get-ProjectJournalDirectoryHash -Path $parent
+            WriteTime = [IO.Directory]::GetLastWriteTimeUtc($parent).Ticks }
+    }
     $header = [ordered]@{
         Version = 2; Id = $id; Scope = 'Project'; Root = $location.Root; RootIdentity = $location.RootIdentity
         Anchor = $location.Anchor; AnchorIdentity = $location.AnchorIdentity; Common = $gitLocation.Common
         CommonIdentity = $gitLocation.CommonIdentity; Exclude = $gitLocation.Exclude; Shared = $Shared
         StoreIdentity = Get-JournalDirectoryIdentity -Path $location.Transactions
-        Operations = $plan.Operations; Parents = $plan.Parents
+        Operations = $plan.Operations; Parents = @($plan.Parents.Values | Sort-Object Path)
     }
     Add-JournalRecord -Path $path -Record $header -Checkpoint $Checkpoint -During 'DuringJournalCreation'
     try {

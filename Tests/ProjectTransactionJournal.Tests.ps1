@@ -66,8 +66,57 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
 
     AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
 
+    It 'rejects hard-linked destinations before bootstrapping transaction metadata' {
+        $alias = Join-Path $root 'alias.txt'
+        $null = New-Item -ItemType HardLink -Path $alias -Target $replace -ErrorAction Stop
+        $configData.files[1].destination = 'alias.txt'
+        [IO.File]::WriteAllText($configuration, ($configData | ConvertTo-Json -Depth 4))
+
+        $result = Invoke-ProjectJournalChild -Project $root -Force
+        $result.Code | Should -Not -Be 0
+        $result.Text | Should -Match 'Multiple journal paths identify the same original object'
+        (Join-Path $root '.git\developer-environment') | Should -Not -Exist
+        (Get-ReceiptObjectIdentity -Path $alias) | Should -BeExactly $script:original
+        [IO.File]::ReadAllText($replace) | Should -BeExactly 'old'
+        [IO.File]::ReadAllText($exclude) | Should -BeExactly $script:originalExclude
+    }
+
+    It 'rejects duplicate journal paths before bootstrapping transaction metadata' {
+        $receiptModule = Get-Module ConfigurationReceipt | Select-Object -First 1
+        {
+            & $receiptModule {
+                param($Project, $JournalScript)
+                . $JournalScript
+                $operation = @{ Area = 'Project'; Kind = 'File'; RelativePath = 'unused.txt'
+                    Original = $null; Bytes = [byte[]]@(1); Target = $null }
+                Invoke-ProjectConfigurationJournal -Root $Project -Operations @($operation, $operation)
+            } $root (Join-Path $moduleRoot 'Scripts\ConfigurationTransactionJournal.ps1')
+        } | Should -Throw '*Overlapping project transaction path*'
+        (Join-Path $root '.git\developer-environment') | Should -Not -Exist
+        (Join-Path $root 'unused.txt') | Should -Not -Exist
+    }
+
+    It 'preserves an incomplete initial project journal instead of authorizing recovery' {
+        $phase = 'DuringJournalCreation'
+        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $phase -Force) -Phase $phase
+        $evidence = @(Get-ProjectJournalEvidence -Path $root)
+        $evidence.Count | Should -Be 1
+        [Array]::LastIndexOf([IO.File]::ReadAllBytes($evidence[0].FullName), [byte]10) | Should -Be -1
+        $hashBefore = (Get-FileHash -LiteralPath $evidence[0].FullName).Hash
+        $stateBefore = Get-Snapshot -Repository $root
+
+        $retry = Invoke-ProjectJournalChild -Project $root -Force
+        $retry.Code | Should -Not -Be 0
+        $retry.Text | Should -Match 'Incomplete journal bootstrap'
+        (Get-FileHash -LiteralPath $evidence[0].FullName).Hash | Should -BeExactly $hashBefore
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 1
+        Get-Snapshot -Repository $root | Should -BeExactly $stateBefore
+        (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $script:original
+    }
+
     It 'rolls back a packaged install killed at <Phase> in a fresh process' -ForEach @(
         @{ Phase = 'AfterDirectory' }
+        @{ Phase = 'DuringCopy' }
         @{ Phase = 'AfterBackup' }
         @{ Phase = 'AfterCopy' }
         @{ Phase = 'DuringExclude' }
@@ -80,6 +129,11 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
             $replace | Should -Not -Exist
             $backup = Get-ChildItem -LiteralPath $root -Filter '.developer-environment-txn-*.backup'
             (Get-ReceiptObjectIdentity -Path $backup.FullName) | Should -BeExactly $script:original
+        }
+        if ($Phase -eq 'DuringCopy') {
+            $stages = @(Get-ProjectJournalEvidence -Path $root | Where-Object Extension -eq '.stage')
+            $stages.Count | Should -Be 1
+            $stages[0].Length | Should -Be 0
         }
         $preview = Invoke-ProjectJournalChild -Project $root -Preview
         $preview.Code | Should -Be 0 -Because $preview.Text
@@ -96,6 +150,53 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [IO.File]::ReadAllText($exclude) | Should -BeExactly $script:originalExclude
         (Join-Path $root 'nested') | Should -Not -Exist
         (Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example) | Should -Not -Exist
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+    }
+
+    It 'refuses rollback without partial changes when a published directory contains an unrelated file' {
+        $phase = 'AfterReceiptReplace'
+        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $phase -Force) -Phase $phase
+        $extra = Join-Path $root 'nested\deep\unrelated.txt'
+        [IO.File]::WriteAllText($extra, 'keep this file')
+        $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example
+        $paths = @($replace, $exclude, $receiptPath) + @(Get-ProjectJournalEvidence -Path $root).FullName
+        $before = @(foreach ($path in $paths) {
+            "$(Get-ReceiptObjectIdentity -Path $path) $((Get-FileHash -LiteralPath $path).Hash)"
+        })
+        $stateBefore = Get-Snapshot -Repository $root
+
+        $retry = Invoke-ProjectJournalChild -Project $root
+        $retry.Code | Should -Not -Be 0
+        $retry.Text | Should -Match 'unexpected entry'
+        $retry.Text | Should -Match 'unrelated\.txt'
+        Get-Snapshot -Repository $root | Should -BeExactly $stateBefore
+        $after = @(foreach ($path in $paths) {
+            "$(Get-ReceiptObjectIdentity -Path $path) $((Get-FileHash -LiteralPath $path).Hash)"
+        })
+        $after | Should -Be $before
+    }
+
+    It 'resumes rollback interrupted after removing the published receipt' {
+        $phase = 'AfterReceiptReplace'
+        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $phase -Force) -Phase $phase
+        $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example
+        $receiptPath | Should -Exist
+        $nestedCopy = Join-Path $root 'nested\deep\copy.txt'
+
+        $rollbackPhase = 'DuringRollback'
+        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $rollbackPhase) -Phase $rollbackPhase
+        $receiptPath | Should -Not -Exist
+        $nestedCopy | Should -Exist
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -BeGreaterThan 0
+
+        $retry = Invoke-ProjectJournalChild -Project $root
+        $retry.Text | Should -Match 'Pending installation recovery: RolledBack'
+        $retry.Code | Should -Not -Be 0 -Because 'the restored unmanaged file still requires Force'
+        (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $script:original
+        [IO.File]::ReadAllText($replace) | Should -BeExactly 'old'
+        [IO.File]::ReadAllText($exclude) | Should -BeExactly $script:originalExclude
+        (Join-Path $root 'nested') | Should -Not -Exist
+        $receiptPath | Should -Not -Exist
         (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
@@ -116,16 +217,27 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [IO.File]::ReadAllText($path) | Should -BeExactly $receiptBytes
     }
 
-    It 'restores both the managed file and the original v4 receipt identity after an interrupted update' {
+    It 'protects unchanged exclude claims and restores the original file and receipt after <Phase>' -ForEach @(
+        @{ Phase = 'DuringReceiptReplacement' }
+        @{ Phase = 'AfterReceiptReplace' }
+    ) {
+        $linked = Join-Path $fixture.CaseDirectory 'linked'
+        & git -C $root worktree add --quiet --orphan -b sibling $linked
+        if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
         $installed = Invoke-ProjectJournalChild -Project $root -Force
         $installed.Code | Should -Be 0 -Because $installed.Text
         $path = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example
         $receiptIdentity = Get-ReceiptObjectIdentity -Path $path
         $fileIdentity = Get-ReceiptObjectIdentity -Path $replace
         $receiptBytes = [IO.File]::ReadAllText($path)
+        $excludeBytes = [IO.File]::ReadAllText($exclude)
+        (Read-ConfigurationReceipt -Path $path).ExcludePatterns.Count | Should -BeGreaterThan 0
 
         [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'updated')
-        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase AfterReceiptReplace) -Phase AfterReceiptReplace
+        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $Phase) -Phase $Phase
+        if ($Phase -eq 'DuringReceiptReplacement') { $path | Should -Not -Exist }
+        (Invoke-ProjectJournalChild -Project $linked -Preview).Text | Should -Match 'Pending recovery'
+        [IO.File]::ReadAllText($exclude) | Should -BeExactly $excludeBytes
         [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'new')
         $retry = Invoke-ProjectJournalChild -Project $root
         $retry.Code | Should -Be 0 -Because $retry.Text
@@ -134,6 +246,26 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         (Get-ReceiptObjectIdentity -Path $path) | Should -BeExactly $receiptIdentity
         (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $fileIdentity
         Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path $path) -ProjectRoot $root
+    }
+
+    It 'finishes committed payload and receipt backup cleanup interrupted before deletion' {
+        $installed = Invoke-ProjectJournalChild -Project $root -Force
+        $installed.Code | Should -Be 0 -Because $installed.Text
+        [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'updated')
+
+        $phase = 'BeforeBackupCleanup'
+        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $phase) -Phase $phase
+        $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example
+        $identity = Get-ReceiptObjectIdentity -Path $receiptPath
+        [IO.File]::ReadAllText($replace) | Should -BeExactly 'updated'
+        @(Get-ChildItem -LiteralPath $root -Filter '.developer-environment-txn-*.backup' -Force).Count | Should -Be 1
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $receiptPath) -Filter '.developer-environment-txn-*.backup' -Force).Count |
+            Should -Be 1
+        $retry = Invoke-ProjectJournalChild -Project $root
+        $retry.Code | Should -Be 0 -Because $retry.Text
+        $retry.Text | Should -Match 'Pending installation recovery: Committed'
+        (Get-ReceiptObjectIdentity -Path $receiptPath) | Should -BeExactly $identity
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'leaves a pending transaction untouched when confirmation is declined' {
@@ -218,6 +350,52 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $script:original
         [IO.File]::ReadAllText($replace) | Should -BeExactly 'old'
         [IO.File]::ReadAllText((Join-Path $package 'payload.txt')) | Should -BeExactly 'new'
+    }
+
+    It 'restores the original symbolic-link object and receipt after an interrupted dependency release' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        $provider = Join-Path $packages 'Provider'
+        $null = [IO.Directory]::CreateDirectory($provider)
+        $source = Join-Path $provider 'link-target.txt'
+        [IO.File]::WriteAllText($source, 'provider content')
+        $providerManifest = @{
+            schemaVersion = 1; name = 'Provider'; description = 'Fixture dependency'
+            files = @(@{ source = 'link-target.txt'; destination = 'nested/deep/dependency.txt'; installMode = 'SymbolicLink' })
+        }
+        [IO.File]::WriteAllText((Join-Path $provider 'configuration.json'), ($providerManifest | ConvertTo-Json -Depth 4))
+        $configData.dependencies = @(@{ package = 'Provider'; files = @('link-target.txt') })
+        $manifestWithDependency = $configData | ConvertTo-Json -Depth 5
+        [IO.File]::WriteAllText($configuration, $manifestWithDependency)
+
+        $installed = Invoke-ProjectJournalChild -Project $root -Force
+        $installed.Code | Should -Be 0 -Because $installed.Text
+        $linkPath = Join-Path $root 'nested\deep\dependency.txt'
+        $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example
+        $receipt = Read-ConfigurationReceipt -Path $receiptPath
+        $linkEntry = $receipt.Files | Where-Object Type -eq 'SymbolicLink'
+        $linkEntry.Identity | Should -BeExactly (Get-ReceiptObjectIdentity -Path $linkPath)
+        $linkEntry.State | Should -BeExactly (Get-Item -LiteralPath $linkPath).Target
+        $receiptHash = (Get-FileHash -LiteralPath $receiptPath).Hash
+        $receiptIdentity = Get-ReceiptObjectIdentity -Path $receiptPath
+
+        $configData.Remove('dependencies')
+        [IO.File]::WriteAllText($configuration, ($configData | ConvertTo-Json -Depth 4))
+        $phase = 'AfterReceiptReplace'
+        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $phase) -Phase $phase
+        $linkPath | Should -Not -Exist
+        [IO.File]::WriteAllText($configuration, $manifestWithDependency)
+
+        $retry = Invoke-ProjectJournalChild -Project $root
+        $retry.Code | Should -Be 0 -Because $retry.Text
+        $retry.Text | Should -Match 'Pending installation recovery: RolledBack'
+        $restored = Get-Item -LiteralPath $linkPath
+        $restored.LinkType | Should -Be 'SymbolicLink'
+        $restored.Target | Should -BeExactly $linkEntry.State
+        (Get-ReceiptObjectIdentity -Path $linkPath) | Should -BeExactly $linkEntry.Identity
+        (Get-ReceiptObjectIdentity -Path $receiptPath) | Should -BeExactly $receiptIdentity
+        (Get-FileHash -LiteralPath $receiptPath).Hash | Should -BeExactly $receiptHash
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'provider content'
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'publishes shared pending evidence for a receipt-only claim release' {

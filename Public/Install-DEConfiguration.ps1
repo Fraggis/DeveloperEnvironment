@@ -126,7 +126,7 @@ function Install-DEConfiguration {
             Write-Information -MessageData "Pending recovery at '$($pending.Path)'; no installation plan was made."
             return
         }
-        $outcome = Repair-ConfigurationJournal -Scope Project -Root $pending.Root -Id $pending.Id
+        $outcome = Repair-ProjectInstallation -Root $pending.Root -Id $pending.Id
         Write-Information -MessageData "Pending installation recovery: $outcome ($($pending.Root))."
     }
 

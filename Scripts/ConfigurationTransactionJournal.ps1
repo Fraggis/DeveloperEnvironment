@@ -421,8 +421,30 @@ function Repair-ConfigurationJournal {
         }
     }
     $phase = $journal.Phase
+    $checkDirectoryContents = $phase -eq 'Applying' -and $journal.ContainsKey('Shared')
+    $verifiedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $managedDirectories = [Collections.Generic.List[string]]::new()
     foreach ($operation in $journal.Operations) {
-        Assert-JournalRecoveryState -Operation $operation -State (Get-JournalOperationState -Operation $operation) -Phase $phase
+        $state = Get-JournalOperationState -Operation $operation
+        Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
+        if ($checkDirectoryContents) {
+            foreach ($slot in @('Target', 'Stage', 'Backup')) {
+                if (-not $state[$slot]) { continue }
+                $path = $operation.Paths[$slot]
+                $null = $verifiedPaths.Add($path)
+                if ($state[$slot]['Type'] -eq 'Directory') { $managedDirectories.Add($path) }
+            }
+        }
+    }
+    # Check only immediate children of verified directories. Each published
+    # descendant directory is checked in its own right; a stage has no planned
+    # children. Missing objects may already have been removed by a prior retry.
+    foreach ($directory in $managedDirectories) {
+        foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
+            if (-not $verifiedPaths.Remove($child)) {
+                throw "Cannot safely roll back: unexpected entry '$child' in transaction-created directory '$directory'."
+            }
+        }
     }
     for ($index = $journal.Operations.Count - 1; $index -ge 0; $index--) {
         $operation = $journal.Operations[$index]

@@ -479,6 +479,21 @@ Describe 'Configuration execution' {
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
+    It 'preserves a durable directory stage when creation fails before its identity is recorded' {
+        Mock -ModuleName ConfigurationExecution New-Item {
+            $null = [IO.Directory]::CreateDirectory($Path)
+            throw 'injected directory creation failure'
+        } -ParameterFilter { $ItemType -eq 'Directory' -and [IO.Path]::GetFileName($Path) -like '.developer-environment-txn-*.stage' }
+
+        $plan = New-ConfigurationPlan $repo $packageRoot Example -Force
+        { Invoke-TestInstallFromPlanContext $plan -Confirm:$false } |
+            Should -Throw '*injected directory creation failure*Recovery incomplete*Unexpected stage*'
+        (Join-Path $repo 'nested') | Should -Not -Exist
+        @(Get-ChildItem -LiteralPath $repo -Directory -Force -Filter '.developer-environment-txn-*.stage').Count |
+            Should -Be 1
+        @(Get-PendingProjectJournal -Root $repo).Count | Should -Be 1
+    }
+
     It 'removes a newly created Git exclude file after a partial write fails' {
         Remove-Item -LiteralPath (Get-TestExclude $repo)
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
@@ -598,6 +613,38 @@ Describe 'Configuration execution' {
         [IO.File]::ReadAllText((Get-TestExclude $repo)) | Should -BeExactly 'unexpected exclusion'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'original'
         [IO.File]::Exists((Join-Path $repo 'nested\deep\two.txt')) | Should -BeFalse
+    }
+
+    It 'preserves durable recovery evidence when <Failure> prevents rollback' -ForEach @(
+        @{ Failure = 'the rollback checkpoint fails'; ChangeExclude = $false; Expected = 'injected rollback failure' }
+        @{ Failure = 'the published exclude changed'; ChangeExclude = $true; Expected = 'Cannot safely roll back' }
+    ) {
+        Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {}
+        if ($ChangeExclude) {
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+                [IO.File]::WriteAllText($Path, 'unexpected exclusion')
+                throw 'injected execution failure'
+            } -ParameterFilter { $Phase -eq 'AfterExclude' }
+        }
+        else {
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+                throw 'injected execution failure'
+            } -ParameterFilter { $Phase -eq 'BeforeCommitDecision' }
+            Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
+                throw 'injected rollback failure'
+            } -ParameterFilter { $Phase -eq 'BeforeRollback' }
+        }
+        $caught = $null
+        try { Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false }
+        catch { $caught = $_ }
+        $caught.Exception.Message | Should -Match 'injected execution failure'
+        $caught.Exception.Message | Should -Match 'Recovery incomplete'
+        $caught.Exception.Message | Should -Match $Expected
+        @(Get-PendingProjectJournal -Root $repo).Count | Should -Be 1
+        [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
+        if ($ChangeExclude) {
+            [IO.File]::ReadAllText((Get-TestExclude $repo)) | Should -BeExactly 'unexpected exclusion'
+        }
     }
 
     It 'uses the shared exclusion file for a linked worktree and rolls it back' {

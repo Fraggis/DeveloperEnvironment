@@ -180,8 +180,10 @@ frame is written only after verified rollback or commit cleanup.
 
 Git resolves both the common directory and the individual worktree's Git
 directory; the implementation does not assume either is a local .git
-directory. Before applying shared exclude bytes or changing exclusion
-claims in a receipt, the journal publishes a checksummed pending record at:
+directory. Before applying shared exclude bytes or publishing, replacing
+or releasing receipt exclusion claims, the journal publishes a checksummed
+pending record at the path below. Replacing a receipt can temporarily hide
+its claims even when the replacement records the same patterns.
 
     <Git common directory>/developer-environment/pending-exclude/<id>.jsonl
 
@@ -206,6 +208,15 @@ Publication and cleanup order:
    record, then remove the unchanged worktree journal last. Recovery of a
    finalized journal only cleans up its own records; it does not revalidate
    or undo the exclude bytes or receipt claims that a sibling can now change.
+
+Before rolling back a transaction that started applying, recovery checks the
+immediate children of each verified transaction-created directory. It accepts
+only paths whose current objects match the journal's target, stage or backup
+state, including when a previous recovery already removed some objects. Nested
+transaction directories are checked separately, and directory stages must have
+no children. Unexpected entries present at this check stop rollback before any
+transaction state is changed. Directory deletion remains non-recursive; this
+check does not extend the guarantee to concurrent writers.
 
 Empty infrastructure directories may remain. A process killed between
 creating a stage and obtaining its recorded identity can leave evidence

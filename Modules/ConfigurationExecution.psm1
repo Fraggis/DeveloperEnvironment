@@ -540,6 +540,15 @@ function Test-ProjectInstallationJournalCapability {
     return $true
 }
 
+function Repair-ProjectInstallation {
+    param([string]$Root, [string]$Id)
+
+    Repair-ConfigurationJournal -Scope Project -Root $Root -Id $Id -Checkpoint {
+        param($Phase, $Path)
+        Invoke-TransactionCheckpoint -Phase $Phase -Path $Path
+    }
+}
+
 function Invoke-DurableProjectInstallation {
     param($Plan)
 
@@ -610,9 +619,14 @@ function Invoke-DurableProjectInstallation {
         $operations.Add(@{ Area = 'Receipt'; Kind = 'Receipt'; RelativePath = [IO.Path]::GetFileName($receipt.Path)
             Original = $original; Bytes = $null; Target = $null; Update = $receipt.Update })
     }
+    # A receipt is briefly absent while its original is backed up. Protect
+    # existing exclude claims even when the replacement preserves them.
+    $hasExistingExcludeClaims = @($receipts | Where-Object {
+        $_.Original -and $_.Original.ExcludePatterns.Count -gt 0
+    }).Count -gt 0
     $parameters = @{
         Root = $Plan.ProjectRoot; Operations = $operations.ToArray()
-        Shared = $Plan.ExcludeChanged -or $Plan.ExcludeClaimsChanged -or (-not $Plan.Receipt -and $Plan.ManagedExcludePatterns.Count -gt 0)
+        Shared = $Plan.ExcludeChanged -or $hasExistingExcludeClaims -or $Plan.ManagedExcludePatterns.Count -gt 0
         Context = @{ Plan = $Plan; Receipts = $receipts }
         Checkpoint = { param($Phase, $Path) Invoke-TransactionCheckpoint -Phase $Phase -Path $Path }
         Materialize = {
@@ -1022,4 +1036,4 @@ Export-ModuleMember -Function Invoke-ConfigurationTransaction, Assert-Configurat
     Assert-TransactionIgnored,
     Invoke-TransactionCheckpoint, Read-TransactionStream, Assert-TransactionFile,
     Undo-TransactionRecord, Assert-UninstallObject, Test-ProjectInstallationJournalCapability,
-    Invoke-DurableProjectInstallation, Get-PendingProjectJournal, Repair-ConfigurationJournal, Assert-NoPendingProjectJournal
+    Invoke-DurableProjectInstallation, Get-PendingProjectJournal, Repair-ProjectInstallation, Assert-NoPendingProjectJournal

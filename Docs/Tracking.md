@@ -20,11 +20,13 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 - **Active feature** — User-scoped configurations and per-file managed sections
 - **Branch** — `feature/user-scoped-configurations`, incorporating the
-  verification pilot through Tester adapter commit `2469949`.
+  verification pilot through Tester adapter commit `2469949` in merge
+  `d7b3b46`.
 - **Status** — Stage 3A is committed as `5ba57b1`, including the journal
   preflight and hard-link regression. Stage 3B preparation is committed as
   `3192258`. Stage 3B project-only install/update integration is implemented
-  and initially verified; final review and corrections remain pending.
+  and reviewed. Stage 3B is complete, including rollback precheck and native
+  symbolic-link verification.
   The related configuration collection was not modified.
 
 **Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
@@ -120,16 +122,104 @@ No other suites or source/test/configuration changes were reported. These
 counts replace the earlier execution-suite result for the corrected code;
 do not add overlapping focused rerun counts.
 
-**Next action** — Continue the outstanding Stage 3B production integration
-review on the user-scoped configurations branch. The corrected execution
-suite has been run; reuse its evidence for unchanged relevant inputs.
+**Stage 3B integration review** — Production now
+validates overlapping journal paths and duplicate original identities
+before creating the transaction store. It binds the receipt directory
+parent after bootstrap when necessary, taking its rollback inventory
+after the intentional infrastructure change.
 
-- Review production preflight: it creates transaction infrastructure
-  before completing duplicate-identity and overlapping-path validation.
-- Verify durable-path failure coverage for scenarios whose existing
-  execution tests were redirected to legacy execution.
-- Investigate whether temporarily replacing receipts with unchanged Git
-  exclude claims needs additional shared pending-state protection.
+Replacing a claiming receipt moves the original out of the catalog before
+publishing its replacement. Unchanged claims must remain protected across
+that gap, including claims on related receipts rewritten by the plan.
+The existing common pending record now covers these cases; the journal
+format, worktree authority and finalization order are unchanged.
+
+The legacy fault tests retain their existing contract. Durable regressions
+cover preflight rejection without infrastructure, an unrecorded directory
+stage preserved for inspection, execution plus rollback errors, an
+externally changed exclude preserved without partial rollback, committed
+payload and receipt backup cleanup on retry, and sibling discovery plus
+exact receipt/file restoration around receipt replacement.
+
+**Local Stage 3B verification before the final review correction** — The configured Tester ran the two suites
+sequentially through the deterministic launcher on PowerShell 7.7.1 with
+Pester 6.2.0. These results apply to the uncommitted changes above; the earlier
+execution-suite result is historical.
+
+| Suite | Discovered | Passed | Failed | Skipped | Duration |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ProjectTransactionJournal.Tests.ps1` | 24 | 23 | 0 | 1 | 243.372 s |
+| `ConfigurationExecution.Tests.ps1` | 88 | 80 | 0 | 8 | 293.737 s |
+
+All nine skipped tests required symbolic-link creation, which Windows denied
+because administrator privileges were required. AST parsing passed on
+`Modules/ConfigurationExecution.psm1`, `Scripts/ProjectTransactionJournal.ps1`,
+`Tests/ConfigurationExecution.Tests.ps1`, and
+`Tests/ProjectTransactionJournal.Tests.ps1`. A separate `git diff --check` exited 0 with
+no whitespace errors and an LF-to-CRLF warning for
+`Scripts/ProjectTransactionJournal.ps1`.
+
+The authorized analyzer-only follow-up used PowerShell 7.7.1 and
+PSScriptAnalyzer 1.25.0, passing one path per invocation for both the working
+tree and the `d7b3b46` baseline. It exited 0 with no analyzer execution errors.
+Both scans found 10 informational `PSProvideCommentHelp` findings in
+`Modules/ConfigurationExecution.psm1` and no findings in the other three
+files. No errors or warnings were reported, and no findings were new, changed
+or resolved. Two existing findings moved five lines with the edits:
+`Invoke-ConfigurationTransaction` to line 658 and `Assert-UninstallObject` to
+line 1006. Pester, AST parsing and `git diff --check` were not repeated.
+
+**Final review correction** — Version 2 rollback now validates each
+transaction-created directory before the first rollback mutation. It permits
+only immediate children that passed journal validation as targets, stages or
+backups. It checks nested transaction directories separately and permits
+entries already removed by a prior rollback attempt to remain absent. An
+unexpected entry prevents all rollback mutations and leaves recovery evidence
+intact. Non-recursive deletion and the serialized-writer boundary are unchanged.
+Approved install recovery now forwards the existing transaction checkpoint so
+the packaged tests can interrupt rollback itself and verify a successful retry.
+
+The configured Tester used PowerShell 7.7.1 and Pester 6.2.0. The final packaged
+v2 run verified refusal without partial changes, preservation of an incomplete
+header, cleanup of a verified empty stage, and resumption of interrupted
+rollback. The v1 journal suite was run because it shares the changed recovery
+function. Both launcher runs exited 0 with no execution errors.
+
+| Suite | Discovered | Passed | Failed | Skipped | Duration |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ProjectTransactionJournal.Tests.ps1` | 29 | 27 | 0 | 2 | 275.083 s |
+| `ConfigurationTransactionJournal.Tests.ps1` | 32 | 32 | 0 | 0 | 122.879 s |
+
+Both packaged link tests were skipped because Windows required administrator
+privileges for symbolic-link creation. The new dependency-release test checks
+restoration of the original link object and target and the original receipt.
+Before the final runs, two packaged assertions failed: the diagnostic match
+was sensitive to line wrapping, and the public recovery path did not forward
+the interruption hook. Both were corrected. The same earlier launcher run
+also selected the execution suite instead of the intended v1 journal suite;
+its 80 passes and 8 link skips preceded the final corrections and are not
+included in the table.
+
+All four PowerShell files changed for this correction parsed successfully.
+Unfiltered PSScriptAnalyzer 1.25.0 reported no findings in the journal script,
+public install script or v2 tests. The execution module reported 11
+informational `PSProvideCommentHelp` findings: 10 existing and one for the
+new internal `Repair-ProjectInstallation` entry point. There were no warnings
+or error-severity findings. The first analyzer attempt on that module emitted
+a null-reference error and stalled; a fresh per-file process completed with
+exit 0 and no execution errors. `git diff --check` exited 0 with no whitespace
+errors; Git warned about future LF-to-CRLF conversion for the two journal scripts.
+
+**Targeted native-link verification** — The two cases skipped in the packaged
+v2 run were manually verified on a link-capable Windows host with Pester 6.2.0.
+Interrupted symbolic-link recovery passed in 8.19 s; restoration of the original
+symbolic link and receipt passed in 13.39 s. The targeted run took 22.3 s:
+2 passed, 0 failed, 0 skipped, and 27 intentionally not run. This closes the
+native-link gap; it was not a repeat of the complete packaged v2 or repository suite.
+
+**Next action** — Implement
+[deterministic PowerShell static verification](#deterministic-powershell-static-verification)
+before beginning Stage 4.
 
 ### Delegated verification workflow checkpoint
 
@@ -253,7 +343,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | --- | --- | --- |
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
-| 3 | 3A committed; 3B project installation pending review | Destination-local transaction journals and interruption recovery |
+| 3 | 3A and 3B complete | Destination-local transaction journals and interruption recovery |
 | 4 | Planned | Project merge planning, installation, update and uninstall |
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |
@@ -369,12 +459,14 @@ Use the existing failure-injection/checkpoint conventions where practical.
 Test ordinary handled exceptions and simulated process interruption/recovery;
 these are distinct guarantees.
 
-- [ ] Stage 3B — Integrate complete production transactions and test
+- [x] Stage 3B — Integrate complete production transactions and test
   interruption during journal creation, partial staging,
   original-to-backup moves, replacement creation, receipt replacement,
   commit-decision writes and cleanup. Repeat recovery to establish idempotence.
   Verify original bytes and identities after rollback, intended state after
   commit, and retention of evidence when recovery is ambiguous.
+- [ ] After Stage 3B and before Stage 4 — Implement
+  [deterministic PowerShell static verification](#deterministic-powershell-static-verification).
 - [ ] Stage 4 — Test multi-file merges, missing and malformed sections,
   default/override marker changes and uninstall preserving surrounding
   content. Inject failures during install and uninstall and verify exact
@@ -439,7 +531,39 @@ without declaring one. This remains an outstanding Stage 8 task.
 
 ## Future improvements
 
-We want to remember these ideas without making them prerequisites for finishing the current feature. The examples below illustrate possible designs. They aren't supported configuration syntax.
+Most ideas below are not prerequisites for finishing the current feature.
+The static verification launcher is the exception, scheduled between Stages 3B
+and 4. The examples below illustrate possible designs; they are not supported
+configuration syntax.
+
+### Deterministic PowerShell static verification
+
+During Stage 3B, the Tester passed an array of file paths to
+`Invoke-ScriptAnalyzer -Path`, which accepts a single string. PSScriptAnalyzer
+1.25.0 loaded, but parameter binding failed and the wrapper exited 1 before
+producing findings. The authorized follow-up succeeded by passing one path
+per invocation.
+
+Implement a reusable `Invoke-PowerShellStaticVerification.ps1` immediately
+after Stage 3B is complete and before starting Stage 4:
+
+- Accept an explicit list of files and invoke PSScriptAnalyzer separately for
+  each selected file. Let callers select syntax parsing, static analysis, or
+  both independently.
+- Validate the required PowerShell version and, when analysis is selected,
+  the required PSScriptAnalyzer version. Report the versions actually used.
+- Emit structured per-file and aggregate results, with rule, severity,
+  file, line and message for each finding. Distinguish findings from execution
+  errors and document the execution statuses and exit codes. Keep failure
+  diagnostics concise without printing unnecessary successful execution output.
+- Reuse existing release and CI verification infrastructure where practical.
+  Keep the current incremental policy: check changed files during iteration
+  and use broader checks at the established checkpoints. Preserve analyzer
+  quality requirements, including unfiltered hygiene reporting and the
+  existing CI error gate; do not hide warnings or informational findings.
+- Keep the launcher independent of Codex, Copilot and project-specific
+  assumptions so it can eventually be distributed through
+  `DeveloperEnvironment.Configurations`.
 
 ### Resolve managed configuration conflicts without manual receipt repair
 
