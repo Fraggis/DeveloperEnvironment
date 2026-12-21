@@ -832,12 +832,24 @@ maintainers want to adopt the same instructions as shared project policy, we
 need a different workflow: publish selected portable files as ordinary
 Git-tracked project content.
 
-The configuration collection should remain the authoritative source. We would
-edit a shared instruction there, then deliberately propagate the reviewed
-version to each project that wants it. Contributors receive self-contained
-files through the product repository and do not need access to the original
-configuration collection. This gives us one maintained source and multiple
-published copies.
+Personal development settings reflect an individual's workflow; repository-wide
+policies define shared behaviour. For example, a `.gitattributes` rule can change
+how Git normalizes line endings or treats files in diffs and merges. Installing
+it as a personal preference could change how Git handles files in the checkout
+and, if committed, affect every contributor.
+
+Repository-wide policy management must require explicit opt-in for each target
+project, including projects the user owns. Repository ownership, write access
+and ownership of a fork do not establish authorization. Personal configuration
+packages must not deploy these policies implicitly through dependencies. In
+third-party repositories without explicit authorization, leave existing policy
+files untouched and do not create missing ones.
+
+`DeveloperEnvironment.Configurations` should remain the canonical source of
+reusable policy definitions. We would edit a shared definition there, then
+deliberately propagate the reviewed version to each opted-in project.
+Contributors receive self-contained files through the product repository and
+do not need access to the original configuration collection.
 
 However, portable guidance and personal configuration can coexist in a package.
 General coding principles and testing instructions may be suitable for public
@@ -850,8 +862,11 @@ public command interface yet.
 Publication needs different ownership rules from installation:
 
 - Normal installation must continue protecting existing Git-tracked files.
-- Publishing should prepare an explicitly requested change to approved tracked
-  files for review, without treating them as ordinary installed files.
+- For an explicitly managed policy, merge safely with existing content:
+  preserve unrelated rules and surface conflicts for review rather than
+  overwriting them. Prepare the resulting file for intentional inclusion in
+  Git, whether it is new or already tracked, without treating it as an
+  ordinary installed file.
 - If a contributor has edited a previously published file, detect the divergence
   and preserve the change until it is reconciled with the authoritative source.
 - Define how a locally installed file becomes a published file, including its
