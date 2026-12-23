@@ -80,8 +80,8 @@ function Get-ProjectManagedSectionPlan {
         -EndMarker $markers.EndMarker -Previous $Previous -CreatedByInstaller $created -Path $Destination -Remove:$remove
     $merge = if ($remove) { $Previous.Merge } else {
         [pscustomobject]@{
-            BeginMarker = $markers.BeginMarker; EndMarker = $markers.EndMarker
             Format = $markers.Format; DefaultsVersion = $markers.DefaultsVersion
+            BeginMarker = $markers.BeginMarker; EndMarker = $markers.EndMarker
             SeparatorBefore = $content.SeparatorBefore; SeparatorAfter = $content.SeparatorAfter
         }
     }
@@ -101,16 +101,23 @@ function New-ConfigurationPlan {
         [Parameter(Mandatory)][string]$ConfigurationRoot,
         [Parameter(Mandatory)][string]$Configuration,
         [switch]$Force,
-        [switch]$PlanManagedSections
+        [switch]$PlanManagedSections,
+        [switch]$EnableProjectV2
     )
 
     $ErrorActionPreference = 'Stop'
-    $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration `
-        -RequireExecutable:(-not $PlanManagedSections)
+    $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration
+    $stableExecution = $EnableProjectV2 -and $manifest.SchemaVersion -eq 2
+    if (-not ($PlanManagedSections -or $stableExecution)) {
+        Assert-ConfigurationExecutionSupported $manifest.ResolvedPackages
+    }
     if ($manifest.Scope -ne 'project') {
         throw "Configuration '$($manifest.Name)' is user-scoped and must be installed without ProjectPath."
     }
     $userScopePackages = @($manifest.ResolvedPackages | Where-Object Scope -eq 'user')
+    if ($stableExecution -and $userScopePackages.Count) {
+        throw 'Project schema version 2 cross-scope installation requires Stage 6.'
+    }
     $manifest.Files = @($manifest.Files | Where-Object ProviderScope -eq 'project')
     if (-not $IsWindows) {
         throw 'Configuration receipts require reliable filesystem object identities, currently supported only on Windows.'
@@ -119,24 +126,37 @@ function New-ConfigurationPlan {
         throw "Project directory does not exist: $ProjectPath"
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ForExecution:(-not $PlanManagedSections))
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
     foreach ($catalogReceipt in $catalog) {
         $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
             -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)
     }
-    $receipt = if ($PlanManagedSections) {
+    $receipt = if ($PlanManagedSections -or $stableExecution) {
         Find-ConfigurationInstallation -ProjectRoot $root -ConfigurationRoot $ConfigurationRoot -Manifest $manifest -Catalog $catalog
     }
     else {
         $namedReceipts = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
         if ($namedReceipts.Count -gt 1) { throw "Ambiguous receipts for configuration '$($manifest.Name)'." }
-        if ($namedReceipts.Count -eq 1) { $namedReceipts[0] }
+        if ($namedReceipts.Count -eq 1) {
+            if ($namedReceipts[0].SchemaVersion -eq 5) {
+                throw 'Receipt execution is not supported with a legacy manifest for an ID-addressed installation.'
+            }
+            $namedReceipts[0]
+        }
     }
-    if ($null -ne $receipt -and -not $PlanManagedSections) {
+    if ($null -ne $receipt -and -not ($PlanManagedSections -or $stableExecution)) {
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
     }
-    $receiptPath = if ($PlanManagedSections -and $receipt) { $receipt.Path }
+    $configurationOrigin = if ($stableExecution) { Get-ConfigurationRootOrigin $ConfigurationRoot }
+    $receiptPath = if ($stableExecution) {
+        Get-ConfigurationReceiptPath -ProjectRoot $root -PackageId $manifest.Id -ConfigurationRootIdentity $configurationOrigin.Identity
+    }
+        elseif ($PlanManagedSections -and $receipt) { $receipt.Path }
         else { Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration $manifest.Name }
+    if ($stableExecution -and $receipt -and $receipt.SchemaVersion -eq 5 -and
+        @($receipt.Dependencies | Where-Object Scope -eq 'user').Count) {
+        throw 'Project schema version 2 cross-scope installation requires Stage 6.'
+    }
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
     $receiptDirectories = if ($null -eq $receipt) {
         @(Get-MissingDirectory (Split-Path -Parent $receiptPath))
@@ -172,15 +192,18 @@ function New-ConfigurationPlan {
                 throw "Dependency destination conflict at '$($file.Destination)' between provider packages '$($providerNames -join ', ')': symbolic-link sources differ."
             }
             $existing.Provenance.Add($provenance)
+            $null = $existing.ProviderSourcePaths.Add($file.SourcePath)
         }
         else {
             $resolvedFiles.Add($file.Destination, [pscustomobject]@{
                 File = $file
                 SourceBytes = $sourceBytes
                 Provenance = [Collections.Generic.List[object]]::new()
+                ProviderSourcePaths = [Collections.Generic.HashSet[string]]::new($comparer)
             })
             $resolvedDestinations.Add($file.Destination)
             $resolvedFiles[$file.Destination].Provenance.Add($provenance)
+            $null = $resolvedFiles[$file.Destination].ProviderSourcePaths.Add($file.SourcePath)
         }
     }
     $separator = [IO.Path]::DirectorySeparatorChar
@@ -217,12 +240,20 @@ function New-ConfigurationPlan {
             throw "Receipt ownership conflict at '$($file.Destination)': cannot change between whole-file and managed-section ownership."
         }
         $existingClaims = [Collections.Generic.List[object]]::new()
+        $validateProviderSources = $stableExecution
         foreach ($candidateReceipt in $catalog) {
             if ($receipt -and $candidateReceipt.Path -eq $receipt.Path) { continue }
             foreach ($candidateFile in $candidateReceipt.Files) {
                 if ([string]::Equals($candidateFile.Destination, $file.Destination, $comparison)) {
                     if ($merge -or ($candidateReceipt.SchemaVersion -eq 5 -and $candidateFile.Strategy -ceq 'merge')) {
                         throw "Receipt ownership conflict at '$($file.Destination)': a managed section requires one owner."
+                    }
+                    if ($PlanManagedSections -or $stableExecution -or $candidateReceipt.SchemaVersion -eq 5) {
+                        if (-not $configurationOrigin) { $configurationOrigin = Get-ConfigurationRootOrigin $ConfigurationRoot }
+                        if ($candidateReceipt.ConfigurationRoot.Identity -cne $configurationOrigin.Identity) {
+                            throw "Receipt ownership conflict at '$($file.Destination)': shared claim from '$($candidateReceipt.Configuration)' belongs to another configuration root."
+                        }
+                        $validateProviderSources = $true
                     }
                     Assert-ConfigurationReceiptState -Receipt $candidateReceipt -ProjectRoot $root
                     if ($candidateFile.Type -cne $file.InstallMode) {
@@ -242,7 +273,7 @@ function New-ConfigurationPlan {
                     foreach ($provider in $candidateProvenance) {
                         $providerPath = Get-PlanProvenanceSourcePath -ConfigurationRoot $ConfigurationRoot `
                             -Provenance $provider -PackageCache $providerCache -Claim $candidateFile `
-                            -PlanManagedSections:$PlanManagedSections
+                            -PlanManagedSections:($PlanManagedSections -or $stableExecution -or $candidateReceipt.SchemaVersion -eq 5)
                         if ($file.InstallMode -eq 'Copy') {
                             if (-not (Test-BytesEqual $sourceBytes ([IO.File]::ReadAllBytes($providerPath)))) {
                                 throw "Receipt ownership conflict at '$($file.Destination)': configuration '$($candidateReceipt.Configuration)' (provider '$($provider.ProviderPackage)') has different content from incoming provider '$($file.ProviderPackage)'."
@@ -251,6 +282,7 @@ function New-ConfigurationPlan {
                         elseif (-not [string]::Equals($providerPath, $file.SourcePath, $comparison)) {
                             throw "Receipt ownership conflict at '$($file.Destination)': configuration '$($candidateReceipt.Configuration)' (provider '$($provider.ProviderPackage)') links to a different source than incoming provider '$($file.ProviderPackage)'."
                         }
+                        $null = $resolved.ProviderSourcePaths.Add($providerPath)
                     }
                     $existingClaims.Add([pscustomobject]@{
                         Receipt = $candidateReceipt
@@ -270,8 +302,7 @@ function New-ConfigurationPlan {
                 -SourceBytes $sourceBytes -Previous $previousFile
             $original = $managedSection.OriginalBytes
             $action = if (-not $managedSection.DestinationExisted) { 'CreateManagedSection' }
-                elseif ($owned -and $file.Format -ceq $previousFile.Merge.Format -and
-                    $file.DefaultsVersion -eq $previousFile.Merge.DefaultsVersion -and
+                elseif ($owned -and
                     (Test-BytesEqual $original $managedSection.IntendedBytes)) { 'Unchanged' }
                 elseif ($owned) { 'UpdateManagedSection' }
                 else { 'InsertManagedSection' }
@@ -334,9 +365,16 @@ function New-ConfigurationPlan {
                 InstallMode = $file.InstallMode
                 Action = $action
                 SourceBytes = $sourceBytes
+                ProviderSourcePaths = if ($validateProviderSources) { @($resolved.ProviderSourcePaths | Sort-Object) }
                 OriginalBytes = $original
                 Strategy = $file.Strategy
                 ManagedSection = $managedSection
+                ReceiptMetadataChanged = $stableExecution -and (
+                    (-not $owned -and $existingClaims.Count -gt 0) -or
+                    ($owned -and (($merge -and ($managedSection.Merge | ConvertTo-Json -Compress) -cne
+                        ($previousFile.Merge | ConvertTo-Json -Compress)) -or
+                    (ConvertTo-Json -InputObject $resolved.Provenance.ToArray() -Depth 10 -Compress) -cne
+                        (ConvertTo-Json -InputObject $previousFile.Provenance -Depth 10 -Compress))))
                 ExcludeFromGit = $file.ExcludeFromGit
                 ReceiptOwned = $owned
                 AdoptionIdentity = $adoptionIdentity
@@ -382,6 +420,7 @@ function New-ConfigurationPlan {
         foreach ($oldFile in $receipt.Files) {
             if ($plannedDestinations.Contains($oldFile.Destination)) { continue }
             if ($receipt.SchemaVersion -eq 5 -and $oldFile.Strategy -ceq 'merge') {
+                if ($stableExecution) { throw "Managed-section removal requires Stage 4C: '$($oldFile.Destination)'." }
                 $destination = Join-Path $root $oldFile.Destination
                 Assert-SafeDestinationParent -RepositoryRoot $root -Path $destination
                 Assert-UntrackedPlanDestination -Root $root -RelativePath $oldFile.Destination
@@ -420,6 +459,9 @@ function New-ConfigurationPlan {
             }
             $releasePath = [IO.Path]::GetFullPath((Join-Path $root $oldFile.Destination))
             Assert-SafeDestinationParent -RepositoryRoot $root -Path $releasePath
+            if ($stableExecution -and -not $otherClaims.Count) {
+                Assert-UntrackedPlanDestination -Root $root -RelativePath $oldFile.Destination
+            }
             $dependencyReleases.Add([pscustomobject]@{
                 Entry = $oldFile
                 DestinationPath = $releasePath
@@ -528,6 +570,9 @@ function New-ConfigurationPlan {
     return [pscustomobject]@{
         Configuration = $manifest.Name
         PlanningOnly = [bool]$PlanManagedSections
+        StableExecution = $stableExecution
+        ConfigurationOrigin = $configurationOrigin
+        PackageId = $manifest.Id
         UserScopeDependencies = @($userScopePackages | ForEach-Object Name)
         ProjectRoot = $root
         ConfigurationRoot = [IO.Path]::GetFullPath($ConfigurationRoot)
@@ -558,4 +603,4 @@ function New-ConfigurationPlan {
     }
 }
 
-Export-ModuleMember -Function New-ConfigurationPlan
+Export-ModuleMember -Function New-ConfigurationPlan, Assert-UntrackedPlanDestination

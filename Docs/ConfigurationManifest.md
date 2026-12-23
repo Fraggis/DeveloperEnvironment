@@ -85,7 +85,7 @@ See [dependencies and shared ownership](DependenciesAndSharedOwnership.md) for d
 
 ## Manifest schema version 2
 
-New packages can use schema version 2 with an immutable, lowercase reverse-domain-style `id`, a changeable display `name`, optional `previousNames` aliases, and explicit file mappings. Aliases are validated but are not used for receipt discovery in this version. Dependencies continue to refer to package names, preserving the existing dependency contract.
+New packages can use schema version 2 with an immutable, lowercase reverse-domain-style `id`, a changeable display `name`, optional `previousNames` aliases, and explicit file mappings. Aliases can locate legacy project receipts but do not by themselves prove ownership. Dependencies continue to refer to package names, preserving the existing dependency contract.
 
 ```json
 {
@@ -107,7 +107,13 @@ New packages can use schema version 2 with an immutable, lowercase reverse-domai
 }
 ```
 
-Every v2 file mapping must declare `strategy` as `copy` or `merge`. Strategy is independent of `installMode`: copy supports `Copy` and `SymbolicLink`; merge requires `Copy`. `format` and paired `markers` overrides are allowed only for merge entries. Without `format`, the destination extension must identify exactly one known format. Markers support the `{PackageId}` token, resolved from the stable package ID. A custom format requires both explicit markers. V2 supports validation and [internal read-only project planning](TransactionJournal.md#stage-4a-read-only-managed-section-plans). Installation and synchronization reject a selected v2 package or any v2 dependency before writing files or receipts.
+Every v2 file mapping must declare `strategy` as `copy` or `merge`. Strategy is independent of `installMode`: copy supports `Copy` and `SymbolicLink`; merge requires `Copy`. `format` and paired `markers` overrides are allowed only for merge entries. Without `format`, the destination extension must identify exactly one known format. Markers support the `{PackageId}` token, resolved from the stable package ID. A custom format requires both explicit markers.
+
+V2 installation requires a selected project-scoped v2 package, exclusively
+project-scoped dependencies, and a [supported durable project transaction](TransactionJournal.md#invoking-recovery-and-filesystem-compatibility).
+A v1 package cannot use a v2 dependency. V2 user installation,
+synchronization, uninstall and removal of an installed managed mapping
+are not supported.
 
 Format defaults are defined in the packaged `Resources/Defaults.json` resource. Its schema and defaults versions, format IDs, extension assignments, merge support, and marker templates are validated while v2 manifests are read. Markdown and PowerShell provide marker defaults. JSON is recognized but does not support marker-based merging; structural JSON merging is not implemented. Unknown extensions require an explicit known format, and duplicate/ambiguous extension assignments in the defaults resource are rejected.
 

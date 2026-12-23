@@ -2,17 +2,16 @@
 
 The packaged module uses destination-local journals for eligible project-only
 install and update transactions. Version 1 is the Stage 3A regular-file and
-receipt prototype, and remains readable. Version 2 supports the production
-install planner without changing project receipts from schema v4 or enabling
-manifest v2 execution. Uninstall, synchronization and user execution still
+receipt prototype, and remains readable. Journal version 2 supports
+project receipt v4 and v5 writes and v4-to-v5 migration as part of project
+installation. Uninstall, synchronization and user execution still
 use their existing transaction mechanisms.
 
-## Stage 4A: read-only managed-section plans
+## Project managed-section plans
 
-The internal project planner can opt into manifest v2 and receipt v5
-planning. Its result is explicitly non-executable. Normal installation
-still uses the executable planner and retains the manifest and receipt
-version guards. No journal format or receipt writing changes in Stage 4A.
+Read-only plans remain non-executable. Install uses the same planner to
+build executable plans for project-only v2 manifests. It rejects removal
+proposals before installation can mutate any destination.
 
 The planner records original bytes and object identity separately from the
 complete intended destination bytes and the original source payload. It
@@ -37,9 +36,10 @@ Project tracked-path checks account for case-insensitive Windows destinations.
 Legacy user v1 updates still use their original payload-BOM and newline
 conventions so reinstalling the same payload does not change the owned hash.
 
-Stage 4B must revalidate planned snapshots and connect them to the existing
-durable execution and receipt-writing path before enabling public updates
-or removal. A Stage 4A plan alone is not authorization to write.
+The executor checks the original file's bytes and identity and verifies
+the source payload independently. It stages the complete intended bytes
+using the ordinary file operation. Unchanged bytes do not need a file
+operation even when receipt metadata changes.
 
 ## Location and ownership
 
@@ -199,9 +199,18 @@ bytes are deferred until the actual installed identities are available.
 Before a receipt is replaced, its staged bytes and identity are bound to
 its reserved operation by a flushed Stage record. The same record protocol
 binds payload stages before publishing them. The commit frame requires
-validated source and installed content, Git excludes, shared ownership and
-v4 receipts, and actual installed identities for all planned replacements.
+validated source and installed content, Git excludes, shared ownership,
+affected receipts, and actual installed identities for all planned replacements.
 Handled failures and process recovery use the same rollback code.
+
+A v4-to-v5 migration reserves both receipt addresses in the same journal.
+The legacy address is a receipt-area removal restricted to a verified
+name-derived leaf with no intended content. The new ID-derived receipt is
+materialized like any other receipt after the payload is installed. Before
+the decision, rollback restores the original receipt and file objects;
+after the decision, recovery retains the verified v5 receipt and finishes
+cleanup. The pending shared record protects exclusion claims across this
+transition.
 
 The version 2 header binds the Git common directory and resolved exclude
 path as well as the worktree Git directory. It records operation areas,
@@ -274,14 +283,13 @@ or a worktree containing a source to be written.
 Check local fixed NTFS capability for the project, worktree metadata
 and common Git metadata independently. Configurations outside the verified
 capabilities, including hard-linked excludes that legacy edits in place,
-use the whole legacy transaction and report that choice. Cross-scope
-dependency registration or release also uses the whole legacy path until
-Stage 6. An unresolved journal, ownership failure or ambiguous evidence
+use the whole legacy transaction only where legacy execution supports the
+operation. Legacy cross-scope dependency registration or release also uses
+the whole legacy path until Stage 6. V2 project operations require the
+durable boundary and reject cross-scope transactions. An unresolved journal, ownership failure or ambiguous evidence
 never authorizes fallback. The installer does not claim portable durable
 recovery from merely obtaining a Windows file ID; see the filesystem
 differences in Microsoft's [file information documentation](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information#remarks).
 
-Next: review this project-only install/update integration before converting
-the remaining project or user execution paths. Stage 4 merge execution,
-Stage 5 receipt migration, Stage 6 coordination and Stage 7 independent
-synchronization are not part of this boundary.
+Stage 4C managed-section removal, Stage 5 user receipt migration, Stage 6
+coordination and Stage 7 independent synchronization are outside this boundary.

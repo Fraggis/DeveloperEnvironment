@@ -1,8 +1,8 @@
 function Write-InstallConfigurationSummary {
     param([object[]]$Entries, [bool]$Planned)
 
-    $installed = @($Entries | Where-Object Action -in @('CreateCopy', 'CreateSymbolicLink')).Count
-    $updated = @($Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink')).Count
+    $installed = @($Entries | Where-Object Action -in @('CreateCopy', 'CreateSymbolicLink', 'CreateManagedSection')).Count
+    $updated = @($Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink', 'InsertManagedSection', 'UpdateManagedSection')).Count
     $adopted = @($Entries | Where-Object Action -eq 'AdoptCopy').Count
     $unchanged = @($Entries | Where-Object Action -eq 'Unchanged').Count
     $unmanaged = @($Entries | Where-Object {
@@ -39,7 +39,9 @@ function Get-InstallReportEntry {
         $root = if ($scope -eq 'Project') { $scopePlan.ProjectRoot } else { $scopePlan.Root }
         foreach ($entry in $scopePlan.Entries) {
             [pscustomobject]@{
-                Action = $entry.Action; InstallMode = $entry.InstallMode; ReceiptOwned = $entry.ReceiptOwned
+                Action = $entry.Action
+                InstallMode = if ($scope -eq 'Project' -and $entry.ManagedSection) { 'Managed section' } else { $entry.InstallMode }
+                ReceiptOwned = $entry.ReceiptOwned
                 SharedClaims = $entry.SharedClaims; SourcePath = $entry.SourcePath
                 DestinationPath = $entry.DestinationPath; Root = $root; Scope = $scope
             }
@@ -63,8 +65,8 @@ function Write-InstallConfigurationFileTree {
     $files = @(
         foreach ($entry in $Entries) {
             $status = switch ($entry.Action) {
-                { $_ -in @('CreateCopy', 'CreateSymbolicLink') } { 'Install' }
-                { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink') } { 'Update' }
+                { $_ -in @('CreateCopy', 'CreateSymbolicLink', 'CreateManagedSection') } { 'Install' }
+                { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink', 'InsertManagedSection', 'UpdateManagedSection') } { 'Update' }
                 'AdoptCopy' { 'Adopt' }
                 'Unchanged' { 'Unchanged' }
                 'Remove' { 'Remove' }
@@ -106,9 +108,11 @@ function Install-DEConfiguration {
     not require ProjectPath and use separate receipts. Installation and receipt updates roll back
     handled failures. Use -WhatIf to review a project installation without modifying files.
 
-    Copy-managed files are synchronized; symbolic links point to package sources and are not
-    synchronized. Links cannot be adopted or replaced with -Force. Receipts use schema version 4
-    only. Installation emits operation and summary information, not structured pipeline output.
+    Project v2 packages can install or update managed sections using the durable project
+    transaction and v5 receipts. Project synchronization is still limited to copy-managed
+    files in v4-only worktrees. Links point to package sources and cannot be adopted or
+    replaced with -Force. Installation emits operation and summary information, not structured
+    pipeline output.
 
     .PARAMETER ProjectPath
     Existing directory in the target Git worktree for project-scoped packages. Omit for
@@ -165,7 +169,13 @@ function Install-DEConfiguration {
         $InformationPreference = 'Continue'
     }
 
-    $resolvedManifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration -RequireExecutable
+    $resolvedManifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration
+    if ($resolvedManifest.Scope -eq 'user' -or $resolvedManifest.SchemaVersion -ne 2) {
+        Assert-ConfigurationExecutionSupported $resolvedManifest.ResolvedPackages
+    }
+    elseif (@($resolvedManifest.ResolvedPackages | Where-Object Scope -eq 'user').Count) {
+        throw 'Project schema version 2 cross-scope installation requires Stage 6.'
+    }
     if ($resolvedManifest.Scope -eq 'user') {
         Write-Information -MessageData 'User-scoped configuration installation:'
         Write-ConfigurationTreeRow -Rows @(
@@ -203,10 +213,10 @@ function Install-DEConfiguration {
     }
 
     $plan = New-ConfigurationPlan -ProjectPath $ProjectPath -ConfigurationRoot $ConfigurationRoot `
-        -Configuration $Configuration -Force:$Force
+        -Configuration $Configuration -Force:$Force -EnableProjectV2
     Assert-ConfigurationPlanContract $plan
     $current = New-ConfigurationPlan -ProjectPath $plan.ProjectRoot `
-        -ConfigurationRoot $plan.ConfigurationRoot -Configuration $plan.Configuration -Force:$plan.Force
+        -ConfigurationRoot $plan.ConfigurationRoot -Configuration $plan.Configuration -Force:$plan.Force -EnableProjectV2
     Assert-ConfigurationPlanContract $current
     if (($plan | ConvertTo-Json -Depth 20 -Compress) -cne
         ($current | ConvertTo-Json -Depth 20 -Compress)) {
@@ -218,8 +228,17 @@ function Install-DEConfiguration {
     )
     $ownerKey = Get-ProjectDependencyOwnerKey -ProjectRoot $plan.ProjectRoot `
         -Configuration $plan.Configuration -InstallationId $plan.InstallationId
+    $requiresJournal = $plan.StableExecution -or @($plan.SharedClaims | Where-Object { $_.Receipt.SchemaVersion -eq 5 }).Count
     $registrationAlreadyExisted = Test-UserConfigurationDependencyRegistration `
-        -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey
+        -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey -MatchProjectIdentity:$requiresJournal
+    if ($requiresJournal) {
+        if ($registrationAlreadyExisted -or $plan.UserScopeDependencies.Count) {
+            throw 'Installation with stable project receipts cannot change user dependency registrations before Stage 6.'
+        }
+        if (-not (Test-ProjectInstallationJournalCapability -Plan $plan)) {
+            throw 'Installation with stable project receipts requires a worktree and Git metadata within the verified NTFS recovery envelope.'
+        }
+    }
 
     $userPlan = if ($plan.UserScopeDependencies.Count -gt 0) {
         Get-UserConfigurationInstallPlan -Manifest $resolvedManifest -ConfigurationRoot $ConfigurationRoot -DependentInstallations @($ownerKey)
@@ -291,9 +310,13 @@ function Install-DEConfiguration {
     if ($plan.ExcludeClaimsChanged -and -not $plan.ExcludeChanged) {
         Write-Verbose 'Receipt (proposed): update managed Git exclusion claims.'
     }
+    $receiptChanged = $plan.StableExecution -and $plan.Receipt -and (
+        $plan.Receipt.Path -cne $plan.ReceiptPath -or $plan.Configuration -cne $plan.Receipt.Configuration -or
+        @($plan.Entries | Where-Object ReceiptMetadataChanged).Count -gt 0)
+    if ($receiptChanged) { Write-Verbose "Receipt (proposed): update stable ownership at '$($plan.ReceiptPath)'." }
     $hasChanges = @($plan.Entries | Where-Object Action -ne 'Unchanged').Count -gt 0 -or
     $plan.DependencyReleases.Count -gt 0 -or $plan.ExcludeChanged -or $plan.ExcludeClaimsChanged -or
-    $null -eq $plan.Receipt -or $originChanged -or $plan.UserScopeDependencies.Count -gt 0 -or
+    $null -eq $plan.Receipt -or $originChanged -or $receiptChanged -or $plan.UserScopeDependencies.Count -gt 0 -or
     ($registrationAlreadyExisted -and $plan.UserScopeDependencies.Count -eq 0)
     if (-not $hasChanges) {
         Assert-TransactionIgnored $plan
@@ -319,7 +342,7 @@ function Install-DEConfiguration {
             throw
         }
     }
-    elseif ($registrationAlreadyExisted -or -not (Test-ProjectInstallationJournalCapability -Plan $plan)) {
+    elseif (-not $requiresJournal -and ($registrationAlreadyExisted -or -not (Test-ProjectInstallationJournalCapability -Plan $plan))) {
         $reason = if ($registrationAlreadyExisted) { 'release of an existing user dependency registration' }
             else { 'a worktree or Git metadata location is outside the verified NTFS recovery envelope' }
         Write-Verbose "Automatic interruption recovery is unavailable for this installation. Reason: $reason."

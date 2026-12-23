@@ -12,21 +12,20 @@ Imagine you work on three projects that each have their own VS Code instruction 
 
 That's why a project package can depend on the user-scoped Codex package. The project keeps its own rules. The Codex package adds the instructions for discovering those rules to a shared `~/.codex/AGENTS.md`. If you've already written personal guidance there, it needs to survive installation, updates and removal.
 
-**Where we are now** — User-scoped packages work with legacy receipts. Project installation uses durable journaling for eligible v4 operations, and Stage 4A adds internal, read-only managed-section planning. Public deployment of project managed sections remains disabled.
+**Where we are now** — User-scoped packages work with legacy receipts. Stage 4B
+connects project managed-section installation and update to the durable
+journal. Project managed-section removal remains Stage 4C.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
 ## Current checkpoint
 
 - **Active feature** — User-scoped configurations and per-file managed sections
-- **Branch** — `feature/user-scoped-configurations`. The Reviewer workflow
-  checkpoint follows the static verification launcher (`435117b`).
-- **Status** — Stage 3A is committed as `5ba57b1`, including the journal
-  preflight and hard-link regression. Stage 3B preparation is committed as
-  `3192258`. Stage 3B project-only install/update integration is implemented
-  and reviewed. Stage 3B is complete (`447170a`), including rollback precheck and native
-  symbolic-link verification.
-  The related configuration collection was not modified.
+- **Branch** — `feature/user-scoped-configurations`.
+- **Baseline** — Stage 4A is committed as `9d84943`. Stage 3A (`5ba57b1`)
+  and Stage 3B (`447170a`) established the existing journal and production
+  project install/update recovery. The related configuration collection was
+  not modified.
 
 **Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
 and kept v2 execution disabled. The sync follow-ups (`921ece6`, `deaf2a7`)
@@ -43,8 +42,7 @@ targets must still validate. Aliases are discovery hints, not ownership
 proof. Stage 5 must retain conservative source mapping and payload checks
 for user v1 receipts because they lack recorded source provenance.
 
-Normal writes remain project v4 and user v1. Worktree execution rejects
-v5 catalogs at the existing receipt-conflict boundary. Legacy user operations
+Legacy manifests still write project v4 and user v1. Legacy user operations
 reject relevant v2 claims, stable dependency references and duplicate
 v1/v2 installation UUIDs before mutation. Unrelated valid v1 installations
 remain usable. See [receipt compatibility](ReceiptCompatibility.md).
@@ -247,10 +245,9 @@ counts and preservation of shared files. Both edited PowerShell files parsed;
 PSScriptAnalyzer 1.25.0 reported only existing informational positioning
 findings in the dependency tests. No unrelated suites were rerun.
 
-**Stage 4A** — The internal planner proposes managed-section creation,
-insertion, update and removal. Project planning and legacy user operations
-share the managed-section processor. See the [planning contract](TransactionJournal.md#stage-4a-read-only-managed-section-plans).
-Public manifest v2 and project receipt v5 execution remain disabled.
+**Stage 4A (`9d84943`)** — The internal planner proposes managed-section
+creation, insertion, update and removal. Project planning and legacy user
+operations share the [managed-section processor](TransactionJournal.md#project-managed-section-plans).
 
 On PowerShell 7.7.1 with Pester 6.2.0, the corrected managed-section,
 user-scope and project-planning cases had 44 passes, no failures and one
@@ -261,8 +258,54 @@ mappings, and legacy user payload BOM and newline behavior. Independent
 re-review accepted all three corrections. Static
 verification found no parse or analyzer errors. Three warnings remained on
 unchanged user-scope code and test setup. Git whitespace checks passed.
-No full suite was run. Stage 4B is the next milestone; it must connect these
-proposals to the existing journal and receipt-writing path.
+No full suite was run.
+
+**Stage 4B** — A selected project v2 manifest can install and update project
+copy, link and merge entries in the same journal. The executor verifies the
+planned original and source separately, stages complete destination bytes,
+and validates installed state before the decision. Stable v5 receipts record
+installed identities, resolved merge metadata and provenance. Relevant v4
+migration preserves the installation UUID and retires the legacy address
+within that decision. A receipt-only change does not rewrite a managed file.
+
+The independent review found gaps involving legacy holders after a worktree
+move, shared claims from another configuration root, stale secondary
+providers and paths that become tracked during a dependency release.
+The corrections use project-root identity and installation UUID to refuse
+cross-scope migration, require a common collection identity for stable
+sharing, recheck every contributing source, and recheck tracked releases
+before the commit decision.
+
+The configured Tester used PowerShell 7.7.1 and Pester 6.2.0. The final
+focused run had 40 passes and one skip. The three affected compatibility
+suites passed all 61 cases after the corrections. The earlier six-suite
+compatibility run had 185 passes and 11 skips, including those three suites;
+the counts are not additive. Manifest v2 validation and execution guards had
+20 passes. The packaged journal run had 36 passes and two skips among the
+retained cases, covering exact rollback and committed recovery across file
+publication, legacy receipt retirement, v5 staging and publication, and the
+commit decision. The separate filesystem-envelope assertion was moved to
+the public-command suite after console wrapping made its original assertion
+unreliable; the replacement passed. All skips were due to Windows
+symbolic-link creation privileges, so native mixed-link execution was not
+verified on this host. No full repository suite was run.
+
+Static verification found no parse or analyzer errors. The last scoped
+analysis reported two existing `PSUseShouldProcessForStateChangingFunctions`
+warnings in the unchanged user removal functions and 30 informational
+findings. Diff whitespace checks passed. The independent Reviewer accepted
+the corrected snapshot and its evidence.
+
+**Stage 4C handoff** — Implement journaled removal using receipt markers,
+identity, block hash and boundary metadata. Retain a pre-existing file and
+its unrelated bytes, remove an installer-created file only if no unrelated
+content remains, and verify exact rollback and committed recovery. Legacy
+uninstall and sync still reject mixed v4/v5 catalogs, even when targeting
+unrelated v4 records. Do not lift those barriers by skipping v5 validation;
+uninstall compatibility belongs with Stage 4C and synchronization compatibility
+needs its own validated execution path. Project v2 has no fallback outside
+the durable envelope. User v2, cross-scope coordination and v2 synchronization
+remain deferred.
 
 ### Deterministic PowerShell static verification
 
@@ -440,8 +483,8 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 ### Current implementation limits
 
 - Schema v1 supports project and user packages. The Codex example uses a user-scoped managed section. SampleProject depends on Codex.
-- Schema v2 parsing supports stable IDs, previous names, explicit file strategies and versioned format defaults. Installation and sync reject v2 anywhere in the selected dependency graph. Unrelated valid v2 packages may coexist with v1.
-- Project receipts are v4 in Git metadata. User receipts are v1 in the user-local receipt directory. Current project and user transactions are separate. Global sync still has a single failure boundary.
+- A selected project v2 package with project-only dependencies can install or update within the verified durable boundary. V1 cannot install a v2 dependency; user v2 and synchronization still reject v2 execution.
+- Project receipts are v4 or v5 in worktree Git metadata. User writes remain v1. Current project and user transactions are separate. Global sync still has a single failure boundary.
 - The Stage 1 follow-up requires whole-file ownership of each existing copy destination, protects managed sections from silent conversion to whole-file ownership and checks execution eligibility in the direct user installer.
 
 ## Implementation plan
@@ -451,7 +494,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
 | 3 | 3A and 3B complete | Destination-local transaction journals and interruption recovery |
-| 4 | 4A implemented; 4B pending | Internal project merge planning, then durable installation, update and uninstall |
+| 4 | 4A and 4B complete | Durable project installation and update; 4C removal pending |
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |
 | 7 | Planned | Independent project outcomes during global sync |

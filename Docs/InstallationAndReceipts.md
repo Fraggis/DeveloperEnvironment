@@ -1,6 +1,6 @@
 # Installation, receipts, and uninstall safety
 
-Use `Install-DEConfiguration` to install a selected package and its resolved dependencies. Installation establishes ownership and records source, destination, deployed state, and filesystem identity in receipts. It is not a synchronization operation and does not merge later edits.
+Use `Install-DEConfiguration` to install a selected package and its resolved dependencies. Installation establishes ownership and records source, destination, deployed state, and filesystem identity in receipts. It is not a synchronization operation. Project v2 packages can insert or update a managed section without changing unrelated content; edits inside the owned block are conflicts even with `-Force`.
 
 Preview before execution:
 
@@ -51,18 +51,29 @@ SilentlyContinue` is supplied; stream 6 can still be redirected or discarded.
 
 ## Receipts and transactions
 
-Only receipt schema version 4 is supported. Versions 2 and 3, and all other unsupported versions, are rejected before installation state is changed; receipts are never silently reinterpreted or upgraded. Receipts are stored under the target worktree's Git metadata directory, including linked worktrees. They do not live in the package root. Version 4 entries record each consumer claim, provider package, provider-relative source path, dependency chain, deployed state, object identity, and configuration-root path and filesystem identity.
+Project receipt versions 4 and 5 are supported for installation. Receipts are
+stored under the target worktree's Git metadata directory, including linked
+worktrees. They record provider, source, dependency chain, deployed state,
+object identity and configuration-root provenance. Version 5 also records
+stable package identity and managed-section ownership. Discovery alone
+never changes a receipt; a supported v2 install can migrate a matching v4
+receipt as part of the journaled transaction.
 
 This describes **project-scoped** receipts. User-scoped installations use separate schema-version-1
 receipts under `%LOCALAPPDATA%\DeveloperEnvironment\Receipts\`; see
 [user-scoped configurations](UserScopedConfigurations.md). Existing project receipt-v4 files and
 their Git-metadata locations are unchanged.
 
-Project-only installs and updates use a durable transaction on supported local NTFS worktrees and Git metadata locations. The transaction covers files, directories, file links, Git excludes and all affected v4 receipts. Replacements preserve verified originals until commit. On a subsequent install, pending recovery requires approval before the installer builds a new plan. WhatIf and declined recovery leave the evidence unchanged. Uninstall and synchronization block overlapping pending installations rather than changing them. If recovery cannot verify the journal or objects, preserve the reported evidence and resolve the conflict before retrying.
+Project-only installs and updates use a durable transaction on supported local NTFS worktrees and Git metadata locations. The transaction covers files, directories, file links, Git excludes and all affected v4 and v5 receipts. Replacements preserve verified originals until commit. On a subsequent install, pending recovery requires approval before the installer builds a new plan. WhatIf and declined recovery leave the evidence unchanged. Uninstall and synchronization block overlapping pending installations rather than changing them. If recovery cannot verify the journal or objects, preserve the reported evidence and resolve the conflict before retrying.
 
-Otherwise supported filesystem layouts outside the verified recovery envelope and installations that register or release user-scoped dependencies use the complete legacy transaction and report the fallback. Legacy execution rolls back handled failures only. Neither mode guarantees recovery after a power loss or concurrent filesystem changes.
+Otherwise supported legacy installations can fall back to the complete legacy
+transaction outside the verified recovery envelope or when registering or
+releasing user dependencies. V2 project installs and updates that write a
+v5 receipt do not fall back. Legacy execution rolls back handled failures
+only. Neither mode guarantees recovery after a power loss or concurrent
+filesystem changes.
 
-Newly managed Git exclude entries carry a tool-owned comment marker and are recorded in the corresponding v4 receipt. During update or uninstall, shared patterns remain until the final receipt releases its claim, including receipts in linked worktrees that share the same Git exclude file. If linked-worktree ownership cannot be validated, removal of a managed rule stops. Untagged entries, including entries created by older installations that did not record exclude ownership, are preserved because their ownership cannot be proven.
+Newly managed Git exclude entries carry a tool-owned comment marker and are recorded in the corresponding project receipt. During update or uninstall, shared patterns remain until the final receipt releases its claim, including receipts in linked worktrees that share the same Git exclude file. If linked-worktree ownership cannot be validated, removal of a managed rule stops. Untagged entries, including entries created by older installations that did not record exclude ownership, are preserved because their ownership cannot be proven.
 
 ### Committed backup cleanup warning
 
@@ -92,6 +103,9 @@ Omit `-Configuration` to uninstall every configuration recorded in that project:
 ```powershell
 Uninstall-DEConfiguration -ProjectPath '<project-directory>' -WhatIf
 ```
+
+Project uninstall is currently limited to worktrees with only v4 receipts.
+It does not remove a section or a v5 receipt, even with `-WhatIf`.
 
 Before removing anything, the command validates all selected receipts and every present managed object's type, recorded content or link target, and filesystem identity. Missing objects are reported and skipped. Modified/replaced objects, invalid receipts, or unsafe paths stop the operation. Shared destinations are preserved while any remaining receipt claims them. Installer-created directories are removed only if their identities match and they are empty; pre-existing and nonempty directories remain. Omitting the configuration selects all receipts in one transaction; a project with no receipts is a safe no-op.
 

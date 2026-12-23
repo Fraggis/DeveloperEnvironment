@@ -6,13 +6,12 @@ Installation receipts are safety records, not an index from which missing owners
 
 | Scope | Read and discover | Install, update or uninstall |
 | --- | --- | --- |
-| Project | v4 and v5 | v4 only |
+| Project | v4 and v5 | Install/update: v4 for v1 manifests; v5 for supported v2 manifests. Uninstall: v4 catalogs only. |
 | User | v1 and v2 | v1 only |
 
 Project v4 and user v1 keep their existing layouts and name-derived addresses:
 `<sha256>.json` over the invariant uppercase display name encoded as UTF-8.
-The new formats are infrastructure for a later release stage, not formats
-users should create or migrate to manually. The version applies to the whole
+Do not create or migrate receipts manually. The version applies to the whole
 receipt, not to individual files. Readers reject unsupported versions and
 discovery never writes, renames, removes, or upgrades a receipt.
 
@@ -68,25 +67,35 @@ state to validate. Project v4 also requires matching destination and
 provider/source chains; an alias match for a copy requires matching source
 bytes. User v1 does not record source provenance, so
 discovery requires a unique current mapping and matching owned payload.
-Keep this conservative check for Stage 5 migration: a changed payload
-is not proof that the legacy receipt belongs to the current package.
+These checks apply before migration: a changed alias payload is not proof
+that the legacy receipt belongs to the current package.
 Changes that prevent these checks from proving a match are conflicts, not
 permission to adopt a receipt. A caller can additionally require a known
 installation UUID. Multiple candidates, including a legacy and stable
 candidate together, are reported as conflicts and remain untouched.
 
-Legacy project installation, update, synchronization and uninstall reject a
-worktree catalog containing a v5 receipt. Global synchronization reports this
-through its existing receipt-conflict boundary. Linked-worktree exclusion
-checks can still read exclusion claims without executing the other receipt.
+Project-only v2 install and update require the durable journal. They write v5
+at the stable ID address. A validated legacy match keeps its installation
+UUID and dependency provenance; the journal backs up the old receipt and
+publishes the new one as one decision. Raising the manifest version does not
+permit changing whole-file ownership into managed-section ownership.
+
+Unrelated v1 installs can still use v4 receipts in mixed catalogs. A v1
+manifest cannot update a matching v5 installation, and sharing a whole-file
+claim with a v5 receipt requires the durable journal and matching
+configuration-root identities.
+Uninstall and per-project/global synchronization still reject any worktree
+catalog containing v5, including operations targeting an unrelated v4
+receipt in that worktree. Linked-worktree exclusion checks can read v5
+exclusion claims without executing the other receipt.
+
 Legacy user operations reject v2 receipts, conflicting v2 claims, and
 dependency changes involving stable holder identities. A v1 installation
 with the same installation UUID as a v2 receipt cannot be updated, explicitly
 uninstalled, or released as a dependency, even if the names and destinations
-differ. Unrelated valid v1 installations remain usable. Manifest v2 remains
-non-executable. The internal project planner can use v5 ownership records
-to propose managed-section changes in memory; readers and planning do not
-insert, replace or remove managed sections on disk.
+differ. Unrelated valid v1 installations remain usable. User-scoped v2
+installation, v2 cross-scope installation and managed-section removal
+are not supported in this transaction boundary.
 
 ## Configuration-root provenance
 

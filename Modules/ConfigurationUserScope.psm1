@@ -678,15 +678,26 @@ function Remove-UserConfigurationDependency {
 function Test-UserConfigurationDependencyRegistration {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$LocalAppDataPath,
-        [Parameter(Mandatory)][string]$DependentInstallation)
+        [Parameter(Mandatory)][string]$DependentInstallation,
+        [switch]$MatchProjectIdentity)
 
     Assert-LegacyDependencyExecution -LocalAppDataPath $LocalAppDataPath -DependentInstallation $DependentInstallation
+    # Stable project execution cannot retire a receipt that a legacy holder
+    # still references, even when its encoded name or locator is now stale.
+    $holderPrefix = if ($MatchProjectIdentity) {
+        $parts = $DependentInstallation.Split('|')
+        if ($parts.Count -ne 7 -or $parts[0] -cne 'project') { throw 'Expected a legacy project holder key.' }
+        ($parts[0..2] -join '|') + '|'
+    }
     $directory = Join-Path $LocalAppDataPath 'DeveloperEnvironment\Receipts'
     if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return $false }
     foreach ($path in Get-ChildItem -LiteralPath $directory -Filter '*.json' -File) {
         $receipt = Read-UserConfigurationReceipt $path.FullName
         if ($null -ne $receipt -and $receipt.SchemaVersion -eq 1 -and
-            @($receipt.Dependents | Where-Object Key -eq $DependentInstallation).Count) {
+            @($receipt.Dependents | Where-Object {
+                $_.Key -eq $DependentInstallation -or ($holderPrefix -and
+                    ([string]$_.Key).StartsWith($holderPrefix, [StringComparison]::OrdinalIgnoreCase))
+            }).Count) {
             return $true
         }
     }

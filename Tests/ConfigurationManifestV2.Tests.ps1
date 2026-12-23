@@ -160,7 +160,6 @@ Describe 'Configuration manifest schema version 2' {
     }
 
     It 'rejects v2 installation before writing files or receipts: <Scenario>' -ForEach @(
-        @{ Scenario = 'project merge'; Scope = 'project'; Strategy = 'merge'; Dependency = $false }
         @{ Scenario = 'user merge'; Scope = 'user'; Strategy = 'merge'; Dependency = $false }
         @{ Scenario = 'v1 project with v2 user dependency'; Scope = 'user'; Strategy = 'copy'; Dependency = $true }
     ) {

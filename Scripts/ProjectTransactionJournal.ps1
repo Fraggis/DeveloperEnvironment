@@ -113,7 +113,9 @@ function Resolve-ProjectJournalOperation {
         }
         'Receipt' {
             if ($Plan.Kind -eq 'Directory' -and $relative -eq 'receipts') { $target = $Location.Receipts }
-            elseif ($Plan.Kind -eq 'Receipt' -and $relative -cmatch '^[0-9a-f]{64}\.json$') {
+            elseif (($Plan.Kind -eq 'Receipt' -and $relative -cmatch '^(?:id-)?[0-9a-f]{64}\.json$') -or
+                ($Plan.Kind -eq 'File' -and $Plan.Original -and $null -eq $Plan.IntendedHash -and
+                    $relative -cmatch '^[0-9a-f]{64}\.json$')) {
                 $target = Join-Path $Location.Receipts $relative
             }
             else { throw 'Invalid journal receipt path.' }
@@ -201,10 +203,12 @@ function Read-ProjectJournal {
             if (-not $ids.Add($plan.Original.Identity.Substring(0, 24))) { throw 'Duplicate original project journal object.' }
         }
         if ($null -ne $plan.IntendedHash) { Assert-JournalHash -Value $plan.IntendedHash }
-        elseif ($plan.Kind -ne 'Receipt' -and (-not $plan.Original -or $plan.Area -ne 'Project')) {
+        elseif ($plan.Kind -ne 'Receipt' -and (-not $plan.Original -or $plan.Area -notin @('Project','Receipt'))) {
             throw 'Invalid absent project payload intent.'
         }
-        if ($plan.Kind -eq 'Receipt' -and $null -ne $plan.IntendedHash) { throw 'Receipt intent must be deferred.' }
+        if ($plan.Area -eq 'Receipt' -and $plan.Kind -ne 'Directory' -and $null -ne $plan.IntendedHash) {
+            throw 'Receipt writes must be deferred; receipt removals cannot have staged content.'
+        }
         if ($plan.Area -eq 'Exclude' -and -not $header.Shared) { throw 'Git exclude requires pending shared evidence.' }
         if ($plan.Kind -eq 'Directory') {
             if ($plan.IntendedHash -cne (Get-JournalHash -Bytes @())) { throw 'Invalid directory intent.' }
@@ -458,7 +462,7 @@ function Invoke-ProjectJournalOperation {
         finally { if ($stream) { $stream.Dispose() } }
     }
 
-    $phase = if ($operation.Type -eq 'Receipt') { 'BeforeReceiptReplace' }
+    $phase = if ($operation.Plan.Area -eq 'Receipt' -and $operation.Type -ne 'Directory') { 'BeforeReceiptReplace' }
         elseif ($operation.Plan.Area -eq 'Exclude') { 'BeforeExclude' }
         elseif (-not $hash) { 'BeforeDependencyRelease' }
         else { 'BeforeBackup' }
@@ -469,7 +473,7 @@ function Invoke-ProjectJournalOperation {
         throw "Project stage, original or backup changed before publishing '$($paths.Target)'."
     }
     if ($state.Target) { Move-JournalObject -Source $paths.Target -Destination $paths.Backup -State $state.Target }
-    $phase = if ($operation.Type -eq 'Receipt') { 'DuringReceiptReplacement' }
+    $phase = if ($operation.Plan.Area -eq 'Receipt' -and $operation.Type -ne 'Directory') { 'DuringReceiptReplacement' }
         elseif ($operation.Plan.Area -eq 'Exclude') { 'DuringExclude' }
         elseif ($state.Target) { 'AfterBackup' }
     if ($phase) { Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase $phase -Path $paths.Target }
@@ -485,6 +489,7 @@ function Invoke-ProjectJournalOperation {
         Move-JournalObject -Source $paths.Stage -Destination $paths.Target -State $state.Stage
     }
     $phase = if ($operation.Plan.Area -eq 'Exclude') { 'AfterExclude' }
+        elseif ($operation.Plan.Area -eq 'Receipt' -and -not $hash) { 'AfterLegacyReceiptRemoval' }
         elseif (-not $hash) { 'AfterDependencyRelease' }
         else {
             switch ($operation.Type) {
@@ -562,7 +567,7 @@ function Invoke-ProjectConfigurationJournal {
         }
         Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'BeforeCommitDecision' -Path $path
         $receiptBackups = @(foreach ($operation in $journal.Operations) {
-            if ($operation.Type -eq 'Receipt' -and $operation.Plan.Original) { $operation.Paths.Backup }
+            if ($operation.Plan.Area -eq 'Receipt' -and $operation.Plan.Original) { $operation.Paths.Backup }
         })
         $null = & $Validate $Context $receiptBackups
         if ($Shared) { Assert-ProjectJournalMarker -Journal $journal -Path $marker }

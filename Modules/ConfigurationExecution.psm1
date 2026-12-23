@@ -37,6 +37,18 @@ function Assert-TransactionFile {
     }
 }
 
+function Assert-TransactionSource {
+    param($Plan, $Entry)
+
+    if ($Entry.ProviderSourcePaths) {
+        foreach ($path in $Entry.ProviderSourcePaths) {
+            Assert-SafeDestinationParent -RepositoryRoot $Plan.ConfigurationRoot -Path $path
+            Assert-TransactionFile -Path $path -Expected $Entry.SourceBytes
+        }
+    }
+    else { Assert-TransactionFile -Path $Entry.SourcePath -Expected $Entry.SourceBytes }
+}
+
 function Assert-TransactionLink {
     param([string]$Path, [string]$Target)
 
@@ -266,9 +278,57 @@ function Undo-TransactionRecord {
     }
 }
 
+function Get-StableProjectReceiptContent {
+    param($Plan)
+
+    $files = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $directories = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $dependencies = @()
+    if ($Plan.Receipt) {
+        foreach ($directory in $Plan.Receipt.Directories) { $directories[$directory.Destination] = $directory }
+        if ($Plan.Receipt.SchemaVersion -eq 5) {
+            foreach ($file in $Plan.Receipt.Files) { $files[$file.Destination] = $file }
+            $dependencies = $Plan.Receipt.Dependencies
+        }
+    }
+    foreach ($entry in $Plan.Entries) {
+        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and -not $entry.SharedClaims.Count) { continue }
+        $previous = $files[$entry.RelativePath]
+        $state = if ($entry.ManagedSection) { $entry.ManagedSection.ManagedHash }
+            elseif ($entry.InstallMode -ceq 'Copy') { (Get-JournalHash -Bytes $entry.SourceBytes).ToLowerInvariant() }
+            else { [string](Get-ExistingItem $entry.DestinationPath).Target }
+        $created = if ($entry.ManagedSection) { $entry.ManagedSection.CreatedByInstaller }
+        elseif ($previous) { $previous.CreatedByInstaller }
+            else { $entry.Action -in @('CreateCopy', 'CreateSymbolicLink') }
+        $files[$entry.RelativePath] = [pscustomobject]@{
+            Destination = $entry.RelativePath; Type = $entry.InstallMode; State = $state
+            Identity = Get-ReceiptObjectIdentity -Path $entry.DestinationPath
+            Strategy = $entry.Strategy; CreatedByInstaller = $created
+            Merge = if ($entry.ManagedSection) { $entry.ManagedSection.Merge }
+            Provenance = $entry.Provenance
+        }
+    }
+    foreach ($release in $Plan.DependencyReleases) { $null = $files.Remove($release.Entry.Destination) }
+    foreach ($directory in $Plan.Directories) {
+        $relative = [IO.Path]::GetRelativePath($Plan.ProjectRoot, $directory)
+        $directories[$relative] = @{ Destination = $relative; Identity = Get-ReceiptObjectIdentity -Path $directory }
+    }
+    $receipt = @{
+        SchemaVersion = 5; Configuration = $Plan.Configuration; PackageId = $Plan.PackageId
+        InstallationId = $Plan.InstallationId; UpdatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+        ConfigurationRoot = $Plan.ConfigurationOrigin; DestinationRoot = Get-ConfigurationRootOrigin $Plan.ProjectRoot
+        Dependencies = $dependencies; ExcludePatterns = $Plan.ManagedExcludePatterns
+        Files = @($files.Values | Sort-Object { $_.Destination }); Directories = @($directories.Values | Sort-Object { $_.Destination })
+    }
+    return ,[Text.Encoding]::UTF8.GetBytes((ConvertTo-StableReceiptJson -Receipt $receipt))
+}
+
 function Get-TransactionReceiptContent {
     param($Plan)
 
+    if ($Plan.PSObject.Properties['StableExecution'] -and $Plan.StableExecution) {
+        return ,(Get-StableProjectReceiptContent -Plan $Plan)
+    }
     $files = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     $directories = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($null -ne $Plan.Receipt) {
@@ -363,6 +423,20 @@ function Get-SharedTransactionReceiptContent {
     param($Update)
 
     $receipt = $Update.Receipt
+    if ($receipt.SchemaVersion -eq 5) {
+        $copy = $receipt.PSObject.Copy()
+        $copy.UpdatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+        $copy.Files = @(foreach ($file in $receipt.Files) {
+            $entry = $Update.Entries | Where-Object RelativePath -eq $file.Destination
+            $record = $file.PSObject.Copy()
+            if ($entry) {
+                $record.State = (Get-JournalHash -Bytes $entry.SourceBytes).ToLowerInvariant()
+                $record.Identity = Get-ReceiptObjectIdentity -Path $entry.DestinationPath
+            }
+            $record
+        })
+        return ,[Text.Encoding]::UTF8.GetBytes((ConvertTo-StableReceiptJson -Receipt $copy))
+    }
     $files = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $receipt.Files) {
         $files[$entry.Destination] = [ordered]@{
@@ -557,6 +631,10 @@ function Invoke-DurableProjectInstallation {
 
     Assert-ConfigurationPlanContract $Plan
     Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot
+    $stable = $Plan.PSObject.Properties['StableExecution'] -and $Plan.StableExecution
+    if ($stable -and $Plan.Receipt) {
+        Assert-ConfigurationReceiptState -Receipt $Plan.Receipt -ProjectRoot $Plan.ProjectRoot
+    }
     $gitLocation = Get-ProjectJournalGitLocation -Root $Plan.ProjectRoot
     $operations = [Collections.Generic.List[object]]::new()
     foreach ($directory in $Plan.Directories) {
@@ -565,22 +643,41 @@ function Invoke-DurableProjectInstallation {
     }
     foreach ($entry in $Plan.Entries) {
         Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $entry.DestinationPath
-        Assert-TransactionFile -Path $entry.SourcePath -Expected $entry.SourceBytes
+        Assert-TransactionSource -Plan $Plan -Entry $entry
+        $section = $entry.ManagedSection
+        if ($stable) {
+            Assert-UntrackedPlanDestination -Root $Plan.ProjectRoot -RelativePath $entry.RelativePath
+        }
         if ($entry.ReceiptOwned) {
             $owned = @($Plan.Receipt.Files | Where-Object Destination -eq $entry.RelativePath)[0]
             if ((Get-ReceiptObjectIdentity -Path $entry.DestinationPath) -cne $owned.Identity) {
                 throw "Receipt conflict: installed object identity has changed: $($entry.DestinationPath)"
             }
         }
-        if ($entry.Action -in @('Unchanged','AdoptCopy')) { continue }
         $original = $null
+        if ($section) {
+            if ($section.DestinationExisted) {
+                Assert-TransactionFile -Path $entry.DestinationPath -Expected $section.OriginalBytes
+                $original = Get-JournalFileState -Path $entry.DestinationPath
+                if (-not (Test-JournalState -Actual $original -Expected @{
+                    Identity = $section.OriginalIdentity; Hash = Get-JournalHash -Bytes $section.OriginalBytes
+                }) -or (Get-ExistingItem $entry.DestinationPath).LinkType -eq 'HardLink') {
+                    throw "Managed section conflict: destination changed after planning: $($entry.DestinationPath)"
+                }
+            }
+            elseif (Get-ExistingItem $entry.DestinationPath) {
+                throw "Managed section conflict: destination appeared after planning: $($entry.DestinationPath)"
+            }
+        }
+        if ($entry.Action -in @('Unchanged','AdoptCopy')) { continue }
         if ($entry.Action -in @('ReplaceCopy','ReplaceWithSymbolicLink')) {
             Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.OriginalBytes
             $original = Get-JournalFileState -Path $entry.DestinationPath
         }
         $link = $entry.InstallMode -ceq 'SymbolicLink'
+        $bytes = if ($section) { ,$section.IntendedBytes } elseif (-not $link) { ,$entry.SourceBytes }
         $operations.Add(@{ Area = 'Project'; Kind = $(if ($link) { 'Link' } else { 'File' }); RelativePath = $entry.RelativePath
-            Original = $original; Bytes = $(if (-not $link) { ,$entry.SourceBytes }); Target = $(if ($link) { $entry.SourcePath }) })
+            Original = $original; Bytes = $bytes; Target = $(if ($link) { $entry.SourcePath }) })
     }
     if ($Plan.ExcludeChanged) {
         if ($Plan.ExcludePath -ne $gitLocation.Exclude -or $Plan.ExcludeRoot -ne $gitLocation.Common) {
@@ -601,6 +698,9 @@ function Invoke-DurableProjectInstallation {
     }
     foreach ($release in $Plan.DependencyReleases | Where-Object RemoveDestination) {
         Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $release.DestinationPath
+        if ($stable) {
+            Assert-UntrackedPlanDestination -Root $Plan.ProjectRoot -RelativePath $release.Entry.Destination
+        }
         Assert-UninstallObject -ProjectRoot $Plan.ProjectRoot -Path $release.DestinationPath -Entry $release.Entry
         $original = Get-JournalFileState -Path $release.DestinationPath -Typed
         $operations.Add(@{ Area = 'Project'; Kind = 'File'; RelativePath = $release.Entry.Destination
@@ -612,9 +712,18 @@ function Invoke-DurableProjectInstallation {
         $operations.Add(@{ Area = 'Receipt'; Kind = 'Directory'; RelativePath = 'receipts'
             Original = $null; Bytes = $null; Target = $null })
     }
-    $receipts = @(@{ Path = $Plan.ReceiptPath; Original = $Plan.Receipt; Configuration = $Plan.Configuration; Update = $null })
+    $sameAddress = $Plan.Receipt -and $Plan.Receipt.Path -eq $Plan.ReceiptPath
+    $retiredReceipt = if ($Plan.Receipt -and -not $sameAddress) { $Plan.Receipt }
+    if ($retiredReceipt) {
+        $operations.Add(@{ Area = 'Receipt'; Kind = 'File'; RelativePath = [IO.Path]::GetFileName($retiredReceipt.Path)
+            Original = @{ Identity = $retiredReceipt.ObjectIdentity; Hash = Get-JournalHash -Bytes $retiredReceipt.OriginalBytes }
+            Bytes = $null; Target = $null })
+    }
+    $receipts = @(@{ Path = $Plan.ReceiptPath; Original = $(if ($sameAddress) { $Plan.Receipt })
+        Configuration = $Plan.Configuration; Update = $null; Version = $(if ($stable) { 5 } else { 4 }) })
     $receipts += @(foreach ($update in $Plan.SharedReceiptUpdates) {
-        @{ Path = $update.Receipt.Path; Original = $update.Receipt; Configuration = $update.Receipt.Configuration; Update = $update }
+        @{ Path = $update.Receipt.Path; Original = $update.Receipt; Configuration = $update.Receipt.Configuration
+            Update = $update; Version = $update.Receipt.SchemaVersion }
     })
     foreach ($receipt in $receipts) {
         $original = if ($receipt.Original) {
@@ -627,7 +736,7 @@ function Invoke-DurableProjectInstallation {
     # existing exclude claims even when the replacement preserves them.
     $hasExistingExcludeClaims = @($receipts | Where-Object {
         $_.Original -and $_.Original.ExcludePatterns.Count -gt 0
-    }).Count -gt 0
+    }).Count -gt 0 -or ($retiredReceipt -and $retiredReceipt.ExcludePatterns.Count -gt 0)
     $parameters = @{
         Root = $Plan.ProjectRoot; Operations = $operations.ToArray()
         Shared = $Plan.ExcludeChanged -or $hasExistingExcludeClaims -or $Plan.ManagedExcludePatterns.Count -gt 0
@@ -641,10 +750,29 @@ function Invoke-DurableProjectInstallation {
         Validate = {
             param($Context, $ReceiptBackups)
             $currentPlan = $Context.Plan
+            $stablePlan = $currentPlan.PSObject.Properties['StableExecution'] -and $currentPlan.StableExecution
+            if ($currentPlan.ConfigurationOrigin) {
+                Assert-ReceiptRootMatch -Recorded $currentPlan.ConfigurationOrigin `
+                    -Actual (Get-ConfigurationRootOrigin $currentPlan.ConfigurationRoot) -Label 'configuration root'
+            }
+            if ($stablePlan) {
+                foreach ($release in $currentPlan.DependencyReleases | Where-Object RemoveDestination) {
+                    Assert-UntrackedPlanDestination -Root $currentPlan.ProjectRoot -RelativePath $release.Entry.Destination
+                }
+            }
             foreach ($entry in $currentPlan.Entries) {
-                Assert-TransactionFile -Path $entry.SourcePath -Expected $entry.SourceBytes
+                Assert-TransactionSource -Plan $currentPlan -Entry $entry
+                if ($stablePlan) {
+                    Assert-UntrackedPlanDestination -Root $currentPlan.ProjectRoot -RelativePath $entry.RelativePath
+                }
                 if ($entry.InstallMode -eq 'Copy') {
-                    Assert-TransactionFile -Path $entry.DestinationPath -Expected $entry.SourceBytes
+                    $expected = if ($entry.ManagedSection) { ,$entry.ManagedSection.IntendedBytes } else { ,$entry.SourceBytes }
+                    Assert-TransactionFile -Path $entry.DestinationPath -Expected $expected
+                    $expectedIdentity = if ($entry.Action -eq 'AdoptCopy') { $entry.AdoptionIdentity }
+                        elseif ($entry.ManagedSection -and $entry.Action -eq 'Unchanged') { $entry.ManagedSection.OriginalIdentity }
+                    if ($expectedIdentity -and (Get-ReceiptObjectIdentity -Path $entry.DestinationPath) -cne $expectedIdentity) {
+                        throw "Receipt conflict: installed object identity has changed: $($entry.DestinationPath)"
+                    }
                 }
                 else { Assert-TransactionLink -Path $entry.DestinationPath -Target $entry.SourcePath }
             }
@@ -654,10 +782,10 @@ function Invoke-DurableProjectInstallation {
                 Assert-TransactionFile -Path $currentPlan.ExcludePath -Expected $currentPlan.ExcludeUpdatedBytes
             }
             elseif (Get-ExistingItem $currentPlan.ExcludePath) { throw 'Git exclude appeared during installation.' }
-            $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $currentPlan.ProjectRoot -ForExecution -TransactionBackups $ReceiptBackups)
+            $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $currentPlan.ProjectRoot -TransactionBackups $ReceiptBackups)
             foreach ($targetReceipt in $Context.Receipts) {
                 $written = @($catalog | Where-Object Path -eq $targetReceipt.Path)
-                if ($written.Count -ne 1 -or $written[0].SchemaVersion -ne 4 -or
+                if ($written.Count -ne 1 -or $written[0].SchemaVersion -ne $targetReceipt.Version -or
                     $written[0].Configuration -cne $targetReceipt.Configuration) {
                     throw "Installed receipt did not validate: '$($targetReceipt.Path)'."
                 }
@@ -674,6 +802,10 @@ function Invoke-ConfigurationTransaction {
 
     $ErrorActionPreference = 'Stop'
     Assert-ConfigurationPlanContract $Plan
+    if (($Plan.PSObject.Properties['StableExecution'] -and $Plan.StableExecution) -or
+        @($Plan.SharedClaims | Where-Object { $_.Receipt.SchemaVersion -eq 5 }).Count) {
+        throw 'Stable project plans require the durable installation transaction.'
+    }
     $journal = [Collections.Generic.List[object]]::new()
     try {
         Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot

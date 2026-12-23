@@ -13,7 +13,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
 
         function Invoke-ProjectJournalChild {
             param([string]$Project, [string]$Phase, [switch]$Force, [switch]$Preview, [switch]$Decline, [switch]$Legacy,
-                [string]$Action = 'Install')
+                [string]$Action = 'Install', [switch]$Fail)
 
             $arguments = @('-NoProfile','-File',$scenario,'-ModulePath',$manifest,'-Project',$Project,
                 '-Packages',$packages,'-ProfileRoot',$fixture.CaseDirectory,'-Action',$Action)
@@ -21,6 +21,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
             if ($Force) { $arguments += '-Force' }
             if ($Preview) { $arguments += '-WhatIf' }
             if ($Legacy) { $arguments += '-Legacy' }
+            if ($Fail) { $arguments += '-FailInsteadOfInterrupt' }
             if ($Decline) {
                 $arguments += '-ConfirmRecovery'
                 $output = @('N' | & $childPowerShell @arguments 2>&1)
@@ -65,6 +66,78 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
     }
 
     AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
+
+    It 'preserves or restores managed bytes and v4/v5 receipt addresses at <Phase>' -ForEach @(
+        @{ Phase = 'DuringCopy'; Committed = $false; Fail = $false }
+        @{ Phase = 'AfterCopy'; Committed = $false; Fail = $false }
+        @{ Phase = 'AfterLegacyReceiptRemoval'; Committed = $false; Fail = $false }
+        @{ Phase = 'DuringReceiptStage'; Committed = $false; Fail = $false }
+        @{ Phase = 'AfterReceiptReplace'; Committed = $false; Fail = $false }
+        @{ Phase = 'DuringCommitDecision'; Committed = $false; Fail = $false }
+        @{ Phase = 'BeforeCommitDecision'; Committed = $false; Fail = $true }
+        @{ Phase = 'AfterCommitDecision'; Committed = $true; Fail = $false }
+    ) {
+        $initial = Invoke-ProjectJournalChild -Project $root -Force
+        $initial.Code | Should -Be 0 -Because $initial.Text
+        $legacy = Get-ConfigurationReceiptCatalog -ProjectRoot $root
+        $legacy.SchemaVersion | Should -Be 4
+        $managed = Join-Path $root 'guide.md'
+        [IO.File]::WriteAllText($managed, "preserve`r`nnotes", [Text.UTF8Encoding]::new($true))
+        $before = [Convert]::ToHexString([IO.File]::ReadAllBytes($managed))
+        $identity = Get-ReceiptObjectIdentity -Path $managed
+        $legacyIdentity = Get-ReceiptObjectIdentity -Path $legacy.Path
+        $stablePath = Get-ConfigurationReceiptPath -ProjectRoot $root -PackageId 'example.project' `
+            -ConfigurationRootIdentity $legacy.ConfigurationRoot.Identity
+        $configData.schemaVersion = 2
+        $configData.id = 'example.project'
+        foreach ($file in $configData.files) { $file.strategy = 'copy' }
+        $configData.files += @{ source = 'payload.txt'; destination = 'guide.md'; strategy = 'merge' }
+        [IO.File]::WriteAllText($configuration, ($configData | ConvertTo-Json -Depth 8))
+
+        if ($Phase -eq 'AfterCommitDecision') {
+            $preview = Invoke-ProjectJournalChild -Project $root -Preview
+            $preview.Code | Should -Be 0 -Because $preview.Text
+            $preview.Text | Should -Match 'Update \[Managed section\]'
+            $declined = Invoke-ProjectJournalChild -Project $root -Decline
+            $declined.Code | Should -Be 0 -Because $declined.Text
+            $stablePath | Should -Not -Exist
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($managed)) | Should -BeExactly $before
+        }
+
+        $result = Invoke-ProjectJournalChild -Project $root -Phase $Phase -Fail:$Fail
+        if ($Fail) {
+            $result.Code | Should -Not -Be 0
+            $result.Text | Should -Match 'Injected failure at BeforeCommitDecision'
+        }
+        else {
+            Assert-InterruptedProject -Result $result -Phase $Phase
+            if ($Committed) {
+                $published = Read-ConfigurationReceipt -Path $stablePath
+                $recovery = Invoke-ProjectJournalChild -Project $root
+                $recovery.Code | Should -Be 0 -Because $recovery.Text
+                $recovery.Text | Should -Match 'Pending installation recovery: Committed'
+                $legacy.Path | Should -Not -Exist
+                $published.InstallationId | Should -BeExactly $legacy.InstallationId
+                $published.SchemaVersion | Should -Be 5
+                Assert-ConfigurationReceiptState -Receipt $published -ProjectRoot $root
+                [Convert]::ToHexString([IO.File]::ReadAllBytes($stablePath)) |
+                    Should -BeExactly ([Convert]::ToHexString($published.OriginalBytes))
+                (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+                return
+            }
+            # Recover, then stop the new attempt before it can modify the restored state.
+            $recovery = Invoke-ProjectJournalChild -Project $root -Phase BeforeStart -Fail
+            $recovery.Text | Should -Match 'Pending installation recovery: RolledBack'
+            $recovery.Text | Should -Match 'Injected failure at BeforeStart'
+        }
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($managed)) | Should -BeExactly $before
+        (Get-ReceiptObjectIdentity -Path $managed) | Should -BeExactly $identity
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($legacy.Path)) |
+            Should -BeExactly ([Convert]::ToHexString($legacy.OriginalBytes))
+        (Get-ReceiptObjectIdentity -Path $legacy.Path) | Should -BeExactly $legacyIdentity
+        $stablePath | Should -Not -Exist
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+    }
 
     It 'rejects hard-linked destinations before bootstrapping transaction metadata' {
         $alias = Join-Path $root 'alias.txt'

@@ -33,7 +33,9 @@ Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot`, t
 | `Force` | Switch | False | Allows safe adoption/replacement of unowned regular files only; never overrides ownership or reparse-point checks. |
 
 Install validates the dependency graph and complete destination plan before changes. Project
-installations record v4 receipts transactionally; user installations use separate user receipts.
+installs use v4 for legacy manifests and v5 for supported project-only v2 manifests.
+V2 installation requires the [durable project transaction](TransactionJournal.md#invoking-recovery-and-filesystem-compatibility).
+User installations use separate user receipts.
 If the selected manifest declares `scope: "user"`, `ProjectPath` is not used.
 
 ## Sync-DEConfiguration
@@ -94,8 +96,9 @@ Uninstall-DEConfiguration -ProjectPath '<project>' -WhatIf
 
 Configuration operations require Windows, PowerShell 7.7.1 or later, Git, and reliable filesystem object identities. Project paths may point to worktree subdirectories; destinations remain rooted at the worktree root. Configuration roots and search paths must exist.
 
-Project receipts use schema version 4; user receipts use their separate schema version 1. Configuration
-manifests may use `schemaVersion: 1`; manifest and receipt versioning are independent. Installation,
+Project receipts use schema version 4 or 5; user installations write their separate schema version 1.
+Manifest and receipt versioning are independent. Project uninstall and synchronization still
+require a v4-only worktree catalog. Installation,
 project synchronization, and uninstall report operations without structured pipeline output. Global
 synchronization returns structured output only with `-PassThru`. See the detailed installation,
 synchronization, receipt, and [user-scope](UserScopedConfigurations.md) guides linked above.

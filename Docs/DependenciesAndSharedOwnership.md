@@ -32,11 +32,11 @@ The selected package and all transitive dependencies form one installation plan.
 
 Different destinations install normally. Claims on one destination can be shared when all providers agree on deployed content and deployment method. The physical file is installed or synchronized once, while each owning configuration retains its own receipt claim. There is no package precedence or implicit override.
 
-Different content, incompatible methods, stale ownership data, or mismatched provider provenance cause a conflict rather than selecting a winner. Shared-source synchronization updates the affected baselines transactionally. Uninstall releases only the selected configuration's claim; a shared destination remains until its final claim is removed.
+Different content, incompatible methods, stale ownership data, or mismatched provider provenance cause a conflict rather than selecting a winner. Shared claims involving stable project receipts must refer to the same configuration-root identity. In v4-only worktrees, shared-source synchronization updates the affected baselines transactionally and uninstall releases only the selected configuration's claim; a shared destination remains until its final claim is removed.
 
 During reinstall, dependency claims no longer selected by the consumer are released in the same transaction. Their destination is removed only if no other receipt claims it. Ordinary managed files removed from a package manifest retain their existing receipt claim until uninstall.
 
-Only version 4 installation receipts are supported. Each file claim records provider and source provenance; unsupported receipt versions are rejected rather than reconstructed. See [receipt format](ReceiptCompatibility.md).
+Supported project v2 installation writes version 5 receipts; legacy installs still write version 4. Every file claim records provider and source provenance. A managed section cannot share its destination with another receipt. See [receipt format](ReceiptCompatibility.md).
 
 ## Cross-scope dependencies
 

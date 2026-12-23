@@ -9,7 +9,8 @@ param(
     [switch]$Force,
     [switch]$WhatIf,
     [switch]$ConfirmRecovery,
-    [switch]$Legacy
+    [switch]$Legacy,
+    [switch]$FailInsteadOfInterrupt
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,19 +20,21 @@ $env:DE_TEST_PROJECT_CHECKPOINT = $Phase
 Import-Module -Name $ModulePath -Force
 $execution = Get-Module ConfigurationExecution -All | Select-Object -First 1
 & $execution {
-    param([bool]$UseLegacy)
+    param([bool]$UseLegacy, [bool]$Fail)
     if ($UseLegacy) {
         Set-Item Function:script:Test-JournalVolume -Value { $false }
     }
+    $script:failAtProjectCheckpoint = $Fail
     Set-Item Function:script:Invoke-TransactionCheckpoint -Value {
         param([string]$Phase, [string]$Path)
         if ($env:DE_TEST_PROJECT_CHECKPOINT -ceq $Phase) {
+            if ($script:failAtProjectCheckpoint) { throw "Injected failure at $Phase ($Path)" }
             [Console]::Out.WriteLine("Interrupted $Phase at $Path")
             [Console]::Out.Flush()
             [Diagnostics.Process]::GetCurrentProcess().Kill()
         }
     }
-} ([bool]$Legacy)
+} ([bool]$Legacy) ([bool]$FailInsteadOfInterrupt)
 switch ($Action) {
     'Install' {
         Install-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration Example -Force:$Force -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
