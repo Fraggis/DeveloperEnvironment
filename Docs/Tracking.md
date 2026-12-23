@@ -19,8 +19,8 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 ## Current checkpoint
 
 - **Active feature** — User-scoped configurations and per-file managed sections
-- **Branch** — `feature/user-scoped-configurations` at `0578f8e`, with the
-  static verification launcher and its documentation uncommitted.
+- **Branch** — `feature/user-scoped-configurations`. The Reviewer workflow
+  checkpoint follows the static verification launcher (`435117b`).
 - **Status** — Stage 3A is committed as `5ba57b1`, including the journal
   preflight and hard-link regression. Stage 3B preparation is committed as
   `3192258`. Stage 3B project-only install/update integration is implemented
@@ -247,9 +247,10 @@ counts and preservation of shared files. Both edited PowerShell files parsed;
 PSScriptAnalyzer 1.25.0 reported only existing informational positioning
 findings in the dependency tests. No unrelated suites were rerun.
 
-**Next action** — Stage 4A: verify managed-section behavior for multi-file
-merges, malformed or missing sections, marker changes, and uninstall
-preserving surrounding content. Stage 4A has not started.
+**Next action** — Stage 4A is the first real implementation pilot for the combined
+Implementor, Tester and Reviewer workflow: verify managed-section behavior
+for multi-file merges, malformed or missing sections, marker changes and
+uninstall preserving surrounding content. Stage 4A has not started.
 
 ### Deterministic PowerShell static verification
 
@@ -378,6 +379,45 @@ production code or migrate workflow configuration.
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
 before converting uninstall, synchronization or user-local execution.
 Do not begin later stages or change global synchronization's failure boundary.
+
+### Independent Reviewer workflow checkpoint
+
+The [engineering workflow](../.github/agent-workflow/workflow.md) now
+separates implementation, deterministic verification and independent review.
+The primary coordinates and implements corrections, the Tester owns
+verification execution, and the [shared Reviewer role](../.github/agent-workflow/roles/reviewer.md)
+reads the actual changes and evaluates the evidence without editing or
+running checks. The [Codex adapter](../.codex/agents/reviewer.toml) requests
+GPT-6.2 Sol with medium reasoning; the shared role is client-independent.
+
+The Reviewer reports confirmed defects separately from unverified concerns
+and optional improvements. After corrections, rerun only affected checks and
+re-review only affected behavior. Reuse valid evidence and review context.
+Allow at most two automatic correction attempts per unresolved issue, then
+escalate. Routine corrections stay within approved scope; the user handles
+material scope, compatibility, permission and milestone decisions.
+
+**Acceptance passed.** The earlier session rejected the role as unknown.
+In a fresh VS Code Codex session, the host accepted the custom `reviewer`
+selection without a model or effort override. Independently of the adapter
+settings, the local Reviewer session record identified the role as
+`reviewer`; the turn context for both reviews recorded `gpt-6.2-sol` with
+`medium` reasoning.
+
+The Reviewer received the requirements and inspected the actual one-file
+interval-overlap fixture against an empty baseline, without inherited
+conversation or disclosure of the seeded defect. It returned **changes
+required**, identifying that disjoint intervals returned a negative duration
+instead of zero. The primary clamped the result at zero. The same Reviewer
+inspected the corrected file in a focused re-review and returned
+**acceptable**, confirming the finding was resolved without changing valid
+overlaps. The Reviewer tool trace showed only reads and file discovery:
+no file edits, further delegation or verification execution in either turn.
+The temporary fixture was removed. Tester acceptance was not repeated, no
+production tests ran, and Stage 4A was not started.
+
+Stage 4A is the first real implementation pilot; the Architect remains the
+subsequent workflow development item.
 
 ## How does it work today?
 
