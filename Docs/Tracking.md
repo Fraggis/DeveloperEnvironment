@@ -12,7 +12,7 @@ Imagine you work on three projects that each have their own VS Code instruction 
 
 That's why a project package can depend on the user-scoped Codex package. The project keeps its own rules. The Codex package adds the instructions for discovering those rules to a shared `~/.codex/AGENTS.md`. If you've already written personal guidance there, it needs to survive installation, updates and removal.
 
-**Where we are now** — The first version works for user-scoped packages. Stage 1 added manifest validation for per-file behaviour without enabling installation. [Stage 2](#why-receipts-come-next) completed read-only receipt discovery. Stage 3A adds a tested journal prototype without changing production execution.
+**Where we are now** — User-scoped packages work with legacy receipts. Project installation uses durable journaling for eligible v4 operations, and Stage 4A adds internal, read-only managed-section planning. Public deployment of project managed sections remains disabled.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -247,10 +247,22 @@ counts and preservation of shared files. Both edited PowerShell files parsed;
 PSScriptAnalyzer 1.25.0 reported only existing informational positioning
 findings in the dependency tests. No unrelated suites were rerun.
 
-**Next action** — Stage 4A is the first real implementation pilot for the combined
-Implementor, Tester and Reviewer workflow: verify managed-section behavior
-for multi-file merges, malformed or missing sections, marker changes and
-uninstall preserving surrounding content. Stage 4A has not started.
+**Stage 4A** — The internal planner proposes managed-section creation,
+insertion, update and removal. Project planning and legacy user operations
+share the managed-section processor. See the [planning contract](TransactionJournal.md#stage-4a-read-only-managed-section-plans).
+Public manifest v2 and project receipt v5 execution remain disabled.
+
+On PowerShell 7.7.1 with Pester 6.2.0, the corrected managed-section,
+user-scope and project-planning cases had 44 passes, no failures and one
+Windows symbolic-link privilege skip. The stable-receipt and manifest v2
+cases passed in the initial run and were not repeated. The focused review
+correction covered case-insensitive tracked paths, shared copy/link source
+mappings, and legacy user payload BOM and newline behavior. Independent
+re-review accepted all three corrections. Static
+verification found no parse or analyzer errors. Three warnings remained on
+unchanged user-scope code and test setup. Git whitespace checks passed.
+No full suite was run. Stage 4B is the next milestone; it must connect these
+proposals to the existing journal and receipt-writing path.
 
 ### Deterministic PowerShell static verification
 
@@ -439,7 +451,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
 | 3 | 3A and 3B complete | Destination-local transaction journals and interruption recovery |
-| 4 | Planned | Project merge planning, installation, update and uninstall |
+| 4 | 4A implemented; 4B pending | Internal project merge planning, then durable installation, update and uninstall |
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |
 | 7 | Planned | Independent project outcomes during global sync |
@@ -669,9 +681,12 @@ remove and reinstall configurations to perform a routine repair.
   markers, multiple holders and interrupted repairs. Verify that repeating
   a successful repair is a no-op.
 
-The prerequisite conflict detection and diagnostics remain part of Stage 4.
-The supported repair workflow is a future improvement, not a prerequisite
-for completing the current feature.
+Stage 4A distinguishes surrounding text edits, modifications to the owned
+block or its recorded separators, unsupported encodings, and filesystem
+identity changes. A surrounding edit alone does not invalidate a matching
+block in the same file. The original conflict cannot be attributed to one
+of these causes without the original bytes and filesystem evidence.
+Interactive repair remains a future improvement.
 
 ### Revisit user-scoped receipt and transaction locations
 

@@ -506,6 +506,9 @@ function Get-TransactionBackupAssociation {
 function Assert-ConfigurationPlanContract {
     param($Plan)
 
+    if ($Plan.PSObject.Properties['PlanningOnly'] -and $Plan.PlanningOnly) {
+        throw 'This read-only configuration plan cannot be executed.'
+    }
     $required = @('Entries', 'DependencyReleases', 'ReceiptCatalog', 'Receipt', 'ReceiptPath', 'ReceiptRoot',
         'ReceiptDirectories', 'ExclusionOutcomes')
     foreach ($name in $required) {
@@ -552,6 +555,7 @@ function Repair-ProjectInstallation {
 function Invoke-DurableProjectInstallation {
     param($Plan)
 
+    Assert-ConfigurationPlanContract $Plan
     Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot
     $gitLocation = Get-ProjectJournalGitLocation -Root $Plan.ProjectRoot
     $operations = [Collections.Generic.List[object]]::new()
@@ -669,6 +673,7 @@ function Invoke-ConfigurationTransaction {
     param([Parameter(Mandatory)]$Plan)
 
     $ErrorActionPreference = 'Stop'
+    Assert-ConfigurationPlanContract $Plan
     $journal = [Collections.Generic.List[object]]::new()
     try {
         Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot

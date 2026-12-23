@@ -9,7 +9,9 @@ function Get-PlanProvenanceSourcePath {
     param(
         [Parameter(Mandatory)][string]$ConfigurationRoot,
         [Parameter(Mandatory)]$Provenance,
-        [Parameter(Mandatory)][Collections.Generic.Dictionary[string, object]]$PackageCache
+        [Parameter(Mandatory)][Collections.Generic.Dictionary[string, object]]$PackageCache,
+        $Claim,
+        [switch]$PlanManagedSections
     )
 
     $packageName = $Provenance.ProviderPackage
@@ -19,7 +21,7 @@ function Get-PlanProvenanceSourcePath {
     }
     if (-not $PackageCache.ContainsKey($packageName)) {
         $packageClosure = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot `
-            -Configuration $packageName -RequireExecutable
+            -Configuration $packageName -RequireExecutable:(-not $PlanManagedSections)
         $provider = @($packageClosure.ResolvedPackages | Where-Object {
             [string]::Equals($_.Name, $packageName, [StringComparison]::OrdinalIgnoreCase)
         })
@@ -30,12 +32,65 @@ function Get-PlanProvenanceSourcePath {
     }
     $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     $sourceMatches = @($PackageCache[$packageName].Files | Where-Object {
-        [string]::Equals($_.SourceRelativePath, $Provenance.SourceRelativePath, $comparison)
+        [string]::Equals($_.SourceRelativePath, $Provenance.SourceRelativePath, $comparison) -and
+            (-not $PlanManagedSections -or ($_.Strategy -ceq 'copy' -and $_.InstallMode -ceq $Claim.Type -and
+                [string]::Equals($_.Destination, $Claim.Destination, $comparison)))
     })
     if ($sourceMatches.Count -ne 1) {
         throw "Provider '$packageName' no longer declares source '$($Provenance.SourceRelativePath)'."
     }
     return $sourceMatches[0].SourcePath
+}
+
+function Assert-UntrackedPlanDestination {
+    param([string]$Root, [string]$RelativePath)
+
+    $gitPath = $RelativePath.Replace([IO.Path]::DirectorySeparatorChar, '/')
+    # The Windows filesystem and receipt catalog treat case variants as the same destination.
+    $tracked = @(& git -C $Root ls-files --cached -- ":(top,literal,icase)$gitPath" 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "Git could not inspect '$gitPath': $tracked" }
+    if ($tracked.Count -gt 0) { throw "Destination is tracked by Git: $gitPath" }
+}
+
+function Get-ProjectManagedSectionPlan {
+    param([string]$Destination, $File, [byte[]]$SourceBytes, $Previous)
+
+    $item = Get-ExistingItem $Destination
+    $exists = $null -ne $item
+    $identity = $null
+    [byte[]]$original = @()
+    if ($exists) {
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.LinkType -eq 'HardLink') {
+            throw "Managed section destination must be a regular file without links: $Destination"
+        }
+        $identity = Get-ReceiptObjectIdentity -Path $Destination
+        $original = [IO.File]::ReadAllBytes($Destination)
+        if ((Get-ReceiptObjectIdentity -Path $Destination) -cne $identity) {
+            throw "Managed section conflict: destination identity changed during planning: $Destination"
+        }
+    }
+    if ($Previous -and $identity -cne $Previous.Identity) {
+        throw "Managed section conflict: destination identity changed: $Destination"
+    }
+    $created = if ($Previous) { $Previous.CreatedByInstaller } else { -not $exists }
+    $remove = $null -eq $File
+    $markers = if ($remove) { $Previous.Merge } else { $File }
+    $content = Get-ManagedSectionContent -Original $original -Payload $SourceBytes -BeginMarker $markers.BeginMarker `
+        -EndMarker $markers.EndMarker -Previous $Previous -CreatedByInstaller $created -Path $Destination -Remove:$remove
+    $merge = if ($remove) { $Previous.Merge } else {
+        [pscustomobject]@{
+            BeginMarker = $markers.BeginMarker; EndMarker = $markers.EndMarker
+            Format = $markers.Format; DefaultsVersion = $markers.DefaultsVersion
+            SeparatorBefore = $content.SeparatorBefore; SeparatorAfter = $content.SeparatorAfter
+        }
+    }
+    [pscustomobject]@{
+        OriginalBytes = $original; OriginalIdentity = $identity; DestinationExisted = $exists
+        IntendedBytes = $content.Bytes; RemoveDestination = $content.RemoveDestination
+        ManagedHash = if ($remove) { $Previous.State } else { $content.Hash }
+        Merge = $merge; CreatedByInstaller = $created
+    }
 }
 
 function New-ConfigurationPlan {
@@ -45,11 +100,13 @@ function New-ConfigurationPlan {
         [Parameter(Mandatory)][string]$ProjectPath,
         [Parameter(Mandatory)][string]$ConfigurationRoot,
         [Parameter(Mandatory)][string]$Configuration,
-        [switch]$Force
+        [switch]$Force,
+        [switch]$PlanManagedSections
     )
 
     $ErrorActionPreference = 'Stop'
-    $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration -RequireExecutable
+    $manifest = Get-ConfigurationManifest -ConfigurationRoot $ConfigurationRoot -Configuration $Configuration `
+        -RequireExecutable:(-not $PlanManagedSections)
     if ($manifest.Scope -ne 'project') {
         throw "Configuration '$($manifest.Name)' is user-scoped and must be installed without ProjectPath."
     }
@@ -62,18 +119,24 @@ function New-ConfigurationPlan {
         throw "Project directory does not exist: $ProjectPath"
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ForExecution)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ForExecution:(-not $PlanManagedSections))
     foreach ($catalogReceipt in $catalog) {
         $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
             -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)
     }
-    $receipt = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
-    if ($receipt.Count -gt 1) { throw "Ambiguous receipts for configuration '$($manifest.Name)'." }
-    $receipt = if ($receipt.Count -eq 1) { $receipt[0] } else { $null }
-    if ($null -ne $receipt) {
+    $receipt = if ($PlanManagedSections) {
+        Find-ConfigurationInstallation -ProjectRoot $root -ConfigurationRoot $ConfigurationRoot -Manifest $manifest -Catalog $catalog
+    }
+    else {
+        $namedReceipts = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
+        if ($namedReceipts.Count -gt 1) { throw "Ambiguous receipts for configuration '$($manifest.Name)'." }
+        if ($namedReceipts.Count -eq 1) { $namedReceipts[0] }
+    }
+    if ($null -ne $receipt -and -not $PlanManagedSections) {
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
     }
-    $receiptPath = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration $manifest.Name
+    $receiptPath = if ($PlanManagedSections -and $receipt) { $receipt.Path }
+        else { Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration $manifest.Name }
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
     $receiptDirectories = if ($null -eq $receipt) {
         @(Get-MissingDirectory (Split-Path -Parent $receiptPath))
@@ -93,6 +156,9 @@ function New-ConfigurationPlan {
         }
         if ($resolvedFiles.ContainsKey($file.Destination)) {
             $existing = $resolvedFiles[$file.Destination]
+            if ($file.Strategy -ceq 'merge' -or $existing.File.Strategy -ceq 'merge') {
+                throw "Dependency destination conflict at '$($file.Destination)': a managed section requires one owner."
+            }
             $providerNames = @($existing.Provenance.ProviderPackage) + $file.ProviderPackage |
                 Sort-Object -Unique
             if ($existing.File.InstallMode -cne $file.InstallMode) {
@@ -139,22 +205,25 @@ function New-ConfigurationPlan {
             throw "Destination must be inside the target repository: $($file.Destination)"
         }
         Assert-SafeDestinationParent -RepositoryRoot $root -Path $destination
-        $gitPath = $file.Destination.Replace([IO.Path]::DirectorySeparatorChar, '/')
-        $tracked = @(& git -C $root --literal-pathspecs ls-files --cached -- $gitPath 2>&1)
-        if ($LASTEXITCODE -ne 0) { throw "Git could not inspect '$gitPath': $tracked" }
-        if ($tracked.Count -gt 0) { throw "Destination is tracked by Git: $gitPath" }
+        Assert-UntrackedPlanDestination -Root $root -RelativePath $file.Destination
 
         $sourceBytes = $resolved.SourceBytes
         $item = Get-ExistingItem $destination
-        $owned = $null -ne $receipt -and @($receipt.Files | Where-Object {
-            [string]::Equals($_.Destination, $file.Destination, [StringComparison]::OrdinalIgnoreCase)
-        }).Count -gt 0
+        $previousFile = if ($receipt) { $receipt.Files | Where-Object Destination -eq $file.Destination }
+        $owned = $null -ne $previousFile
+        $merge = $file.Strategy -ceq 'merge'
+        $wasMerge = $owned -and $receipt.SchemaVersion -eq 5 -and $previousFile.Strategy -ceq 'merge'
+        if ($owned -and $merge -ne $wasMerge) {
+            throw "Receipt ownership conflict at '$($file.Destination)': cannot change between whole-file and managed-section ownership."
+        }
         $existingClaims = [Collections.Generic.List[object]]::new()
         foreach ($candidateReceipt in $catalog) {
-            if ([string]::Equals($candidateReceipt.Configuration, $manifest.Name,
-                    [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($receipt -and $candidateReceipt.Path -eq $receipt.Path) { continue }
             foreach ($candidateFile in $candidateReceipt.Files) {
                 if ([string]::Equals($candidateFile.Destination, $file.Destination, $comparison)) {
+                    if ($merge -or ($candidateReceipt.SchemaVersion -eq 5 -and $candidateFile.Strategy -ceq 'merge')) {
+                        throw "Receipt ownership conflict at '$($file.Destination)': a managed section requires one owner."
+                    }
                     Assert-ConfigurationReceiptState -Receipt $candidateReceipt -ProjectRoot $root
                     if ($candidateFile.Type -cne $file.InstallMode) {
                         $incomingProviders = @($resolved.Provenance.ProviderPackage | Sort-Object -Unique) -join ', '
@@ -172,7 +241,8 @@ function New-ConfigurationPlan {
                     }
                     foreach ($provider in $candidateProvenance) {
                         $providerPath = Get-PlanProvenanceSourcePath -ConfigurationRoot $ConfigurationRoot `
-                            -Provenance $provider -PackageCache $providerCache
+                            -Provenance $provider -PackageCache $providerCache -Claim $candidateFile `
+                            -PlanManagedSections:$PlanManagedSections
                         if ($file.InstallMode -eq 'Copy') {
                             if (-not (Test-BytesEqual $sourceBytes ([IO.File]::ReadAllBytes($providerPath)))) {
                                 throw "Receipt ownership conflict at '$($file.Destination)': configuration '$($candidateReceipt.Configuration)' (provider '$($provider.ProviderPackage)') has different content from incoming provider '$($file.ProviderPackage)'."
@@ -193,8 +263,20 @@ function New-ConfigurationPlan {
         foreach ($claim in $existingClaims) { $sharedClaims.Add($claim) }
         $original = $null
         $adoptionIdentity = $null
+        $managedSection = $null
         $action = if ($file.InstallMode -eq 'Copy') { 'CreateCopy' } else { 'CreateSymbolicLink' }
-        if ($null -ne $item) {
+        if ($merge) {
+            $managedSection = Get-ProjectManagedSectionPlan -Destination $destination -File $file `
+                -SourceBytes $sourceBytes -Previous $previousFile
+            $original = $managedSection.OriginalBytes
+            $action = if (-not $managedSection.DestinationExisted) { 'CreateManagedSection' }
+                elseif ($owned -and $file.Format -ceq $previousFile.Merge.Format -and
+                    $file.DefaultsVersion -eq $previousFile.Merge.DefaultsVersion -and
+                    (Test-BytesEqual $original $managedSection.IntendedBytes)) { 'Unchanged' }
+                elseif ($owned) { 'UpdateManagedSection' }
+                else { 'InsertManagedSection' }
+        }
+        elseif ($null -ne $item) {
             if ($file.InstallMode -eq 'Copy') {
                 if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                     throw "Copy destination is not a regular file: $destination"
@@ -253,6 +335,8 @@ function New-ConfigurationPlan {
                 Action = $action
                 SourceBytes = $sourceBytes
                 OriginalBytes = $original
+                Strategy = $file.Strategy
+                ManagedSection = $managedSection
                 ExcludeFromGit = $file.ExcludeFromGit
                 ReceiptOwned = $owned
                 AdoptionIdentity = $adoptionIdentity
@@ -278,8 +362,8 @@ function New-ConfigurationPlan {
     $plannedDirectories = @($directories | ForEach-Object {
             [IO.Path]::GetRelativePath($root, $_)
     })
-    Assert-ReceiptOwnershipAvailable -Catalog $catalog -Destinations $ownershipPaths `
-            -Directories $plannedDirectories -Configuration $manifest.Name -AllowSharedFiles
+    Assert-ReceiptOwnershipAvailable -Catalog @($catalog | Where-Object { -not $receipt -or $_.Path -ne $receipt.Path }) `
+            -Destinations $ownershipPaths -Directories $plannedDirectories -AllowSharedFiles
 
     foreach ($entry in $entries) {
         foreach ($source in $entries.SourcePath) {
@@ -291,11 +375,26 @@ function New-ConfigurationPlan {
     }
 
     $dependencyReleases = [Collections.Generic.List[object]]::new()
+    $managedSectionRemovals = [Collections.Generic.List[object]]::new()
     if ($null -ne $receipt) {
         $plannedDestinations = [Collections.Generic.HashSet[string]]::new($comparer)
         foreach ($entry in $entries) { $null = $plannedDestinations.Add($entry.RelativePath) }
         foreach ($oldFile in $receipt.Files) {
             if ($plannedDestinations.Contains($oldFile.Destination)) { continue }
+            if ($receipt.SchemaVersion -eq 5 -and $oldFile.Strategy -ceq 'merge') {
+                $destination = Join-Path $root $oldFile.Destination
+                Assert-SafeDestinationParent -RepositoryRoot $root -Path $destination
+                Assert-UntrackedPlanDestination -Root $root -RelativePath $oldFile.Destination
+                if ($destination -in @($entries | ForEach-Object SourcePath)) {
+                    throw "A planned destination is also a configuration source: $destination"
+                }
+                $managedSectionRemovals.Add([pscustomobject]@{
+                    Action = 'RemoveManagedSection'; RelativePath = $oldFile.Destination
+                    DestinationPath = $destination; SourceBytes = $null; ReceiptFile = $oldFile
+                    ManagedSection = Get-ProjectManagedSectionPlan -Destination $destination -Previous $oldFile
+                })
+                continue
+            }
             $isDependencyClaim = $false
             foreach ($provenance in $oldFile.Provenance) {
                 foreach ($chain in $provenance.DependencyChains) {
@@ -306,8 +405,7 @@ function New-ConfigurationPlan {
 
             $otherClaims = [Collections.Generic.List[object]]::new()
             foreach ($candidateReceipt in $catalog) {
-                if ([string]::Equals($candidateReceipt.Configuration, $receipt.Configuration,
-                        [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($candidateReceipt.Path -eq $receipt.Path) { continue }
                 $matchingClaims = @($candidateReceipt.Files | Where-Object {
                     [string]::Equals($_.Destination, $oldFile.Destination, $comparison)
                 })
@@ -394,7 +492,7 @@ function New-ConfigurationPlan {
         foreach ($pattern in $receipt.ExcludePatterns) {
             if ($desiredManagedPatterns.Contains($pattern) -or -not $markedPatterns.Contains($pattern)) { continue }
             $remainingOwner = @($catalog | Where-Object {
-                -not [string]::Equals($_.Configuration, $receipt.Configuration, [StringComparison]::OrdinalIgnoreCase) -and
+                $_.Path -ne $receipt.Path -and
                 $_.ExcludePatterns -contains $pattern
             }).Count -gt 0
             if (-not $remainingOwner) { $null = $removePatterns.Add($pattern) }
@@ -429,6 +527,7 @@ function New-ConfigurationPlan {
     }
     return [pscustomobject]@{
         Configuration = $manifest.Name
+        PlanningOnly = [bool]$PlanManagedSections
         UserScopeDependencies = @($userScopePackages | ForEach-Object Name)
         ProjectRoot = $root
         ConfigurationRoot = [IO.Path]::GetFullPath($ConfigurationRoot)
@@ -453,6 +552,7 @@ function New-ConfigurationPlan {
         Receipt = $receipt
         ReceiptCatalog = $catalog
         DependencyReleases = $dependencyReleases.ToArray()
+        ManagedSectionRemovals = $managedSectionRemovals.ToArray()
         SharedClaims = $sharedClaims.ToArray()
         SharedReceiptUpdates = @($sharedUpdates.Values | Sort-Object { $_.Receipt.Configuration })
     }

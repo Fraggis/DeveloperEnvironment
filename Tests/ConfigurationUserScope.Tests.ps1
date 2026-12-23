@@ -201,6 +201,36 @@ Describe 'User-scoped configuration receipts and managed sections' {
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($destination)) | Should -BeExactly ([Convert]::ToBase64String($original))
     }
 
+    It 'preserves legacy payload BOM and CRLF selection across repeated public installations' {
+        Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
+        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+        $original = "first`nsecond`r`nthird"
+        $encoding = [Text.UTF8Encoding]::new($true)
+        [IO.File]::WriteAllText($destination, $original, $encoding)
+        [IO.File]::WriteAllText((Join-Path $files 'AGENTS.md'), 'payload', $encoding)
+        $expected = $original + "`r`n<!-- BEGIN DeveloperEnvironment: Codex -->`r`n$([char]0xFEFF)payload" +
+            "`r`n<!-- END DeveloperEnvironment: Codex -->"
+        $expectedHex = [Convert]::ToHexString([byte[]]($encoding.GetPreamble() + $encoding.GetBytes($expected)))
+
+        $previousProfile = $env:USERPROFILE
+        $previousLocal = $env:LOCALAPPDATA
+        try {
+            $env:USERPROFILE = $profile
+            $env:LOCALAPPDATA = $local
+            $install = @{ ConfigurationRoot = $configurationRoot; Configuration = 'Codex'; Confirm = $false }
+            Install-DEConfiguration @install -InformationAction SilentlyContinue
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($destination)) | Should -BeExactly $expectedHex
+            $identity = Get-ReceiptObjectIdentity -Path $destination
+            Install-DEConfiguration @install -InformationAction SilentlyContinue
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($destination)) | Should -BeExactly $expectedHex
+            Get-ReceiptObjectIdentity -Path $destination | Should -BeExactly $identity
+        }
+        finally {
+            $env:USERPROFILE = $previousProfile
+            $env:LOCALAPPDATA = $previousLocal
+        }
+    }
+
     It 'rejects markers without a receipt and externally modified managed content' {
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
         [IO.File]::WriteAllText($destination, "<!-- BEGIN DeveloperEnvironment: Codex -->`nunknown`n<!-- END DeveloperEnvironment: Codex -->")

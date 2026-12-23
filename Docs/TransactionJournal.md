@@ -7,6 +7,40 @@ install planner without changing project receipts from schema v4 or enabling
 manifest v2 execution. Uninstall, synchronization and user execution still
 use their existing transaction mechanisms.
 
+## Stage 4A: read-only managed-section plans
+
+The internal project planner can opt into manifest v2 and receipt v5
+planning. Its result is explicitly non-executable. Normal installation
+still uses the executable planner and retains the manifest and receipt
+version guards. No journal format or receipt writing changes in Stage 4A.
+
+The planner records original bytes and object identity separately from the
+complete intended destination bytes and the original source payload. It
+also records the exact managed-block hash, resolved format, defaults
+version and markers, creation flag, and installer-added boundary separators.
+When a mapping is dropped, the plan carries a separate removal proposal
+based only on the owning receipt. The proposal distinguishes deleting an
+installer-created file with no remaining content from writing an empty
+pre-existing file.
+
+The content processor accepts strict UTF-8 text with or without a BOM. It
+preserves the destination BOM and unrelated bytes, and chooses the owned
+block's line ending on update. Changing defaults or marker overrides does
+not change how the old block is located. An edit outside the block is
+preserved if its identity, markers, block and recorded boundaries still
+validate. An in-place UTF-8 BOM change alone is not part of the block hash;
+unsupported encodings, line-ending changes inside the block or at recorded
+boundaries, and object replacements are conflicts. Force cannot adopt
+unreceipted markers, change ownership strategy, or override a claim.
+
+Project tracked-path checks account for case-insensitive Windows destinations.
+Legacy user v1 updates still use their original payload-BOM and newline
+conventions so reinstalling the same payload does not change the owned hash.
+
+Stage 4B must revalidate planned snapshots and connect them to the existing
+durable execution and receipt-writing path before enabling public updates
+or removal. A Stage 4A plan alone is not authorization to write.
+
 ## Location and ownership
 
 Project journals use the individual worktree's absolute Git directory

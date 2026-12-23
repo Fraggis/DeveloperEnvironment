@@ -32,12 +32,6 @@ function Get-UserPackageDependencyOwnerKey {
     return "user|$($Installation.Id)|$name|$path"
 }
 
-function ConvertTo-UserFileBytes {
-    param([string]$Text, [bool]$HasBom)
-    $encoding = [Text.UTF8Encoding]::new($HasBom, $true)
-    return ,$encoding.GetBytes($Text)
-}
-
 function Test-UserReceiptJsonObject {
     param([System.Text.Json.JsonElement]$Element)
     if ($Element.ValueKind -eq [System.Text.Json.JsonValueKind]::Object) {
@@ -397,37 +391,22 @@ function Assert-UserConfigurationReceiptState {
     }
 }
 
-function New-UserManagedFileContent {
-    param([byte[]]$Original, [byte[]]$Payload, [string]$BeginMarker, [string]$EndMarker,
-        [bool]$HasReceipt, $PreviousFile)
+function Get-LegacyUserManagedSectionRecord {
+    param([byte[]]$Bytes, $File)
 
-    $bom = $Original.Length -ge 3 -and $Original[0] -eq 0xEF -and $Original[1] -eq 0xBB -and $Original[2] -eq 0xBF
-    $parsed = Get-ReceiptManagedSection $Original $BeginMarker $EndMarker
-    if ($parsed.Found -and -not $HasReceipt) { throw 'Managed section conflict: markers exist without a DeveloperEnvironment receipt.' }
-    if ($HasReceipt -and -not $parsed.Found) { throw 'Managed section conflict: receipt exists but its managed section is missing.' }
-    if ($parsed.Found -and $parsed.BlockHash -cne $PreviousFile.managedHash) {
-        throw "Managed section conflict: content was externally modified: $($PreviousFile.destination)"
-    }
-    $newline = if ($parsed.Text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $utf8 = [Text.UTF8Encoding]::new($false, $true)
-    $payloadText = $utf8.GetString($Payload)
-    $payloadText = $payloadText -replace "`r`n|`r|`n", $newline
-    $payloadText = $payloadText.TrimEnd("`r", "`n")
-    $blockText = $BeginMarker + $newline + $payloadText + $newline + $EndMarker
-    if ($parsed.Found) {
-        $updated = $parsed.PrefixText + $blockText + $parsed.SuffixText
-        $blockHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
-            [Text.Encoding]::UTF8.GetBytes($blockText))).ToLowerInvariant()
-        return [pscustomobject]@{
-            Bytes = (ConvertTo-UserFileBytes $updated $bom); Hash = $blockHash
-            SeparatorAdded = [bool]$PreviousFile.separatorAdded; HasBom = $bom
+    # Legacy receipts record only whether a separator was added, not its bytes.
+    $separator = if ($File.separatorAdded) {
+        $section = Get-ReceiptManagedSection $Bytes $File.beginMarker $File.endMarker
+        if (-not $section.Found) { throw "Managed section conflict: recorded markers are missing: $($File.destination)" }
+        [regex]::Match($section.PrefixText, '(?:\r\n|\n|\r)\z').Value
+    } else { '' }
+    [pscustomobject]@{
+        State = $File.managedHash
+        Merge = [pscustomobject]@{
+            BeginMarker = $File.beginMarker; EndMarker = $File.endMarker
+            SeparatorBefore = $separator; SeparatorAfter = ''
         }
     }
-    $separator = if ($parsed.Text.Length -gt 0 -and $parsed.Text -notmatch '(?:\r\n|\n|\r)$') { $newline } else { '' }
-    $updated = $parsed.Text + $separator + $blockText
-    $bytes = ConvertTo-UserFileBytes $updated $bom
-    $blockHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($blockText))).ToLowerInvariant()
-    return [pscustomobject]@{ Bytes = $bytes; Hash = $blockHash; SeparatorAdded = [bool]$separator; HasBom = $bom }
 }
 
 function Get-UserConfigurationInstallPlan {
@@ -495,15 +474,19 @@ function Get-UserConfigurationInstallPlan {
             [byte[]]$oldBytes = @()
             if ($existing) { $oldBytes = [IO.File]::ReadAllBytes($destination) }
             if ($package.ManagedSection) {
-                $result = New-UserManagedFileContent $oldBytes ([IO.File]::ReadAllBytes($file.SourcePath)) `
-                    $package.ManagedSection.BeginMarker $package.ManagedSection.EndMarker `
-                    ($null -ne $oldEntry) $oldEntry
+                if ($oldEntry -and -not $oldEntry.managedSection) {
+                    throw "User receipt conflict: cannot change whole-file ownership to a managed section: $destination"
+                }
+                $previous = if ($oldEntry) { Get-LegacyUserManagedSectionRecord -Bytes $oldBytes -File $oldEntry }
+                $result = Get-ManagedSectionContent -Original $oldBytes -Payload ([IO.File]::ReadAllBytes($file.SourcePath)) `
+                    -BeginMarker $package.ManagedSection.BeginMarker -EndMarker $package.ManagedSection.EndMarker `
+                    -Previous $previous -Path $destination -LegacyUserV1
                 $entry = [ordered]@{
                     destination = $destination; identity = ''
                     createdByInstaller = if ($oldEntry) { [bool]$oldEntry.createdByInstaller } else { -not $existing }
                     managedSection = $true; beginMarker = $package.ManagedSection.BeginMarker
                     endMarker = $package.ManagedSection.EndMarker; managedHash = $result.Hash
-                    separatorAdded = [bool]$result.SeparatorAdded; state = ''
+                    separatorAdded = [bool]$result.SeparatorBefore; state = ''
                 }
                 $newBytes = $result.Bytes
             }
@@ -810,26 +793,17 @@ function Remove-UserConfigurationInstallation {
             $file = $snapshot.Entry
             $bytes = $snapshot.Bytes
             if ($file.managedSection) {
-                $section = Get-ReceiptManagedSection $bytes $file.beginMarker $file.endMarker
-                $updatedText = $section.PrefixText + $section.SuffixText
-                if ($file.separatorAdded) {
-                    if ($section.PrefixText.EndsWith("`r`n", [StringComparison]::Ordinal)) {
-                        $updatedText = $updatedText.Substring(0, $updatedText.Length - 2) + $section.SuffixText
-                    }
-                    elseif ($section.PrefixText.EndsWith("`n", [StringComparison]::Ordinal) -or
-                        $section.PrefixText.EndsWith("`r", [StringComparison]::Ordinal)) {
-                        $updatedText = $updatedText.Substring(0, $updatedText.Length - 1) + $section.SuffixText
-                    }
-                }
-                $out = ConvertTo-UserFileBytes $updatedText $section.HasBom
-                if ($file.createdByInstaller -and $out.Length -le $(if ($section.HasBom) { 3 } else { 0 })) {
+                $previous = Get-LegacyUserManagedSectionRecord -Bytes $bytes -File $file
+                $result = Get-ManagedSectionContent -Original $bytes -Previous $previous -Path $file.destination `
+                    -CreatedByInstaller $file.createdByInstaller -Remove
+                if ($result.RemoveDestination) {
                     $backup = Join-Path (Split-Path -Parent $file.destination) (
                         '.developer-environment-' + [guid]::NewGuid().ToString('N') + '.user-uninstall'
                     )
                     [IO.File]::Move($file.destination, $backup)
                     $journal.Add([pscustomobject]@{ Path = $file.destination; Backup = $backup })
                 }
-                else { [IO.File]::WriteAllBytes($file.destination, $out) }
+                else { [IO.File]::WriteAllBytes($file.destination, $result.Bytes) }
             }
             elseif ($file.createdByInstaller) {
                 $backup = Join-Path (Split-Path -Parent $file.destination) (

@@ -132,10 +132,16 @@ function Read-ReceiptInstallationReference {
 function Get-ReceiptManagedSection {
     param([byte[]]$Bytes, [string]$BeginMarker, [string]$EndMarker)
 
+    if ([string]::IsNullOrWhiteSpace($BeginMarker) -or [string]::IsNullOrWhiteSpace($EndMarker) -or
+        $BeginMarker.Contains($EndMarker, [StringComparison]::Ordinal) -or
+        $EndMarker.Contains($BeginMarker, [StringComparison]::Ordinal)) {
+        throw 'Managed section conflict: markers are ambiguous.'
+    }
     $hasBom = $Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF
     $offset = if ($hasBom) { 3 } else { 0 }
     try { $text = [Text.UTF8Encoding]::new($false, $true).GetString($Bytes, $offset, $Bytes.Length - $offset) }
     catch { throw "Managed destination is not valid UTF-8: $($_.Exception.Message)" }
+    if ($text.Contains([char]0)) { throw 'Managed destination contains NUL characters; expected UTF-8 text.' }
     $beginCount = [regex]::Matches($text, [regex]::Escape($BeginMarker)).Count
     $endCount = [regex]::Matches($text, [regex]::Escape($EndMarker)).Count
     if ($beginCount -eq 0 -and $endCount -eq 0) {
@@ -166,6 +172,80 @@ function Get-ReceiptManagedSection {
         BlockText = $blockText; SuffixText = $suffixText; BeginAt = $beginAt; EndAfter = $endAfter
         BlockHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
             [Text.Encoding]::UTF8.GetBytes($blockText))).ToLowerInvariant()
+    }
+}
+
+function Get-ValidatedManagedSection {
+    param([byte[]]$Bytes, $Merge, [string]$Hash, [string]$Path)
+
+    $section = Get-ReceiptManagedSection $Bytes $Merge.BeginMarker $Merge.EndMarker
+    if (-not $section.Found) { throw "Managed section conflict: recorded markers are missing: $Path" }
+    if ($section.BlockHash -cne $Hash) {
+        throw "Managed section conflict: owned content or its line endings changed: $Path"
+    }
+    if (($Merge.SeparatorBefore -and
+            [regex]::Match($section.PrefixText, '(?:\r\n|\n|\r)\z').Value -cne $Merge.SeparatorBefore) -or
+        ($Merge.SeparatorAfter -and
+            [regex]::Match($section.SuffixText, '\A(?:\r\n|\n|\r)').Value -cne $Merge.SeparatorAfter)) {
+        throw "Managed section conflict: an installer-added boundary changed: $Path"
+    }
+    return $section
+}
+
+function Get-ManagedSectionContent {
+    <#
+    .SYNOPSIS
+    Computes a managed-section change without touching the filesystem.
+    #>
+    param([byte[]]$Original, [byte[]]$Payload, [string]$BeginMarker, [string]$EndMarker,
+        $Previous, [bool]$CreatedByInstaller, [string]$Path, [switch]$Remove, [switch]$LegacyUserV1)
+
+    $before = ''
+    $after = ''
+    if ($null -ne $Previous) {
+        $parsed = Get-ValidatedManagedSection $Original $Previous.Merge $Previous.State $Path
+        $prefix = $parsed.PrefixText
+        $suffix = $parsed.SuffixText
+        $before = $Previous.Merge.SeparatorBefore
+        $after = $Previous.Merge.SeparatorAfter
+    }
+    else {
+        $parsed = Get-ReceiptManagedSection $Original $BeginMarker $EndMarker
+        if ($parsed.Found) { throw "Managed section conflict: markers exist without a DeveloperEnvironment receipt: $Path" }
+        $prefix = $parsed.Text
+        $suffix = ''
+    }
+    $encoding = [Text.UTF8Encoding]::new($parsed.HasBom, $true)
+    if ($Remove) {
+        $text = $prefix.Substring(0, $prefix.Length - $before.Length) + $suffix.Substring($after.Length)
+        return [pscustomobject]@{
+            Bytes = [byte[]]($encoding.GetPreamble() + $encoding.GetBytes($text))
+            RemoveDestination = $CreatedByInstaller -and $text.Length -eq 0
+        }
+    }
+
+    # Reuse the owned block's newline on update, even after edits to surrounding text.
+    $lineSource = if ($parsed.Found) { $parsed.BlockText } else { $parsed.Text }
+    $newline = if ($LegacyUserV1) {
+        if ($parsed.Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    } else { [regex]::Match($lineSource, '\r\n|\n|\r').Value }
+    if (-not $newline) { $newline = "`n" }
+    if (-not $parsed.Found -and $prefix.Length -gt 0 -and $prefix -notmatch '(?:\r\n|\n|\r)\z') {
+        $before = $newline
+        $prefix += $before
+    }
+    # Project payload BOMs are encoding signatures; legacy user receipts hash them as body text.
+    $body = (Get-ReceiptManagedSection $Payload $BeginMarker $EndMarker)
+    if ($body.Found) { throw "Managed section conflict: source payload contains managed markers: $Path" }
+    $payloadText = ($body.Text -replace '\r\n|\n|\r', $newline).TrimEnd("`r", "`n")
+    if ($LegacyUserV1 -and $body.HasBom) { $payloadText = ([string][char]0xFEFF) + $payloadText }
+    $block = $BeginMarker + $newline + $payloadText + $newline + $EndMarker
+    $bytes = [byte[]]($encoding.GetPreamble() + $encoding.GetBytes($prefix + $block + $suffix))
+    # Re-parse the full result: new markers may collide with surrounding content.
+    $updated = Get-ReceiptManagedSection $bytes $BeginMarker $EndMarker
+    return [pscustomobject]@{
+        Bytes = $bytes; Hash = $updated.BlockHash; SeparatorBefore = $before; SeparatorAfter = $after
+        RemoveDestination = $false
     }
 }
 
@@ -460,21 +540,15 @@ function Assert-ConfigurationReceiptState {
             if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "Receipt conflict: expected a regular file: $path"
             }
-            $bytes = [IO.File]::ReadAllBytes($path)
             if ($Receipt.SchemaVersion -ne 4 -and $entry.Strategy -ceq 'merge') {
-                $section = Get-ReceiptManagedSection $bytes $entry.Merge.BeginMarker $entry.Merge.EndMarker
-                if (-not $section.Found -or
-                    ($entry.Merge.SeparatorBefore -and
-                        [regex]::Match($section.PrefixText, '(?:\r\n|\n|\r)\z').Value -cne $entry.Merge.SeparatorBefore) -or
-                    ($entry.Merge.SeparatorAfter -and
-                        [regex]::Match($section.SuffixText, '\A(?:\r\n|\n|\r)').Value -cne $entry.Merge.SeparatorAfter)) {
-                    throw "Receipt conflict: installed managed section or its boundary has changed: $path"
+                if ((Get-ReceiptObjectIdentity -Path $path) -cne $entry.Identity) {
+                    throw "Receipt conflict: installed object identity has changed: $path"
                 }
-                $actual = $section.BlockHash
+                $null = Get-ValidatedManagedSection ([IO.File]::ReadAllBytes($path)) $entry.Merge $entry.State $path
+                continue
             }
-            else {
-                $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-            }
+            $bytes = [IO.File]::ReadAllBytes($path)
+            $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
             if ($actual -cne $entry.State) { throw "Receipt conflict: installed file has changed: $path" }
         }
         elseif ($entry.Type -ceq 'SymbolicLink') {
@@ -674,11 +748,15 @@ function Select-ConfigurationReceiptCandidate {
 function Find-ConfigurationInstallation {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot, [Parameter(Mandatory)][string]$ConfigurationRoot,
-        [Parameter(Mandatory)]$Manifest, [guid]$InstallationId = [guid]::Empty)
+        [Parameter(Mandatory)]$Manifest, [guid]$InstallationId = [guid]::Empty,
+        [AllowEmptyCollection()][object[]]$Catalog)
 
     if ($Manifest.Scope -cne 'project') { throw 'Discovery requires a project manifest.' }
     $origin = Get-ConfigurationRootOrigin $ConfigurationRoot
-    $receipt = Select-ConfigurationReceiptCandidate -Catalog @(Get-ConfigurationReceiptCatalog -ProjectRoot $ProjectRoot) `
+    if (-not $PSBoundParameters.ContainsKey('Catalog')) {
+        $Catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $ProjectRoot)
+    }
+    $receipt = Select-ConfigurationReceiptCandidate -Catalog $Catalog `
         -Manifest $Manifest -Origin $origin -LegacyVersion 4 -InstallationId $InstallationId
     if ($null -eq $receipt) { return }
     if ($receipt.SchemaVersion -eq 4) {
@@ -951,6 +1029,6 @@ function Get-OtherWorktreeExcludePattern {
 
 
 Export-ModuleMember -Function Get-ConfigurationReceiptPath, Read-ConfigurationReceipt, Assert-ConfigurationReceiptState, Get-ConfigurationReceiptCatalog, Get-ReceiptObjectIdentity, Assert-ReceiptOwnershipAvailable, Get-ConfigurationRootOrigin, Add-ConfigurationRootOrigin,
-    Get-ReceiptFileName, Get-ReceiptManagedSection, Assert-ReceiptRootMatch, Select-ConfigurationReceiptCandidate,
+    Get-ReceiptFileName, Get-ReceiptManagedSection, Get-ManagedSectionContent, Assert-ReceiptRootMatch, Select-ConfigurationReceiptCandidate,
     Find-ConfigurationInstallation, ConvertTo-StableReceiptJson, Get-OtherWorktreeExcludePattern,
     Set-ReceiptLinkCreationTime, ConvertTo-ReceiptRelativePath

@@ -84,7 +84,9 @@ dependency changes involving stable holder identities. A v1 installation
 with the same installation UUID as a v2 receipt cannot be updated, explicitly
 uninstalled, or released as a dependency, even if the names and destinations
 differ. Unrelated valid v1 installations remain usable. Manifest v2 remains
-non-executable; the new readers do not insert, replace or remove managed sections.
+non-executable. The internal project planner can use v5 ownership records
+to propose managed-section changes in memory; readers and planning do not
+insert, replace or remove managed sections on disk.
 
 ## Configuration-root provenance
 
