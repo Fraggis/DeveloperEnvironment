@@ -19,9 +19,8 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 ## Current checkpoint
 
 - **Active feature** — User-scoped configurations and per-file managed sections
-- **Branch** — `feature/user-scoped-configurations`, incorporating the
-  verification pilot through Tester adapter commit `2469949` in merge
-  `d7b3b46`.
+- **Branch** — `feature/user-scoped-configurations` at `0578f8e`, with the
+  static verification launcher and its documentation uncommitted.
 - **Status** — Stage 3A is committed as `5ba57b1`, including the journal
   preflight and hard-link regression. Stage 3B preparation is committed as
   `3192258`. Stage 3B project-only install/update integration is implemented
@@ -248,9 +247,34 @@ counts and preservation of shared files. Both edited PowerShell files parsed;
 PSScriptAnalyzer 1.25.0 reported only existing informational positioning
 findings in the dependency tests. No unrelated suites were rerun.
 
-**Next action** — Review the reporting change, then implement
-[deterministic PowerShell static verification](#deterministic-powershell-static-verification)
-before beginning Stage 4.
+**Next action** — Stage 4A: verify managed-section behavior for multi-file
+merges, malformed or missing sections, marker changes, and uninstall
+preserving surrounding content. Stage 4A has not started.
+
+### Deterministic PowerShell static verification
+
+The [static launcher](../Build/Invoke-PowerShellStaticVerification.ps1) is
+the counterpart to the focused Pester launcher. The primary assigns explicit
+files and the configured Tester uses the
+[canonical invocation](Development.md#static-validation). In PowerShell
+7.7.1 or later:
+
+```powershell
+& .\Build\Invoke-PowerShellStaticVerification.ps1 -Check Both -Path $paths
+$verificationExit = $LASTEXITCODE
+```
+
+Use `Parse` or `Analyze` to run a single check. Analysis uses
+PSScriptAnalyzer 1.25.0 and invokes it once per file, avoiding the earlier
+single-string path binding failure. The JSON preserves all severities and
+contains the diagnostics inline. Exit codes distinguish clean results (0),
+findings (1), incomplete execution (2), and blocked prerequisites or input (3).
+CI and release checks are unchanged.
+
+The configured Tester passed all 12 isolated scenarios and verified both
+changed PowerShell files on PowerShell 7.7.1 with PSScriptAnalyzer 1.25.0.
+Each file parsed and analyzed with zero findings or execution errors on its
+final version. No production Pester suites or delegation acceptance tests ran.
 
 ### Delegated verification workflow checkpoint
 
@@ -496,7 +520,7 @@ these are distinct guarantees.
   commit-decision writes and cleanup. Repeat recovery to establish idempotence.
   Verify original bytes and identities after rollback, intended state after
   commit, and retention of evidence when recovery is ambiguous.
-- [ ] After Stage 3B and before Stage 4 — Implement
+- [x] After Stage 3B and before Stage 4 — Implement
   [deterministic PowerShell static verification](#deterministic-powershell-static-verification).
 - [ ] Stage 4 — Test multi-file merges, missing and malformed sections,
   default/override marker changes and uninstall preserving surrounding
@@ -569,38 +593,8 @@ without declaring one. This remains an outstanding Stage 8 task.
 ## Future improvements
 
 Most ideas below are not prerequisites for finishing the current feature.
-The static verification launcher is the exception, scheduled between Stages 3B
-and 4. The examples below illustrate possible designs; they are not supported
+The examples illustrate possible designs; they are not supported
 configuration syntax.
-
-### Deterministic PowerShell static verification
-
-During Stage 3B, the Tester passed an array of file paths to
-`Invoke-ScriptAnalyzer -Path`, which accepts a single string. PSScriptAnalyzer
-1.25.0 loaded, but parameter binding failed and the wrapper exited 1 before
-producing findings. The authorized follow-up succeeded by passing one path
-per invocation.
-
-Implement a reusable `Invoke-PowerShellStaticVerification.ps1` immediately
-after Stage 3B is complete and before starting Stage 4:
-
-- Accept an explicit list of files and invoke PSScriptAnalyzer separately for
-  each selected file. Let callers select syntax parsing, static analysis, or
-  both independently.
-- Validate the required PowerShell version and, when analysis is selected,
-  the required PSScriptAnalyzer version. Report the versions actually used.
-- Emit structured per-file and aggregate results, with rule, severity,
-  file, line and message for each finding. Distinguish findings from execution
-  errors and document the execution statuses and exit codes. Keep failure
-  diagnostics concise without printing unnecessary successful execution output.
-- Reuse existing release and CI verification infrastructure where practical.
-  Keep the current incremental policy: check changed files during iteration
-  and use broader checks at the established checkpoints. Preserve analyzer
-  quality requirements, including unfiltered hygiene reporting and the
-  existing CI error gate; do not hide warnings or informational findings.
-- Keep the launcher independent of Codex, Copilot and project-specific
-  assumptions so it can eventually be distributed through
-  `DeveloperEnvironment.Configurations`.
 
 ### Resolve managed configuration conflicts without manual receipt repair
 

@@ -69,26 +69,44 @@ The stage includes the manifest, root module, public command files, required imp
 
 ## Static validation
 
-Parse all PowerShell files, run PSScriptAnalyzer, and check whitespace/errors before submitting changes:
+Use the [static verification launcher](../Build/Invoke-PowerShellStaticVerification.ps1)
+for an explicit set of modified PowerShell files. Select `Parse`, `Analyze`
+or `Both` (default). Use a broader explicit file set at the established
+checkpoints. Run `git diff --check` separately.
 
 ```powershell
-$files = Get-ChildItem -Path . -Recurse -File -Include *.ps1,*.psm1,*.psd1
-foreach ($file in $files) {
-    $tokens = $null
-    $parseErrors = $null
-    [System.Management.Automation.Language.Parser]::ParseFile(
-        $file.FullName, [ref]$tokens, [ref]$parseErrors
-    ) | Out-Null
-    if ($parseErrors) { throw "$($file.FullName): $($parseErrors -join '; ')" }
-}
-Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
-Invoke-ScriptAnalyzer -Path . -Recurse
-git diff --check
+$launcher = Join-Path (Get-Location).Path 'Build/Invoke-PowerShellStaticVerification.ps1'
+$paths = @('.\Build\Invoke-PesterVerification.ps1', '.\DeveloperEnvironment.psd1')
+& $verifiedPwsh -NoLogo -NoProfile -NonInteractive -CommandWithArgs '
+    & $args[0] -Check $args[1] -Path @($args | Select-Object -Skip 2)
+    exit $LASTEXITCODE
+' $launcher Both @paths
+$verificationExit = $LASTEXITCODE
 ```
+
+In an existing PowerShell 7.7.1+ session, use
+`& $launcher -Check Both -Path $paths` and capture `$LASTEXITCODE` immediately.
+Analysis requires PSScriptAnalyzer 1.25.0; parsing alone does not load it.
+Paths are literal. The analyzer runs once per file with no severity filter.
+The JSON includes versions, selected and completed file counts, per-check
+counts, and finding locations and messages. Detailed diagnostics are inline
+(`logPath` is null). A file counts as checked only when every requested check
+completed, even if it reported findings.
+
+| Exit | Outcome | Meaning |
+| --- | --- | --- |
+| 0 | `passed` | All selected checks completed with no findings. |
+| 1 | `findings` | All selected checks completed, with syntax or analyzer findings. |
+| 2 | `execution-error` | At least one selected check could not complete. |
+| 3 | `blocked` | Input or tool prerequisites prevented execution. |
+
+Run the [isolated fixtures](../Build/Tests/Test-PowerShellStaticVerification.ps1)
+with `.\Build\Tests\Test-PowerShellStaticVerification.ps1`. They do not run
+production tests.
 
 ### Analyzer warning policy
 
-Run the unfiltered recursive scan above when reviewing hygiene; CI's separate
+Run the launcher on the full PowerShell file selection when reviewing hygiene; CI's separate
 `-Severity Error -EnableExit` check is not a warning baseline. Use PowerShell
 7.7.1 and PSScriptAnalyzer 1.25.0 for reproducible comparisons. Capture rule,
 severity, relative file path, line, and message, rather than just totals.

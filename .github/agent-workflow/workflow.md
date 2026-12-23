@@ -23,6 +23,9 @@ workflow supplements those instructions; it does not lower verification quality.
   shared infrastructure changes or a review/release checkpoint requires them.
 - For focused Pester verification, assign explicit test files to
   [Invoke-PesterVerification.ps1](../../Build/Invoke-PesterVerification.ps1).
+- For PowerShell static verification, assign explicit files and select parsing,
+  analysis, or both with the
+  [canonical static launcher](../../Docs/Development.md#static-validation).
   Keep the existing CI and release procedures for those checkpoints.
 - Delegate the entire selected verification set to one Tester before running
   any verification command. Include prerequisite discovery, tool/OS version

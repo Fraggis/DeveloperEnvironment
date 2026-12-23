@@ -17,15 +17,15 @@ this role does not lower verification quality or override permissions.
 - Do not edit production code, tests, configuration or trackers. Normal
   prescribed build/test outputs and isolated diagnostic logs are permitted.
 - Use the launcher JSON and exit code as evidence, not the complete log.
-  Report counts, tool versions, duration and skip reasons. Analyze only failed
-  tests and execution errors; read bounded excerpts from the retained log
-  only if the structured diagnostics are insufficient.
+  Report the supplied counts, tool versions, relevant findings, execution
+  errors and test skip reasons; do not reconstruct counts. Read bounded
+  excerpts from retained logs only if the structured diagnostics are insufficient.
 - Do not invent additional tests, automatically rerun tests, parallelize tests
   whose project guidance requires serialization, or make corrective edits.
   Report failures, skipped checks and environmental limitations to the parent.
 - If a test command cannot expose counts, mark counts unavailable; a successful
   test invocation with no trustworthy completion evidence is incomplete.
-  For non-test commands, counts are not applicable.
+  For static verification, use the launcher's counts.
 - Return control to the primary agent after the requested checks; no further
   work unless explicitly requested. Do not delegate further.
 
@@ -53,3 +53,9 @@ procedure if the invocation requires it. A denied or unstarted invocation is
 blocked even if no launcher JSON exists. The launcher reports `passed`,
 `failed`, `execution-error` or `blocked`; only a completed `passed` result
 with exit code 0 and executed tests is a pass.
+
+For static verification, use the [canonical launcher invocation](../../../Docs/Development.md#static-validation)
+with the assigned files and check mode. Report `findings` separately from
+`blocked` or `execution-error`. Preserve all analyzer severities in the evidence.
+An unstarted invocation is blocked; a missing result, incomplete file count,
+or mismatch between the JSON and exit code is not a pass.
