@@ -5,6 +5,7 @@ param(
     [string]$Packages,
     [string]$ProfileRoot,
     [string]$Phase,
+    [string]$Configuration = 'Example',
     [ValidateSet('Install','Uninstall','Sync')][string]$Action = 'Install',
     [switch]$Force,
     [switch]$WhatIf,
@@ -37,9 +38,12 @@ $execution = Get-Module ConfigurationExecution -All | Select-Object -First 1
 } ([bool]$Legacy) ([bool]$FailInsteadOfInterrupt)
 switch ($Action) {
     'Install' {
-        Install-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration Example -Force:$Force -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
+        Install-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration $Configuration -Force:$Force -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
     }
-    'Uninstall' { Uninstall-DEConfiguration -ProjectPath $Project -Configuration Example -WhatIf:$WhatIf -Confirm:$ConfirmRecovery }
+    'Uninstall' {
+        $selection = if ($Configuration -eq '*') { @{} } else { @{ Configuration = $Configuration } }
+        Uninstall-DEConfiguration -ProjectPath $Project @selection -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
+    }
     'Sync' {
         Sync-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration Example -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
     }

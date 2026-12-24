@@ -421,11 +421,22 @@ function Repair-ConfigurationJournal {
         }
     }
     $phase = $journal.Phase
+    $prunes = @()
+    if ($journal.ContainsKey('Shared')) {
+        $prunes = @($journal.Operations | Where-Object Type -eq 'Prune')
+        if ($journal.PayloadCleaned) {
+            return Complete-ProjectJournalDirectoryCleanup -Journal $journal -Operations $prunes -Checkpoint $Checkpoint
+        }
+    }
     $checkDirectoryContents = $phase -eq 'Applying' -and $journal.ContainsKey('Shared')
     $verifiedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $managedDirectories = [Collections.Generic.List[string]]::new()
     foreach ($operation in $journal.Operations) {
         $state = Get-JournalOperationState -Operation $operation
+        if ($operation.ContainsKey('Type') -and $operation.Type -eq 'Prune') {
+            Assert-JournalRecoveryState -Operation $operation -State $state -Phase Preparing
+            continue
+        }
         Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
         if ($checkDirectoryContents) {
             foreach ($slot in @('Target', 'Stage', 'Backup')) {
@@ -448,6 +459,7 @@ function Repair-ConfigurationJournal {
     }
     for ($index = $journal.Operations.Count - 1; $index -ge 0; $index--) {
         $operation = $journal.Operations[$index]
+        if ($operation.ContainsKey('Type') -and $operation.Type -eq 'Prune') { continue }
         $paths = $operation.Paths
         $state = Get-JournalOperationState -Operation $operation
         Assert-JournalRecoveryState -Operation $operation -State $state -Phase $phase
@@ -489,7 +501,9 @@ function Repair-ConfigurationJournal {
     $outcome = if ($phase -eq 'CommitDecided') { 'Committed' } else { 'RolledBack' }
     foreach ($operation in $journal.Operations) {
         $state = Get-JournalOperationState -Operation $operation
-        $expected = if ($outcome -eq 'Committed') { $operation.Intended } else { $operation.Plan.Original }
+        $expected = if ($outcome -eq 'Committed' -and
+            -not ($operation.ContainsKey('Type') -and $operation.Type -eq 'Prune')) { $operation.Intended }
+            else { $operation.Plan.Original }
         if ($state.Stage -or $state.Backup -or -not (Test-JournalState -Actual $state.Target -Expected $expected)) {
             throw "Journal cleanup is incomplete at '$($operation.Paths.Target)'."
         }
@@ -498,6 +512,12 @@ function Repair-ConfigurationJournal {
         throw "Journal changed during recovery: $($journal.Path)"
     }
     if ($journal.ContainsKey('Shared')) {
+        if ($outcome -eq 'Committed' -and $prunes.Count) {
+            # Sibling payload backups must be verified and removed before a
+            # directory can become empty. Persist that boundary before pruning.
+            Add-ProjectJournalRecoveryRecord -Journal $journal -Record @{ Phase = 'PayloadCleaned' }
+            return Complete-ProjectJournalDirectoryCleanup -Journal $journal -Operations $prunes -Checkpoint $Checkpoint
+        }
         if ($outcome -eq 'RolledBack') {
             foreach ($parent in $journal.Header.Parents) {
                 if ((Get-JournalDirectoryIdentity -Path $parent.Path) -ceq $parent.Identity -and

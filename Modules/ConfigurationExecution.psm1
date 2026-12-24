@@ -1169,8 +1169,110 @@ function Assert-UninstallObject {
     Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $ProjectRoot
 }
 
+function Invoke-DurableProjectUninstallation {
+    param($Plan)
+
+    $root = $Plan.ProjectRoot
+    Assert-NoPendingProjectJournal -Root $root
+    Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $root
+    $gitLocation = Get-ProjectJournalGitLocation -Root $root
+    if ($Plan.ExcludePath -ne $gitLocation.Exclude -or $Plan.ExcludeRoot -ne $gitLocation.Common) {
+        throw 'Git exclude location changed after uninstall planning.'
+    }
+    if (-not (Test-ProjectInstallationJournalCapability -Plan $Plan)) {
+        throw 'Durable project uninstall is not supported on this filesystem layout.'
+    }
+    $operations = [Collections.Generic.List[object]]::new()
+    foreach ($receipt in $Plan.Receipts) {
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
+    }
+    foreach ($entry in $Plan.Files.Values) {
+        $relative = $entry.Destination
+        $path = Join-Path $root $relative
+        Assert-UntrackedPlanDestination -Root $root -RelativePath $relative
+        $section = $Plan.Sections[$relative]
+        $bytes = $null
+        $original = @{ Identity = $entry.Identity }
+        if ($section) {
+            if ((Get-ExistingItem $path).LinkType -eq 'HardLink') {
+                throw "Managed section destination must be a regular file without links: $path"
+            }
+            $original.Hash = Get-JournalHash -Bytes $section.OriginalBytes
+            if (-not $section.RemoveDestination) { $bytes = $section.IntendedBytes }
+        }
+        elseif ($entry.Type -ceq 'SymbolicLink') {
+            $original.Type = 'Link'
+            $original.Hash = Get-JournalHash -Bytes ([Text.Encoding]::UTF8.GetBytes($entry.State))
+        }
+        else { $original.Hash = $entry.State.ToUpperInvariant() }
+        $operations.Add(@{ Area = 'Project'; Kind = 'File'; RelativePath = $relative
+            Original = $original; Bytes = $bytes; Target = $null })
+    }
+    $prunePaths = @(foreach ($entry in $Plan.Directories) {
+        $path = Join-Path $root $entry.Destination
+        if (-not (Get-ExistingItem $path)) { continue }
+        $operations.Add(@{ Area = 'Project'; Kind = 'Prune'; RelativePath = $entry.Destination
+            Original = @{ Identity = $entry.Identity; Hash = Get-JournalHash -Bytes @(); Type = 'Directory' }
+            Bytes = $null; Target = $null })
+        $path
+    })
+    if ($Plan.ExcludeChanged) {
+        $operations.Add(@{ Area = 'Exclude'; Kind = 'File'
+            RelativePath = [IO.Path]::GetRelativePath($gitLocation.Common, $gitLocation.Exclude)
+            Original = @{ Identity = $Plan.ExcludeIdentity; Hash = Get-JournalHash -Bytes $Plan.ExcludeOriginalBytes }
+            Bytes = $Plan.ExcludeUpdatedBytes; Target = $null })
+    }
+    foreach ($receipt in $Plan.Receipts) {
+        $operations.Add(@{ Area = 'Receipt'; Kind = 'File'; RelativePath = [IO.Path]::GetFileName($receipt.Path)
+            Original = @{ Identity = $Plan.ReceiptIdentities[$receipt.Path]; Hash = Get-JournalHash -Bytes $receipt.OriginalBytes }
+            Bytes = $null; Target = $null })
+    }
+    $parameters = @{
+        Root = $root; Operations = $operations.ToArray(); Description = 'Uninstall'
+        Shared = $Plan.Shared; Context = $Plan
+        Checkpoint = { param($Phase, $Path) Invoke-TransactionCheckpoint -Phase $Phase -Path $Path }
+        Validate = {
+            param($Plan, $ReceiptBackups)
+
+            foreach ($entry in $Plan.Files.Values) {
+                Assert-UntrackedPlanDestination -Root $Plan.ProjectRoot -RelativePath $entry.Destination
+            }
+            $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $Plan.ProjectRoot -TransactionBackups $ReceiptBackups)
+            if ($catalog.Count -ne $Plan.RemainingReceipts.Count) { throw 'Receipt catalog changed during uninstall.' }
+            foreach ($receipt in $catalog) {
+                $original = @($Plan.RemainingReceipts | Where-Object Path -eq $receipt.Path)
+                if ($original.Count -ne 1 -or -not (Test-BytesEqual $receipt.OriginalBytes $original[0].OriginalBytes)) {
+                    throw "Receipt catalog changed during uninstall: $($receipt.Path)"
+                }
+                foreach ($entry in $receipt.Files) {
+                    if (-not $Plan.SharedDestinations.Contains($entry.Destination)) { continue }
+                    $path = Join-Path $Plan.ProjectRoot $entry.Destination
+                    if (Get-ExistingItem $path) {
+                        Assert-UninstallObject -ProjectRoot $Plan.ProjectRoot -Path $path -Entry $entry
+                    }
+                }
+            }
+            if (-not $Plan.ExcludeChanged -and $Plan.ExcludeExisted) {
+                Assert-TransactionFile -Path $Plan.ExcludePath -Expected $Plan.ExcludeOriginalBytes
+            }
+            elseif (-not $Plan.ExcludeExisted -and (Get-ExistingItem $Plan.ExcludePath)) {
+                throw 'Git exclude appeared during uninstall.'
+            }
+            if ($Plan.PatternsToRemove.Count) {
+                $otherPatterns = Get-OtherWorktreeExcludePattern -ProjectRoot $Plan.ProjectRoot -CommonGitDirectory $Plan.ExcludeRoot
+                foreach ($pattern in $Plan.PatternsToRemove) {
+                    if ($otherPatterns.Contains($pattern)) { throw "Git exclude ownership changed during uninstall: $pattern" }
+                }
+            }
+        }
+    }
+    Invoke-ProjectConfigurationJournal @parameters
+    return @($prunePaths | Where-Object { -not (Get-ExistingItem $_) }).Count
+}
+
 Export-ModuleMember -Function Invoke-ConfigurationTransaction, Assert-ConfigurationPlanContract,
     Assert-TransactionIgnored,
     Invoke-TransactionCheckpoint, Read-TransactionStream, Assert-TransactionFile,
     Undo-TransactionRecord, Assert-UninstallObject, Test-ProjectInstallationJournalCapability,
-    Invoke-DurableProjectInstallation, Get-PendingProjectJournal, Repair-ProjectInstallation, Assert-NoPendingProjectJournal
+    Invoke-DurableProjectInstallation, Invoke-DurableProjectUninstallation,
+    Get-PendingProjectJournal, Repair-ProjectInstallation, Assert-NoPendingProjectJournal

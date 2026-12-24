@@ -97,8 +97,9 @@ Uninstall-DEConfiguration -ProjectPath '<project>' -WhatIf
 Configuration operations require Windows, PowerShell 7.7.1 or later, Git, and reliable filesystem object identities. Project paths may point to worktree subdirectories; destinations remain rooted at the worktree root. Configuration roots and search paths must exist.
 
 Project receipts use schema version 4 or 5; user installations write their separate schema version 1.
-Manifest and receipt versioning are independent. Project uninstall and synchronization still
-require a v4-only worktree catalog. Installation,
+Manifest and receipt versioning are independent. Project uninstall supports mixed v4/v5 catalogs;
+any selected v5 receipt requires durable execution. Synchronization still requires a v4-only
+worktree catalog. Installation,
 project synchronization, and uninstall report operations without structured pipeline output. Global
 synchronization returns structured output only with `-PassThru`. See the detailed installation,
 synchronization, receipt, and [user-scope](UserScopedConfigurations.md) guides linked above.

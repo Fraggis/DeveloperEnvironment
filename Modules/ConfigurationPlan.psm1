@@ -603,4 +603,4 @@ function New-ConfigurationPlan {
     }
 }
 
-Export-ModuleMember -Function New-ConfigurationPlan, Assert-UntrackedPlanDestination
+Export-ModuleMember -Function New-ConfigurationPlan, Assert-UntrackedPlanDestination, Get-ProjectManagedSectionPlan

@@ -270,13 +270,13 @@ power-loss or concurrent-writer guarantee.
 
 ### Invoking recovery and filesystem compatibility
 
-Install discovers pending worktree and shared records before planning.
+Install and uninstall discover pending worktree and shared records before planning.
 WhatIf reports valid pending recovery and does not change it; an invalid
 record reports a conflict. For a live operation, ShouldProcess approves
 recovery first. After successful recovery the installer constructs a new
 plan from current state. Declining recovery does not proceed to planning.
-Legacy uninstall and synchronization refuse overlapping pending state
-and direct the caller to Install. Global synchronization continues to
+Synchronization refuses overlapping pending state.
+Global synchronization continues to
 block the overall run on conflicts, including pending state in a destination
 or a worktree containing a source to be written.
 
@@ -291,5 +291,25 @@ never authorizes fallback. The installer does not claim portable durable
 recovery from merely obtaining a Windows file ID; see the filesystem
 differences in Microsoft's [file information documentation](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information#remarks).
 
-Stage 4C managed-section removal, Stage 5 user receipt migration, Stage 6
-coordination and Stage 7 independent synchronization are outside this boundary.
+### Project uninstall
+
+Selecting a v5 receipt requires the same project journal, including in
+a mixed v4/v5 selection. Whole-file deletions and managed-section replacements
+record the original identity and full byte hash. The existing managed-section
+planner validates the block and constructs the replacement without consulting
+the package. Related project payload claims and excludes are released with
+the selected receipts; other owners and installations remain.
+
+Directory cleanup is a journaled post-decision operation, not a recursive
+rename or removal. Each candidate records the directory and parent identities.
+Before removing any candidate, recovery verifies committed payload, excludes
+and receipts, removes the verified sibling backups, then persists
+`PayloadCleaned`. Recovery then rechecks committed destinations and artifacts
+around deepest-first cleanup. A missing parent is allowed only for a removed
+target under a recorded prune. Cleanup never removes a nonempty directory
+or a replacement object. The pending shared record is released only after
+finalization. Neither cleanup progress nor a retained nonempty directory
+changes the commit decision.
+
+Stage 5 user receipt migration, Stage 6 cross-scope coordination and Stage 7
+independent synchronization remain outside this boundary.

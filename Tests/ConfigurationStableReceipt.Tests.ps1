@@ -158,10 +158,33 @@ Describe 'Stable installation receipt discovery' {
         { Find-ConfigurationInstallation -ProjectRoot $repo -ConfigurationRoot $root -Manifest $manifest } |
             Should -Throw '*ambiguous*'
         $before = [IO.File]::ReadAllText($idPath)
+        $legacyBefore = [IO.File]::ReadAllText($legacyPath)
         { Uninstall-DEConfiguration -ProjectPath $repo -Configuration OldName -Confirm:$false } |
-            Should -Throw '*execution is not supported*'
+            Should -Throw '*Expected one receipt*found 2*'
+        [IO.File]::ReadAllText($legacyPath) | Should -BeExactly $legacyBefore
         [IO.File]::ReadAllText($idPath) | Should -BeExactly $before
         [IO.File]::ReadAllText($destination) | Should -BeExactly "notes`n$block`nmore notes"
+    }
+
+    It 'retains a BOM-only pre-existing file after removing its section and recorded trailing separator' {
+        $data.files[0].merge.separatorBefore = ''
+        $data.files[0].merge.separatorAfter = "`r`n"
+        $encoding = [Text.UTF8Encoding]::new($true)
+        [IO.File]::WriteAllText($destination, "$block`r`n", $encoding)
+        Write-StableReceiptFixture $data $idPath
+        $previousProfile = $env:USERPROFILE
+        $previousLocal = $env:LOCALAPPDATA
+        try {
+            $env:USERPROFILE = $profileRoot
+            $env:LOCALAPPDATA = $local
+            Uninstall-DEConfiguration -ProjectPath $repo -Configuration OldName -Confirm:$false 6>$null
+        }
+        finally {
+            $env:USERPROFILE = $previousProfile
+            $env:LOCALAPPDATA = $previousLocal
+        }
+        $idPath | Should -Not -Exist
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($destination)) | Should -BeExactly 'EFBBBF'
     }
 
     It 'does not share merge destinations with other receipts' {

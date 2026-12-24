@@ -56,6 +56,16 @@ function Assert-ProjectJournalPending {
 function Add-ProjectJournalFinalization {
     param($Journal, [string]$Outcome)
 
+    Add-ProjectJournalRecoveryRecord -Journal $Journal -Record @{ Phase = 'Finalized'; Outcome = $Outcome }
+    $Journal.FinalOutcome = $Outcome
+}
+
+function Add-ProjectJournalRecoveryRecord {
+    param($Journal, $Record)
+
+    if (-not (Test-JournalState -Actual (Get-JournalFileState -Path $Journal.Path) -Expected $Journal.State)) {
+        throw "Journal changed before recording recovery progress: '$($Journal.Path)'."
+    }
     # Discard only an incomplete trailing frame before appending. The caller
     # already verified the full journal and reconciled the preceding frames.
     $bytes = [IO.File]::ReadAllBytes($Journal.Path)
@@ -65,8 +75,7 @@ function Add-ProjectJournalFinalization {
         try { $stream.SetLength($length); $stream.Flush($true) }
         finally { $stream.Dispose() }
     }
-    Add-JournalRecord -Path $Journal.Path -Identity $Journal.State.Identity -Record @{ Phase = 'Finalized'; Outcome = $Outcome }
-    $Journal.FinalOutcome = $Outcome
+    Add-JournalRecord -Path $Journal.Path -Identity $Journal.State.Identity -Record $Record
     $Journal.State = Get-JournalFileState -Path $Journal.Path
 }
 
@@ -95,7 +104,7 @@ function Resolve-ProjectJournalOperation {
     param($Location, $GitLocation, [string]$Id, $Plan, [int]$Index, $Directories)
 
     if ($Plan.Area -isnot [string] -or $Plan.Area -cnotin @('Project','Receipt','Exclude') -or
-        $Plan.Kind -isnot [string] -or $Plan.Kind -cnotin @('File','Link','Directory','Receipt') -or
+        $Plan.Kind -isnot [string] -or $Plan.Kind -cnotin @('File','Link','Directory','Receipt','Prune') -or
         $Plan.RelativePath -isnot [string]) { throw 'Invalid project journal operation.' }
     $relative = ConvertTo-ReceiptRelativePath -Value $Plan.RelativePath -Location 'Project journal'
     if ($relative -match '(^|[\\/])(?:\.developer-environment-txn-|CON(?:IN|OUT)\$(?:[.\\/]|$))') {
@@ -115,7 +124,7 @@ function Resolve-ProjectJournalOperation {
             if ($Plan.Kind -eq 'Directory' -and $relative -eq 'receipts') { $target = $Location.Receipts }
             elseif (($Plan.Kind -eq 'Receipt' -and $relative -cmatch '^(?:id-)?[0-9a-f]{64}\.json$') -or
                 ($Plan.Kind -eq 'File' -and $Plan.Original -and $null -eq $Plan.IntendedHash -and
-                    $relative -cmatch '^[0-9a-f]{64}\.json$')) {
+                    $relative -cmatch '^(?:id-)?[0-9a-f]{64}\.json$')) {
                 $target = Join-Path $Location.Receipts $relative
             }
             else { throw 'Invalid journal receipt path.' }
@@ -196,11 +205,17 @@ function Read-ProjectJournal {
         if ($null -ne $plan.Original) {
             $names = if ($plan.Original.Contains('Type')) { @('Identity','Hash','Type') } else { @('Identity','Hash') }
             Assert-JournalRecordShape -Record $plan.Original -Names $names
-            if (($plan.Original.Contains('Type') -and ($plan.Original.Type -cne 'Link' -or $plan.Area -ne 'Project')) -or
+            $expectedType = if ($plan.Kind -eq 'Prune') { 'Directory' } else { 'Link' }
+            if (($plan.Original.Contains('Type') -and ($plan.Original.Type -cne $expectedType -or $plan.Area -ne 'Project')) -or
                 $plan.Kind -eq 'Directory') { throw 'Invalid original object kind.' }
             Assert-JournalIdentity -Value $plan.Original.Identity
             Assert-JournalHash -Value $plan.Original.Hash
             if (-not $ids.Add($plan.Original.Identity.Substring(0, 24))) { throw 'Duplicate original project journal object.' }
+        }
+        if ($plan.Kind -eq 'Prune' -and ($plan.Area -ne 'Project' -or $operation.Parent -or
+            -not $plan.Original -or $plan.Original['Type'] -cne 'Directory' -or
+            $plan.Original.Hash -cne (Get-JournalHash -Bytes @()) -or $null -ne $plan.IntendedHash)) {
+            throw 'Invalid project directory cleanup intent.'
         }
         if ($null -ne $plan.IntendedHash) { Assert-JournalHash -Value $plan.IntendedHash }
         elseif ($plan.Kind -ne 'Receipt' -and (-not $plan.Original -or $plan.Area -notin @('Project','Receipt'))) {
@@ -230,6 +245,7 @@ function Read-ProjectJournal {
 
     $phase = 'Preparing'
     $finalOutcome = $null
+    $payloadCleaned = $false
     $lastStage = -1
     foreach ($record in ($Records | Select-Object -Skip 1)) {
         if ($finalOutcome) { throw 'Unexpected record after journal finalization.' }
@@ -248,7 +264,7 @@ function Read-ProjectJournal {
                 $operation = $operations[$record.Index]
                 Assert-JournalIdentity -Value $record.Identity
                 Assert-JournalHash -Value $record.Hash
-                if (-not $ids.Add($record.Identity.Substring(0, 24)) -or
+                if ($operation.Type -eq 'Prune' -or -not $ids.Add($record.Identity.Substring(0, 24)) -or
                     ($operation.Type -ne 'Receipt' -and $record.Hash -cne $operation.Plan.IntendedHash)) {
                     throw 'Invalid project stage identity or intent.'
                 }
@@ -276,10 +292,21 @@ function Read-ProjectJournal {
                 }
                 $phase = 'CommitDecided'
             }
+            'PayloadCleaned' {
+                Assert-JournalRecordShape -Record $record -Names @('Phase')
+                if ($phase -ne 'CommitDecided' -or $payloadCleaned -or
+                    -not @($operations | Where-Object Type -eq 'Prune').Count) {
+                    throw 'Invalid project payload cleanup record.'
+                }
+                $payloadCleaned = $true
+            }
             'Finalized' {
                 Assert-JournalRecordShape -Record $record -Names @('Phase','Outcome')
                 $expected = if ($phase -eq 'CommitDecided') { 'Committed' } else { 'RolledBack' }
-                if ($record.Outcome -cne $expected) { throw 'Inconsistent project journal finalization.' }
+                if ($record.Outcome -cne $expected -or ($expected -eq 'Committed' -and
+                    -not $payloadCleaned -and @($operations | Where-Object Type -eq 'Prune').Count)) {
+                    throw 'Inconsistent project journal finalization.'
+                }
                 $finalOutcome = $expected
             }
             default { throw 'Unknown project journal record.' }
@@ -287,7 +314,7 @@ function Read-ProjectJournal {
     }
     @{
         Path = $path; State = $State; Header = $header; Operations = $operations
-        Phase = $phase; Shared = $header.Shared; FinalOutcome = $finalOutcome
+        Phase = $phase; Shared = $header.Shared; FinalOutcome = $finalOutcome; PayloadCleaned = $payloadCleaned
     }
 }
 
@@ -331,7 +358,15 @@ function Get-PendingProjectJournal {
                 if (-not $journal) { throw 'The authoritative worktree journal is missing.' }
                 if ($store -eq $sharedStore) { Assert-ProjectJournalMarker -Journal $journal -Path $file.FullName }
                 if ($journal.ContainsKey('Shared')) { Assert-ProjectJournalPending -Journal $journal }
-                if ($seen.Add($journal.Path)) { @{ Id = $id; Root = $ownerRoot; Path = $journal.Path } }
+                if ($seen.Add($journal.Path)) {
+                    $isUninstall = $false
+                    if ($journal.ContainsKey('Shared')) {
+                        $receiptOperations = @($journal.Operations | Where-Object { $_.Plan.Area -eq 'Receipt' })
+                        $isUninstall = $receiptOperations.Count -gt 0 -and
+                            -not @($receiptOperations | Where-Object Type -ne 'File').Count
+                    }
+                    @{ Id = $id; Root = $ownerRoot; Path = $journal.Path; Uninstall = $isUninstall }
+                }
             }
             catch {
                 throw "Cannot validate pending transaction '$($file.FullName)': $_ Restore access to the original worktree and journal, or inspect recovery evidence before retrying. No recovery evidence was removed."
@@ -413,6 +448,61 @@ function Get-ProjectJournalDirectoryHash {
     Get-JournalHash -Bytes ([Text.Encoding]::UTF8.GetBytes(($entries -join [char]0)))
 }
 
+function Get-ProjectJournalPruneState {
+    param($Operation, $Directories)
+
+    $paths = $Operation.Paths
+    Assert-SafeDestinationParent -RepositoryRoot ([IO.Path]::GetPathRoot($paths.Target)) -Path $paths.Target
+    if (-not (Get-ExistingItem $paths.Parent) -and $Directories.ContainsKey($paths.Parent)) {
+        return $null
+    }
+    $state = Get-JournalOperationState -Operation $Operation
+    if ($state.Stage -or $state.Backup -or
+        ($state.Target -and -not (Test-JournalState -Actual $state.Target -Expected $Operation.Plan.Original))) {
+        throw "Cannot safely clean up project directory '$($paths.Target)'."
+    }
+    return $state.Target
+}
+
+function Complete-ProjectJournalDirectoryCleanup {
+    param($Journal, $Operations, [scriptblock]$Checkpoint)
+
+    $directories = @{}
+    foreach ($operation in $Operations) { $directories[$operation.Paths.Target] = $operation }
+    Assert-ProjectJournalDirectoryCleanupState -Journal $Journal -Directories $directories
+    foreach ($operation in ($Operations | Sort-Object { $_.Paths.Target.Length } -Descending)) {
+        $path = $operation.Paths.Target
+        Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'BeforeDirectoryCleanup' -Path $path
+        $state = Get-ProjectJournalPruneState -Operation $operation -Directories $directories
+        if ($state -and -not @([IO.Directory]::EnumerateFileSystemEntries($path)).Count) {
+            Remove-JournalObject -Path $path -State $state
+            Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'DuringDirectoryCleanup' -Path $path
+        }
+    }
+    Assert-ProjectJournalDirectoryCleanupState -Journal $Journal -Directories $directories
+    Add-ProjectJournalFinalization -Journal $Journal -Outcome Committed
+    Complete-ProjectJournal -Journal $Journal -Checkpoint $Checkpoint
+}
+
+function Assert-ProjectJournalDirectoryCleanupState {
+    param($Journal, $Directories)
+
+    foreach ($operation in $Directories.Values) {
+        $null = Get-ProjectJournalPruneState -Operation $operation -Directories $Directories
+    }
+    foreach ($operation in $Journal.Operations) {
+        if ($operation.Type -eq 'Prune') { continue }
+        # A verified prune may have removed the parent and therefore all
+        # slots. A retained destination still requires its original parent.
+        if (-not $operation.Intended -and $Directories.ContainsKey($operation.Paths.Parent) -and
+            -not (Get-ExistingItem $operation.Paths.Parent)) { continue }
+        $state = Get-JournalOperationState -Operation $operation
+        if ($state.Stage -or $state.Backup -or -not (Test-JournalState -Actual $state.Target -Expected $operation.Intended)) {
+            throw "Committed state does not match '$($operation.Paths.Target)' during directory cleanup."
+        }
+    }
+}
+
 function Invoke-ProjectJournalOperation {
     param($Journal, $InputOperation, [int]$Index, [scriptblock]$Checkpoint, [scriptblock]$Materialize, $Context)
 
@@ -422,6 +512,7 @@ function Invoke-ProjectJournalOperation {
     if ($state.Stage -or $state.Backup -or -not (Test-JournalState -Actual $state.Target -Expected $operation.Plan.Original)) {
         throw "Project target changed before staging: '$($paths.Target)'."
     }
+    if ($operation.Type -eq 'Prune') { return }
     $hash = $operation.Plan.IntendedHash
     $bytes = $InputOperation.Bytes
     if ($operation.Type -eq 'Receipt') {
@@ -504,7 +595,7 @@ function Invoke-ProjectJournalOperation {
 
 function Invoke-ProjectConfigurationJournal {
     param([string]$Root, [array]$Operations, [bool]$Shared, [scriptblock]$Validate, [scriptblock]$Checkpoint,
-        [scriptblock]$Materialize, $Context)
+        [scriptblock]$Materialize, $Context, [string]$Description = 'Installation')
 
     $ErrorActionPreference = 'Stop'
     $gitLocation = Get-ProjectJournalGitLocation -Root $Root
@@ -574,6 +665,11 @@ function Invoke-ProjectConfigurationJournal {
         $installed = [Collections.Generic.List[object]]::new()
         foreach ($operation in $journal.Operations) {
             $state = Get-JournalOperationState -Operation $operation
+            if ($operation.Type -eq 'Prune') {
+                Assert-JournalRecoveryState -Operation $operation -State $state -Phase Preparing
+                $installed.Add($null)
+                continue
+            }
             if ($state.Stage -or -not (Test-JournalState -Actual $state.Target -Expected $operation.Intended -AfterRename) -or
                 -not (Test-JournalState -Actual $state.Backup -Expected $operation.Plan.Original)) {
                 throw "Project transaction no longer matches the staged operation: '$($operation.Paths.Target)'."
@@ -587,7 +683,7 @@ function Invoke-ProjectConfigurationJournal {
     catch {
         $failure = $_
         try { $outcome = Repair-ConfigurationJournal -Scope Project -Root $Root -Id $id -Checkpoint $Checkpoint }
-        catch { throw "Installation failed: $failure. Recovery incomplete: $_" }
+        catch { throw "$Description failed: $failure. Recovery incomplete: $_" }
         if ($outcome -eq 'Committed') { return }
         throw $failure
     }
@@ -595,5 +691,5 @@ function Invoke-ProjectConfigurationJournal {
         Invoke-JournalCheckpoint -Checkpoint $Checkpoint -Phase 'AfterCommitDecision' -Path $path
         $null = Repair-ConfigurationJournal -Scope Project -Root $Root -Id $id -Checkpoint $Checkpoint
     }
-    catch { Write-Warning "Installation committed but recovery cleanup is pending at '$path': $_" -WarningAction Continue }
+    catch { Write-Warning "$Description committed but recovery cleanup is pending at '$path': $_" -WarningAction Continue }
 }

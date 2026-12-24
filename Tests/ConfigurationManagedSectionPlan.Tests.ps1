@@ -515,9 +515,12 @@ Describe 'Read-only project managed-section planning' {
             '{"name":"Other","description":"Fixture","files":[{"source":"payload.md","destination":"other.md"}]}')
         Install-DEConfiguration $repo $packageRoot Other -Confirm:$false 6>$null
         (Get-ConfigurationReceiptCatalog -ProjectRoot $repo).SchemaVersion | Sort-Object | Should -Be @(4, 5)
-        { Uninstall-DEConfiguration -ProjectPath $repo -Configuration Example -Confirm:$false } |
-            Should -Throw '*execution is not supported*'
         { Sync-DEConfiguration -ProjectPath $repo -ConfigurationRoot $packageRoot -Configuration Example -Confirm:$false } |
             Should -Throw '*execution is not supported*'
+        $stable = Get-ConfigurationReceiptCatalog -ProjectRoot $repo | Where-Object SchemaVersion -eq 5
+        Uninstall-DEConfiguration -ProjectPath $repo -Configuration Other -Confirm:$false 6>$null
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($stable.Path)) |
+            Should -BeExactly ([Convert]::ToHexString($stable.OriginalBytes))
+        Assert-ConfigurationReceiptState -Receipt $stable -ProjectRoot $repo
     }
 }

@@ -13,10 +13,10 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
 
         function Invoke-ProjectJournalChild {
             param([string]$Project, [string]$Phase, [switch]$Force, [switch]$Preview, [switch]$Decline, [switch]$Legacy,
-                [string]$Action = 'Install', [switch]$Fail)
+                [string]$Action = 'Install', [switch]$Fail, [string]$Name = 'Example')
 
             $arguments = @('-NoProfile','-File',$scenario,'-ModulePath',$manifest,'-Project',$Project,
-                '-Packages',$packages,'-ProfileRoot',$fixture.CaseDirectory,'-Action',$Action)
+                '-Packages',$packages,'-ProfileRoot',$fixture.CaseDirectory,'-Action',$Action,'-Configuration',$Name)
             if ($Phase) { $arguments += @('-Phase',$Phase) }
             if ($Force) { $arguments += '-Force' }
             if ($Preview) { $arguments += '-WhatIf' }
@@ -40,6 +40,43 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
             param([string]$Path)
             @(Get-ChildItem -LiteralPath $Path -Recurse -Force -File |
                 Where-Object { $_.Extension -eq '.jsonl' -or $_.Name -like '.developer-environment-txn-*' })
+        }
+
+        function Install-ManagedUninstallFixture {
+            param([switch]$Link)
+
+            $configData.schemaVersion = 2
+            $configData.id = 'example.project'
+            foreach ($file in $configData.files) { $file.strategy = 'copy' }
+            if ($Link) {
+                $configData.files += @{ source = 'payload.txt'; destination = 'nested/deep/link.txt'
+                    strategy = 'copy'; installMode = 'SymbolicLink' }
+            }
+            $configData.files += @(
+                @{ source = 'payload.txt'; destination = 'guide.md'; strategy = 'merge'
+                    format = 'custom'; markers = @{ start = 'OLD BEGIN'; end = 'OLD END' } }
+                @{ source = 'payload.txt'; destination = 'nested/deep/created.md'; strategy = 'merge' }
+            )
+            [IO.File]::WriteAllText($configuration, ($configData | ConvertTo-Json -Depth 8))
+            $guide = Join-Path $root 'guide.md'
+            [IO.File]::WriteAllText($guide, "preserve `u{00E5}`r`nnotes", [Text.UTF8Encoding]::new($true))
+            $originalBytes = [IO.File]::ReadAllBytes($guide)
+            $installed = Invoke-ProjectJournalChild -Project $root -Force
+            $installed.Code | Should -Be 0 -Because $installed.Text
+            return ,$originalBytes
+        }
+
+        function Install-UnrelatedUninstallFixture {
+            $legacy = Join-Path $packages 'Legacy'
+            $null = [IO.Directory]::CreateDirectory($legacy)
+            [IO.File]::WriteAllText((Join-Path $legacy 'source.txt'), 'legacy')
+            [IO.File]::WriteAllText((Join-Path $legacy 'configuration.json'), (@{
+                schemaVersion = 1; name = 'Legacy'; description = 'Fixture'
+                files = @(@{ source = 'source.txt'; destination = 'legacy.txt' })
+            } | ConvertTo-Json -Depth 5))
+            $result = Invoke-ProjectJournalChild -Project $root -Name Legacy
+            $result.Code | Should -Be 0 -Because $result.Text
+            Get-ConfigurationReceiptCatalog -ProjectRoot $root | Where-Object Configuration -eq Legacy
         }
     }
 
@@ -137,6 +174,193 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         (Get-ReceiptObjectIdentity -Path $legacy.Path) | Should -BeExactly $legacyIdentity
         $stablePath | Should -Not -Exist
         (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+    }
+
+    It 'previews, declines, and removes only the recorded section and installer-owned files' {
+        $null = Install-ManagedUninstallFixture
+        $guide = Join-Path $root 'guide.md'
+        [IO.File]::AppendAllText($guide, "`n`r`noutside")
+        $before = [Convert]::ToHexString([IO.File]::ReadAllBytes($guide))
+        $receipt = Get-ConfigurationReceiptCatalog -ProjectRoot $root
+        $configData.files[-2].markers = @{ start = 'NEW BEGIN'; end = 'NEW END' }
+        [IO.File]::WriteAllText($configuration, ($configData | ConvertTo-Json -Depth 8))
+        foreach ($mode in @('Preview', 'Decline')) {
+            $options = @{ $mode = $true }
+            $result = Invoke-ProjectJournalChild -Project $root -Action Uninstall @options
+            $result.Code | Should -Be 0 -Because $result.Text
+            $result.Text | Should -Match 'Remove \[Managed section\]: guide.md'
+            $result.Text | Should -Match 'Remove file \[Managed section\]: created.md'
+            $result.Text | Should -Match 'planned; not executed'
+            $result.Text | Should -Not -Match 'Uninstall completed'
+            $receipt.Path | Should -Exist
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($guide)) | Should -BeExactly $before
+        }
+        $unsupported = Invoke-ProjectJournalChild -Project $root -Action Uninstall -Legacy
+        $unsupported.Code | Should -Not -Be 0
+        $unsupported.Text | Should -Match 'not supported on this filesystem layout'
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($guide)) | Should -BeExactly $before
+        Remove-Item -LiteralPath $configuration
+        $result = Invoke-ProjectJournalChild -Project $root -Action Uninstall
+        $result.Code | Should -Be 0 -Because $result.Text
+        $result.Text | Should -Match 'Files removed:\s+3'
+        $result.Text | Should -Match 'Sections removed from retained files:\s+1'
+        $result.Text | Should -Match 'Directories removed:\s+2'
+        $expected = [Text.UTF8Encoding]::new($true)
+        $bytes = [byte[]]($expected.GetPreamble() + $expected.GetBytes("preserve `u{00E5}`r`nnotes`n`r`noutside"))
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($guide)) | Should -BeExactly ([Convert]::ToHexString($bytes))
+        $receipt.Path | Should -Not -Exist
+        (Join-Path $root 'nested') | Should -Not -Exist
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+    }
+
+    It 'rejects <Damage> managed-section evidence without relinquishing ownership' -ForEach @(
+        @{ Damage = 'modified' }
+        @{ Damage = 'missing-file' }
+        @{ Damage = 'missing-markers' }
+        @{ Damage = 'duplicate' }
+        @{ Damage = 'malformed' }
+        @{ Damage = 'tracked' }
+    ) {
+        $null = Install-ManagedUninstallFixture
+        $receipt = Get-ConfigurationReceiptCatalog -ProjectRoot $root
+        $guide = Join-Path $root 'guide.md'
+        $text = [IO.File]::ReadAllText($guide)
+        switch ($Damage) {
+            'modified' { $text = $text.Replace('new', 'edited') }
+            'missing-file' { Remove-Item -LiteralPath $guide }
+            'missing-markers' { $text = 'outside only' }
+            'duplicate' { $text += "`nOLD BEGIN`nnew`nOLD END" }
+            'malformed' { $text = $text.Replace('OLD END', 'BROKEN') }
+            'tracked' {
+                & git -C $root add -f -- guide.md
+                $LASTEXITCODE | Should -Be 0
+            }
+        }
+        if ($Damage -ne 'missing-file') { [IO.File]::WriteAllText($guide, $text, [Text.UTF8Encoding]::new($true)) }
+        $result = Invoke-ProjectJournalChild -Project $root -Action Uninstall
+        $result.Code | Should -Not -Be 0
+        $result.Text | Should -Match 'Managed section conflict|installed object is missing|tracked by Git'
+        if ($Damage -eq 'missing-file') { $guide | Should -Not -Exist }
+        else { [IO.File]::ReadAllText($guide) | Should -BeExactly $text }
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($receipt.Path)) |
+            Should -BeExactly ([Convert]::ToHexString($receipt.OriginalBytes))
+        [IO.File]::ReadAllText($replace) | Should -BeExactly 'new'
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+    }
+
+    It 'recovers mixed payload and receipt state after uninstall interruption at <Phase>' -ForEach @(
+        @{ Phase = 'DuringReceiptReplacement'; Committed = $false; Fail = $false }
+        @{ Phase = 'BeforeCommitDecision'; Committed = $false; Fail = $true }
+        @{ Phase = 'AfterCommitDecision'; Committed = $true; Fail = $false }
+        @{ Phase = 'DuringDirectoryCleanup'; Committed = $true; Fail = $false }
+    ) {
+        $unrelated = if ($Committed) { Install-UnrelatedUninstallFixture }
+        $original = Install-ManagedUninstallFixture
+        $receipt = Get-ConfigurationReceiptCatalog -ProjectRoot $root | Where-Object Configuration -eq Example
+        $receiptIdentity = Get-ReceiptObjectIdentity -Path $receipt.Path
+        $guide = Join-Path $root 'guide.md'
+        $identity = Get-ReceiptObjectIdentity -Path $guide
+        $installed = [Convert]::ToHexString([IO.File]::ReadAllBytes($guide))
+        $result = Invoke-ProjectJournalChild -Project $root -Action Uninstall -Phase $Phase -Fail:$Fail
+        if ($Fail) {
+            $result.Code | Should -Not -Be 0
+            $result.Text | Should -Match 'Injected failure at BeforeCommitDecision'
+        }
+        else {
+            Assert-InterruptedProject -Result $result -Phase $Phase
+            if ($Phase -eq 'DuringDirectoryCleanup') {
+                $evidence = @(Get-ProjectJournalEvidence -Path $root | Get-FileHash | ForEach-Object Hash)
+                $evidence.Count | Should -BeGreaterThan 0
+                [IO.File]::AppendAllText($guide, 'post-commit external edit')
+                $refused = Invoke-ProjectJournalChild -Project $root -Action Uninstall
+                $refused.Code | Should -Not -Be 0
+                $refused.Text | Should -Match 'Committed state does not match'
+                [IO.File]::ReadAllText($guide) | Should -Match 'post-commit external edit'
+                @(Get-ProjectJournalEvidence -Path $root | Get-FileHash | ForEach-Object Hash) | Should -Be $evidence
+                [IO.File]::WriteAllBytes($guide, $original)
+            }
+            $recovery = if ($Committed) {
+                Invoke-ProjectJournalChild -Project $root -Action Uninstall
+            }
+            else {
+                Invoke-ProjectJournalChild -Project $root -Action Uninstall -Phase BeforeStart -Fail
+            }
+            $outcome = if ($Committed) { 'Committed' } else { 'RolledBack' }
+            $recovery.Text | Should -Match "Pending project recovery: $outcome"
+        }
+        if ($Committed) {
+            $recovery.Code | Should -Be 0 -Because $recovery.Text
+            $recovery.Text | Should -Match 'nothing to uninstall'
+            $receipt.Path | Should -Not -Exist
+            (Join-Path $root 'nested') | Should -Not -Exist
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($guide)) | Should -BeExactly ([Convert]::ToHexString($original))
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($unrelated.Path)) |
+                Should -BeExactly ([Convert]::ToHexString($unrelated.OriginalBytes))
+            Assert-ConfigurationReceiptState -Receipt $unrelated -ProjectRoot $root
+            $missing = Invoke-ProjectJournalChild -Project $root -Action Uninstall
+            $missing.Code | Should -Not -Be 0
+            $missing.Text | Should -Match 'Expected one receipt.*found 0'
+        }
+        else {
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($guide)) | Should -BeExactly $installed
+            (Get-ReceiptObjectIdentity -Path $guide) | Should -BeExactly $identity
+            (Get-ReceiptObjectIdentity -Path $receipt.Path) | Should -BeExactly $receiptIdentity
+            Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path $receipt.Path) -ProjectRoot $root
+        }
+        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+    }
+
+    It 'removes <Selection> from a mixed v4/v5 catalog without touching unselected installations' -ForEach @(
+        @{ Selection = 'Legacy' }
+        @{ Selection = 'Example' }
+        @{ Selection = '*' }
+    ) {
+        $null = Install-UnrelatedUninstallFixture
+        $null = Install-ManagedUninstallFixture
+        $before = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
+        $result = Invoke-ProjectJournalChild -Project $root -Action Uninstall -Name $Selection
+        $result.Code | Should -Be 0 -Because $result.Text
+        foreach ($receipt in $before) {
+            if ($Selection -eq '*' -or $receipt.Configuration -eq $Selection) { $receipt.Path | Should -Not -Exist }
+            else {
+                [Convert]::ToHexString([IO.File]::ReadAllBytes($receipt.Path)) |
+                    Should -BeExactly ([Convert]::ToHexString($receipt.OriginalBytes))
+                Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
+            }
+        }
+    }
+
+    It 'removes a link in the same transaction as a copy and managed section' {
+        if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
+        $null = Install-ManagedUninstallFixture -Link
+        $link = Join-Path $root 'nested/deep/link.txt'
+        (Get-Item -LiteralPath $link).LinkType | Should -Be 'SymbolicLink'
+        $result = Invoke-ProjectJournalChild -Project $root -Action Uninstall
+        $result.Code | Should -Be 0 -Because $result.Text
+        $link | Should -Not -Exist
+        [IO.File]::ReadAllText((Join-Path $package 'payload.txt')) | Should -BeExactly 'new'
+        $result.Text | Should -Match 'Files removed:\s+4'
+    }
+
+    It 'preserves a dependency destination and exclusion still owned by a v4 receipt' {
+        $provider = Join-Path $packages 'Provider'
+        $null = [IO.Directory]::CreateDirectory($provider)
+        [IO.File]::WriteAllText((Join-Path $provider 'source.txt'), 'shared')
+        [IO.File]::WriteAllText((Join-Path $provider 'configuration.json'),
+            '{"schemaVersion":1,"name":"Provider","description":"Fixture","files":[{"source":"source.txt","destination":"shared.txt"}]}')
+        $installed = Invoke-ProjectJournalChild -Project $root -Name Provider
+        $installed.Code | Should -Be 0 -Because $installed.Text
+        $configData.dependencies = @(@{ package = 'Provider' })
+        $null = Install-ManagedUninstallFixture
+        $shared = Join-Path $root 'shared.txt'
+        $identity = Get-ReceiptObjectIdentity -Path $shared
+        $result = Invoke-ProjectJournalChild -Project $root -Action Uninstall
+        $result.Code | Should -Be 0 -Because $result.Text
+        $result.Text | Should -Match 'Shared destinations retained:\s+1'
+        (Get-ReceiptObjectIdentity -Path $shared) | Should -BeExactly $identity
+        $providerReceipt = Get-ConfigurationReceiptCatalog -ProjectRoot $root
+        $providerReceipt.Configuration | Should -BeExactly 'Provider'
+        [IO.File]::ReadAllText($exclude) | Should -Match '/shared\.txt'
     }
 
     It 'rejects hard-linked destinations before bootstrapping transaction metadata' {
@@ -350,14 +574,14 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         @(Get-ProjectJournalEvidence -Path $root | Get-FileHash | ForEach-Object Hash) | Should -Be $before
     }
 
-    It 'blocks overlapping legacy uninstall and synchronization without changing recovery evidence' {
+    It 'blocks overlapping synchronization and previews or declines uninstall recovery without changing evidence' {
         Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase AfterCopy -Force) -Phase AfterCopy
         $before = @(Get-ProjectJournalEvidence -Path $root | Get-FileHash | ForEach-Object Hash)
-        foreach ($action in @('Uninstall','Sync')) {
-            $attempt = Invoke-ProjectJournalChild -Project $root -Action $action
-            $attempt.Code | Should -Not -Be 0
-            $attempt.Text | Should -Match 'Pending installation recovery'
-        }
+        $sync = Invoke-ProjectJournalChild -Project $root -Action Sync
+        $sync.Code | Should -Not -Be 0
+        $sync.Text | Should -Match 'Pending installation recovery'
+        (Invoke-ProjectJournalChild -Project $root -Action Uninstall -Preview).Text | Should -Match 'no uninstall plan was made'
+        (Invoke-ProjectJournalChild -Project $root -Action Uninstall -Decline).Text | Should -Match 'no uninstall plan was made'
         @(Get-ProjectJournalEvidence -Path $root | Get-FileHash | ForEach-Object Hash) | Should -Be $before
     }
 

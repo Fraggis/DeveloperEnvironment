@@ -14,8 +14,9 @@ function Uninstall-DEConfiguration {
     directories may be removed; pre-existing or nonempty directories are preserved. Validated
     symbolic links are removed as links without following their targets.
 
-    File, exclude, and receipt changes use the uninstall transaction and are rolled back for handled
-    failures. Post-commit cleanup warnings may retain backups for manual inspection. Use -WhatIf to
+    Project v5 receipts require durable recovery, including when selected alongside v4 receipts.
+    Managed sections are located using recorded markers; surrounding content is preserved.
+    Post-commit cleanup warnings identify recovery evidence. Use -WhatIf to
     preview; the command emits information messages, not structured pipeline output.
 
     .PARAMETER ProjectPath
@@ -94,9 +95,20 @@ function Uninstall-DEConfiguration {
         throw "Project directory does not exist: $ProjectPath"
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
-    Assert-NoPendingProjectJournal -Root $root
+    $recoveredUninstall = $false
+    foreach ($pending in @(Get-PendingProjectJournal -Root $root)) {
+        if ($WhatIfPreference -or -not $PSCmdlet.ShouldProcess($pending.Root, "Recover pending transaction at '$($pending.Path)'")) {
+            Write-Information -MessageData "Pending recovery at '$($pending.Path)'; no uninstall plan was made." -InformationAction Continue
+            return
+        }
+        $outcome = Repair-ProjectInstallation -Root $pending.Root -Id $pending.Id
+        if ($outcome -eq 'Committed' -and $pending.Uninstall -and $pending.Root -eq $root) {
+            $recoveredUninstall = $true
+        }
+        Write-Information -MessageData "Pending project recovery: $outcome ($($pending.Root))." -InformationAction Continue
+    }
     $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ForExecution)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
     if ($PSBoundParameters.ContainsKey('Configuration') -and [string]::IsNullOrWhiteSpace($Configuration)) {
         throw 'Configuration name must not be blank when specified.'
     }
@@ -106,7 +118,8 @@ function Uninstall-DEConfiguration {
     else {
         $selectedReceipts = @($catalog)
     }
-    if ($PSBoundParameters.ContainsKey('Configuration') -and $selectedReceipts.Count -ne 1) {
+    if ($PSBoundParameters.ContainsKey('Configuration') -and $selectedReceipts.Count -ne 1 -and
+        -not ($recoveredUninstall -and $selectedReceipts.Count -eq 0)) {
         throw "Expected one receipt for configuration '$Configuration'; found $($selectedReceipts.Count)."
     }
     if ($selectedReceipts.Count -eq 0) {
@@ -121,14 +134,33 @@ function Uninstall-DEConfiguration {
         )
         return
     }
-    $selectedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $durable = @($selectedReceipts | Where-Object SchemaVersion -eq 5).Count -gt 0
     $ownerKeys = @(foreach ($receipt in $selectedReceipts) {
-        $null = $selectedNames.Add($receipt.Configuration)
         Get-ProjectDependencyOwnerKey -ProjectRoot $root -Configuration $receipt.Configuration `
             -InstallationId $receipt.InstallationId
     })
     Assert-LegacyDependencyExecution -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKeys
-    $remainingReceipts = @($catalog | Where-Object { -not $selectedNames.Contains($_.Configuration) })
+    $remainingReceipts = @($catalog | Where-Object { $_.Path -notin $selectedReceipts.Path })
+    foreach ($receipt in ($remainingReceipts | Where-Object SchemaVersion -eq 5)) {
+        foreach ($reference in $receipt.Dependencies) {
+            if ($reference.Scope -ceq 'project' -and $reference.InstallationId -in $selectedReceipts.InstallationId) {
+                throw "Cannot uninstall an installation still required by '$($receipt.Configuration)'."
+            }
+        }
+    }
+    if ($durable) {
+        foreach ($ownerKey in $ownerKeys) {
+            if (Test-UserConfigurationDependencyRegistration -LocalAppDataPath $env:LOCALAPPDATA `
+                -DependentInstallation $ownerKey -MatchProjectIdentity) {
+                throw 'Durable project uninstall cannot release user dependencies. Uninstall legacy configurations with user dependencies separately.'
+            }
+        }
+        foreach ($receipt in ($selectedReceipts | Where-Object SchemaVersion -eq 5)) {
+            if (@($receipt.Dependencies | Where-Object Scope -eq 'user').Count) {
+                throw 'Durable project uninstall cannot release stable user dependencies.'
+            }
+        }
+    }
     $sharedDestinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $filesToRemove = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($receipt in $selectedReceipts) {
@@ -151,6 +183,17 @@ function Uninstall-DEConfiguration {
         $receiptIdentities[$receipt.Path] = Get-ReceiptObjectIdentity $receipt.Path
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
     }
+    $sections = @{}
+    $filesPresent = @{}
+    foreach ($entry in $filesToRemove.Values) {
+        $path = Join-Path $root $entry.Destination
+        if ($entry.PSObject.Properties['Strategy'] -and $entry.Strategy -ceq 'merge') {
+            Assert-UntrackedPlanDestination -Root $root -RelativePath $entry.Destination
+            $sections[$entry.Destination] = Get-ProjectManagedSectionPlan -Destination $path -Previous $entry
+        }
+        if (Get-ExistingItem $path) { $filesPresent[$entry.Destination] = $entry }
+    }
+    $sectionsToRetainFile = @($sections.Values | Where-Object { -not $_.RemoveDestination }).Count
     Write-Information -MessageData 'Configuration uninstall:' -InformationAction Continue
     $metadata = @(
         @{ Label = 'Configurations'; Value = (@($selectedReceipts.Configuration) -join ', ') }
@@ -163,14 +206,18 @@ function Uninstall-DEConfiguration {
     $fileRows = @(
         foreach ($entry in $filesToRemove.Values) {
             $path = Join-Path $root $entry.Destination
-            $status = if ($null -eq (Get-ExistingItem $path)) { 'Already missing' } else { 'Remove' }
+            $section = $sections[$entry.Destination]
+            $status = if ($section -and $section.RemoveDestination) { 'Remove file [Managed section]' }
+                elseif ($section) { 'Remove [Managed section]' }
+                elseif (-not $filesPresent.ContainsKey($entry.Destination)) { "Already missing [$($entry.Type)]" }
+                else { "Remove [$($entry.Type)]" }
             $directory = [IO.Path]::GetDirectoryName($entry.Destination)
             if ([string]::IsNullOrEmpty($directory)) { $directory = '.' }
             [pscustomobject]@{
                 Directory = $directory
-                Text      = "$status [$($entry.Type)]: $([IO.Path]::GetFileName($entry.Destination))"
+                Text      = "${status}: $([IO.Path]::GetFileName($entry.Destination))"
             }
-            Write-Verbose "Proposed ${status} [$($entry.Type)]: $path"
+            Write-Verbose "Proposed ${status}: $path"
         }
         foreach ($destination in $sharedDestinations) {
             $directory = [IO.Path]::GetDirectoryName($destination)
@@ -236,6 +283,19 @@ function Uninstall-DEConfiguration {
     $excludeUpdatedBytes = $utf8.GetBytes((Remove-ManagedGitExcludePattern `
                 -Text $excludeText -Patterns $patternsToRemove))
     $excludeChanged = -not (Test-BytesEqual $excludeOriginal $excludeUpdatedBytes)
+    $excludeIdentity = if ($excludeItem) { Get-ReceiptObjectIdentity -Path $excludePath }
+    $journalPlan = @{
+        ProjectRoot = $root; ExcludePath = $excludePath; ExcludeRoot = $commonGitDirectory
+        ExcludeExisted = $null -ne $excludeItem; ExcludeChanged = $excludeChanged
+        ExcludeIdentity = $excludeIdentity; ExcludeOriginalBytes = $excludeOriginal; ExcludeUpdatedBytes = $excludeUpdatedBytes
+        Shared = $selectedPatterns.Count -gt 0; PatternsToRemove = $patternsToRemove
+        Sections = $sections; Files = $filesPresent; SharedDestinations = $sharedDestinations
+        Directories = $directoriesToConsider; Receipts = $selectedReceipts; ReceiptIdentities = $receiptIdentities
+        RemainingReceipts = $remainingReceipts
+    }
+    if ($durable -and -not (Test-ProjectInstallationJournalCapability -Plan $journalPlan)) {
+        throw 'Durable project uninstall is not supported on this filesystem layout.'
+    }
 
     $scopeDescription = if ($PSBoundParameters.ContainsKey('Configuration')) {
         "Uninstall configuration $($selectedReceipts[0].Configuration)"
@@ -260,16 +320,22 @@ function Uninstall-DEConfiguration {
     }
     if ($WhatIfPreference -or
         -not $PSCmdlet.ShouldProcess($root, $scopeDescription)) {
-        $filesPlannedForRemoval = @($filesToRemove.Values | Where-Object {
-                $null -ne (Get-ExistingItem (Join-Path $root $_.Destination))
-            }).Count
         Write-Information -MessageData 'Summary (planned; not executed):' -InformationAction Continue
-        Write-ConfigurationTreeRow -ForceInformation -Rows @(
+        $summary = @(
             @{ Label = 'Configurations to uninstall'; Value = $selectedReceipts.Count }
-            @{ Label = 'Files to remove'; Value = $filesPlannedForRemoval }
+            @{ Label = 'Files to remove'; Value = $filesPresent.Count - $sectionsToRetainFile }
             @{ Label = 'Shared destinations retained'; Value = $sharedDestinations.Count }
         )
+        if ($sectionsToRetainFile) { $summary += @{ Label = 'Sections to remove from retained files'; Value = $sectionsToRetainFile } }
+        Write-ConfigurationTreeRow -ForceInformation -Rows $summary
         Write-Verbose "Directory receipt entries considered for removal if empty: $($directoriesToConsider.Count)"
+        return
+    }
+
+    if ($durable) {
+        $removedDirectories = Invoke-DurableProjectUninstallation -Plan $journalPlan
+        Write-ProjectUninstallSummary -Configurations $selectedReceipts.Count -Shared $sharedDestinations.Count `
+            -Files ($filesPresent.Count - $sectionsToRetainFile) -Sections $sectionsToRetainFile -Directories $removedDirectories
         return
     }
 
@@ -438,12 +504,22 @@ function Uninstall-DEConfiguration {
     catch {
         Write-Warning "Uninstall committed, but staging directory cleanup failed at '$stage': $($_.Exception.Message) Inspect it manually." -WarningAction Continue
     }
-    Write-Information -MessageData "Uninstall completed successfully for $($selectedReceipts.Count) configuration(s)." -InformationAction Continue
+    Write-ProjectUninstallSummary -Configurations $selectedReceipts.Count -Shared $sharedDestinations.Count `
+        -Files @($journal | Where-Object { $_.Kind -eq 'UninstallMove' -and -not $_.Directory }).Count `
+        -Directories @($journal | Where-Object { $_.Kind -eq 'UninstallMove' -and $_.Directory }).Count
+}
+
+function Write-ProjectUninstallSummary {
+    param([int]$Configurations, [int]$Files, [int]$Shared, [int]$Directories, [int]$Sections)
+
+    Write-Information -MessageData "Uninstall completed successfully for $Configurations configuration(s)." -InformationAction Continue
     Write-Information -MessageData 'Summary:' -InformationAction Continue
-    Write-ConfigurationTreeRow -ForceInformation -Rows @(
-        @{ Label = 'Configurations uninstalled'; Value = $selectedReceipts.Count }
-        @{ Label = 'Files removed'; Value = @($journal | Where-Object { $_.Kind -eq 'UninstallMove' -and -not $_.Directory }).Count }
-        @{ Label = 'Shared destinations retained'; Value = $sharedDestinations.Count }
-        @{ Label = 'Directories removed'; Value = @($journal | Where-Object { $_.Kind -eq 'UninstallMove' -and $_.Directory }).Count }
+    $summary = @(
+        @{ Label = 'Configurations uninstalled'; Value = $Configurations }
+        @{ Label = 'Files removed'; Value = $Files }
+        @{ Label = 'Shared destinations retained'; Value = $Shared }
+        @{ Label = 'Directories removed'; Value = $Directories }
     )
+    if ($Sections) { $summary += @{ Label = 'Sections removed from retained files'; Value = $Sections } }
+    Write-ConfigurationTreeRow -ForceInformation -Rows $summary
 }

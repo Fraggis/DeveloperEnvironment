@@ -32,7 +32,7 @@ The selected package and all transitive dependencies form one installation plan.
 
 Different destinations install normally. Claims on one destination can be shared when all providers agree on deployed content and deployment method. The physical file is installed or synchronized once, while each owning configuration retains its own receipt claim. There is no package precedence or implicit override.
 
-Different content, incompatible methods, stale ownership data, or mismatched provider provenance cause a conflict rather than selecting a winner. Shared claims involving stable project receipts must refer to the same configuration-root identity. In v4-only worktrees, shared-source synchronization updates the affected baselines transactionally and uninstall releases only the selected configuration's claim; a shared destination remains until its final claim is removed.
+Different content, incompatible methods, stale ownership data, or mismatched provider provenance cause a conflict rather than selecting a winner. Shared claims involving stable project receipts must refer to the same configuration-root identity. Uninstall releases only the selected receipts' claims, including in mixed v4/v5 worktrees; a shared destination remains until its final claim is removed. Shared-source synchronization updates the affected baselines transactionally and still requires a v4-only worktree catalog.
 
 During reinstall, dependency claims no longer selected by the consumer are released in the same transaction. Their destination is removed only if no other receipt claims it. Ordinary managed files removed from a package manifest retain their existing receipt claim until uninstall.
 

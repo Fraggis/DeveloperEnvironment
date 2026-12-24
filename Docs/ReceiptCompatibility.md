@@ -6,7 +6,7 @@ Installation receipts are safety records, not an index from which missing owners
 
 | Scope | Read and discover | Install, update or uninstall |
 | --- | --- | --- |
-| Project | v4 and v5 | Install/update: v4 for v1 manifests; v5 for supported v2 manifests. Uninstall: v4 catalogs only. |
+| Project | v4 and v5 | Install/update: v4 for v1 manifests; v5 for supported v2 manifests. Uninstall: v4 and v5, including mixed catalogs. |
 | User | v1 and v2 | v1 only |
 
 Project v4 and user v1 keep their existing layouts and name-derived addresses:
@@ -84,18 +84,23 @@ Unrelated v1 installs can still use v4 receipts in mixed catalogs. A v1
 manifest cannot update a matching v5 installation, and sharing a whole-file
 claim with a v5 receipt requires the durable journal and matching
 configuration-root identities.
-Uninstall and per-project/global synchronization still reject any worktree
-catalog containing v5, including operations targeting an unrelated v4
-receipt in that worktree. Linked-worktree exclusion checks can read v5
-exclusion claims without executing the other receipt.
+Uninstall validates the full catalog, and uses the durable project journal
+when the selection includes v5. An unrelated v5 does not change how a v4-only
+selection executes. Linked-worktree exclusion checks can read v5 exclusion
+claims without executing the other receipt.
+
+Per-project and global synchronization still reject catalogs containing v5.
+Dropping the catalog gate alone would let v4 synchronization plan legacy
+receipt rewrites for shared v5 destinations or write collection sources
+also used by stable installations. Stage 7 must validate both destination
+and source participation without executing v5 synchronization.
 
 Legacy user operations reject v2 receipts, conflicting v2 claims, and
 dependency changes involving stable holder identities. A v1 installation
 with the same installation UUID as a v2 receipt cannot be updated, explicitly
 uninstalled, or released as a dependency, even if the names and destinations
 differ. Unrelated valid v1 installations remain usable. User-scoped v2
-installation, v2 cross-scope installation and managed-section removal
-are not supported in this transaction boundary.
+installation and v2 cross-scope operations are not supported.
 
 ## Configuration-root provenance
 

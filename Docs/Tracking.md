@@ -12,9 +12,10 @@ Imagine you work on three projects that each have their own VS Code instruction 
 
 That's why a project package can depend on the user-scoped Codex package. The project keeps its own rules. The Codex package adds the instructions for discovering those rules to a shared `~/.codex/AGENTS.md`. If you've already written personal guidance there, it needs to survive installation, updates and removal.
 
-**Where we are now** — User-scoped packages work with legacy receipts. Stage 4B
-connects project managed-section installation and update to the durable
-journal. Project managed-section removal remains Stage 4C.
+**Where we are now** — User-scoped packages work with legacy receipts. Stage 4
+connects project managed-section installation, update and removal to the
+durable journal. DeveloperEnvironment is intended to pause after Stage 4C
+while AgentAudit takes priority.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -22,7 +23,7 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 - **Active feature** — User-scoped configurations and per-file managed sections
 - **Branch** — `feature/user-scoped-configurations`.
-- **Baseline** — Stage 4A is committed as `9d84943`. Stage 3A (`5ba57b1`)
+- **Baseline** — Stage 4B is committed as `32cefcc` and Stage 4A as `9d84943`. Stage 3A (`5ba57b1`)
   and Stage 3B (`447170a`) established the existing journal and production
   project install/update recovery. The related configuration collection was
   not modified.
@@ -75,9 +76,9 @@ The journal must record finalization before removing the pending record
 that releases shared ownership. Late cleanup does not undo later sibling
 changes.
 
-Install can recover before replanning with ShouldProcess approval.
-Uninstall and synchronization block overlapping legacy operations but
-still use their earlier execution mechanisms. Cross-scope dependency
+Install and uninstall can recover before replanning with ShouldProcess
+approval. Synchronization still blocks overlapping pending recovery.
+Cross-scope dependency
 registration/release and otherwise supported layouts outside the
 verified recovery envelope explicitly use the complete legacy path.
 Missing or corrupt evidence never permits fallback.
@@ -296,16 +297,32 @@ warnings in the unchanged user removal functions and 30 informational
 findings. Diff whitespace checks passed. The independent Reviewer accepted
 the corrected snapshot and its evidence.
 
-**Stage 4C handoff** — Implement journaled removal using receipt markers,
-identity, block hash and boundary metadata. Retain a pre-existing file and
-its unrelated bytes, remove an installer-created file only if no unrelated
-content remains, and verify exact rollback and committed recovery. Legacy
-uninstall and sync still reject mixed v4/v5 catalogs, even when targeting
-unrelated v4 records. Do not lift those barriers by skipping v5 validation;
-uninstall compatibility belongs with Stage 4C and synchronization compatibility
-needs its own validated execution path. Project v2 has no fallback outside
-the durable envelope. User v2, cross-scope coordination and v2 synchronization
-remain deferred.
+**Stage 4C** — Project uninstall uses receipt markers and the shared planner
+to remove owned bytes without consulting the manifest. Mixed v4/v5
+selections use one project journal; v4-only selections retain legacy
+behavior. Verified payload and receipt backups are cleared after the decision,
+then restartable directory cleanup removes only recorded empty directories.
+V5 has no fallback outside the durable envelope. Legacy user dependency
+release is supported for v4-only selections, not mixed durable selections.
+Synchronization of mixed catalogs remains deferred to Stage 7: it needs to
+protect both shared v5 destinations and collection sources.
+
+The delegated Tester used PowerShell 7.7.1 and Pester 6.2.0. The final packaged
+journal run passed 51 tests with three skips, including the review corrections
+for post-commit verification during directory cleanup and retrying a named
+uninstall without touching other installations. The uninstall, v1 journal,
+managed-section planning and stable receipt suites passed 28, 32, 40 and 31
+tests respectively, with five further skips. All eight skips were due to
+Windows symbolic-link privileges; no tests failed in the retained runs.
+The static launcher checked the changed PowerShell files without errors or
+warnings, and Git whitespace validation passed. No full repository suite ran.
+
+**Next priority: AgentAudit.** Centralize reusable agent workflow definitions
+and adapters in DeveloperEnvironment.Configurations and configure AgentAudit
+through existing installation capabilities. Establish deterministic session
+auditing and model attribution, then measure usage and delegation efficiency
+before resuming DeveloperEnvironment at Stage 5. AgentAudit integration is
+not part of Stage 4C.
 
 ### Deterministic PowerShell static verification
 
@@ -494,7 +511,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
 | 3 | 3A and 3B complete | Destination-local transaction journals and interruption recovery |
-| 4 | 4A and 4B complete | Durable project installation and update; 4C removal pending |
+| 4 | Stage 4C checkpoint | Durable project managed-section installation, update and removal |
 | 5 | Planned | User receipt migration and stable dependency holders |
 | 6 | Planned | Coordinated project and user transactions |
 | 7 | Planned | Independent project outcomes during global sync |

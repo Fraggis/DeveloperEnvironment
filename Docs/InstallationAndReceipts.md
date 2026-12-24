@@ -64,7 +64,14 @@ receipts under `%LOCALAPPDATA%\DeveloperEnvironment\Receipts\`; see
 [user-scoped configurations](UserScopedConfigurations.md). Existing project receipt-v4 files and
 their Git-metadata locations are unchanged.
 
-Project-only installs and updates use a durable transaction on supported local NTFS worktrees and Git metadata locations. The transaction covers files, directories, file links, Git excludes and all affected v4 and v5 receipts. Replacements preserve verified originals until commit. On a subsequent install, pending recovery requires approval before the installer builds a new plan. WhatIf and declined recovery leave the evidence unchanged. Uninstall and synchronization block overlapping pending installations rather than changing them. If recovery cannot verify the journal or objects, preserve the reported evidence and resolve the conflict before retrying.
+Project-only installs and updates, and project uninstalls that select a v5
+receipt, use a durable transaction on supported local NTFS worktrees and Git
+metadata locations. The transaction covers files, directories, file links, Git
+excludes and affected receipts. Install and uninstall request approval to
+recover overlapping transactions before planning. WhatIf and declined recovery
+leave the evidence unchanged. Synchronization blocks overlapping transactions.
+If recovery cannot verify the journal or objects, preserve the reported
+evidence and resolve the conflict before retrying.
 
 Otherwise supported legacy installations can fall back to the complete legacy
 transaction outside the verified recovery envelope or when registering or
@@ -104,12 +111,28 @@ Omit `-Configuration` to uninstall every configuration recorded in that project:
 Uninstall-DEConfiguration -ProjectPath '<project-directory>' -WhatIf
 ```
 
-Project uninstall is currently limited to worktrees with only v4 receipts.
-It does not remove a section or a v5 receipt, even with `-WhatIf`.
+Project v4 and v5 receipts can coexist and can be selected together. Uninstall
+validates the ownership catalog and the selected managed objects before changing
+anything. Missing whole-file objects are reported and skipped; missing, edited,
+duplicated or malformed managed sections stop the operation. Git-tracked
+managed sections are not changed. The receipt supplies the exact markers and
+installer-owned separators, not the current manifest or defaults. Uninstall
+preserves surrounding UTF-8 bytes, including any BOM and original line endings.
+It preserves a pre-existing file even when the result is empty, and deletes
+an installer-created file only if no unrelated text remains. The preview
+distinguishes removing a section from deleting the file.
 
-Before removing anything, the command validates all selected receipts and every present managed object's type, recorded content or link target, and filesystem identity. Missing objects are reported and skipped. Modified/replaced objects, invalid receipts, or unsafe paths stop the operation. Shared destinations are preserved while any remaining receipt claims them. Installer-created directories are removed only if their identities match and they are empty; pre-existing and nonempty directories remain. Omitting the configuration selects all receipts in one transaction; a project with no receipts is a safe no-op.
+Shared destinations remain while an unselected receipt claims them. Empty
+installer-created directories are removed only after validating their
+identities. Selecting v5 requires the durable path, including for mixed
+selections. Cross-scope dependency release is not supported in that path:
+remove v4 installations with legacy user holders separately. A v4-only
+selection retains legacy rollback for handled failures; an interrupted legacy
+uninstall may require manual recovery.
 
-Uninstall stages removals on the same volume so handled failures can be rolled back. Process interruption, concurrent changes, failed rollback, or post-commit cleanup failure may require manual recovery.
+Retry a named uninstall with the same configuration. If recovery completes a
+committed uninstall in that worktree and the named receipt is now absent, the
+command reports that there is nothing further to remove.
 
 User-scoped packages are uninstalled without `ProjectPath`:
 

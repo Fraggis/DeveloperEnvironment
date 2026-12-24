@@ -533,7 +533,7 @@ function Assert-ConfigurationReceiptState {
         Assert-SafeDestinationParent -RepositoryRoot $root -Path $path
         $item = Get-ExistingItem $path
         if ($null -eq $item) {
-            if ($AllowMissing) { continue }
+            if ($AllowMissing -and ($Receipt.SchemaVersion -eq 4 -or $entry.Strategy -cne 'merge')) { continue }
             throw "Receipt conflict: installed object is missing: $path"
         }
         if ($entry.Type -ceq 'Copy') {
