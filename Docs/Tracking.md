@@ -317,12 +317,47 @@ Windows symbolic-link privileges; no tests failed in the retained runs.
 The static launcher checked the changed PowerShell files without errors or
 warnings, and Git whitespace validation passed. No full repository suite ran.
 
-**Next priority: AgentAudit.** Centralize reusable agent workflow definitions
-and adapters in DeveloperEnvironment.Configurations and configure AgentAudit
-through existing installation capabilities. Establish deterministic session
-auditing and model attribution, then measure usage and delegation efficiency
-before resuming DeveloperEnvironment at Stage 5. AgentAudit integration is
-not part of Stage 4C.
+**Next priority: AgentAudit.** Its usage diagnostic and credit-estimation
+baseline is committed. Incremental credit monitoring comes first, followed by
+timestamp-based consumption reporting. Shared verification adoption is useful
+but does not gate either task or replace the longer-term normalized audit
+engine roadmap. This work is separate from Stage 4C; DeveloperEnvironment
+resumes at Stage 5.
+
+For the longer-term AgentAudit handoff, centralize reusable agent workflow
+definitions and adapters in DeveloperEnvironment.Configurations and configure
+AgentAudit through existing installation capabilities. Establish deterministic
+session auditing and model attribution, then measure usage and delegation
+efficiency before resuming DeveloperEnvironment.
+
+### Reuse deterministic verification across projects (design)
+
+Extract the focused [Pester launcher](../Build/Invoke-PesterVerification.ps1)
+and [static launcher](../Build/Invoke-PowerShellStaticVerification.ps1) into
+an independently maintained PowerShell module, provisionally named
+`PowerShellVerification`. DeveloperEnvironment and AgentAudit are intended
+consumers. Install the module once per user using normal PowerShell module
+installation and discovery. It is a development dependency, not a product
+runtime dependency, and invoking it must not require DeveloperEnvironment.
+This supersedes the project-scoped copy-package proposal. Automatic
+provisioning is deferred until the
+[external tool provisioning capability](#provision-external-development-tools)
+exists; it does not gate module extraction or manual adoption.
+
+Preserve the established literal file selection and static check modes,
+isolated sequential Pester execution, compact structured counts and grouped
+skips, actionable failure locations and messages, detailed logs on demand,
+and outcome and exit-code handling. Keep one analyzer call per file. Define
+the consuming project root separately from the module location and keep
+temporary work outside the project. Reuse the isolated launcher fixtures and
+accepted evidence below; this design update did not rerun checks.
+
+The next utility-specific action is to extract the launchers and exercise
+their isolated fixtures against a normally installed module before migrating
+either consumer. [Release verification](../Build/Test-Release.ps1) remains
+repository-specific: it selects the full suite, gates analyzer errors only,
+and stages and checks the product package. Agent role routing and sandbox
+approvals remain separate from executable verification.
 
 ### Deterministic PowerShell static verification
 
@@ -708,6 +743,32 @@ Most ideas below are not prerequisites for finishing the current feature.
 The examples illustrate possible designs; they are not supported
 configuration syntax.
 
+### Provision external development tools
+
+A configuration package should eventually be able to declare external
+development tool requirements for its projects, independently of both its
+configuration-package dependencies and the consuming project's runtime
+dependencies. A project requirement need not imply a project-local install:
+several projects could use the same user-scoped PowerShell module.
+
+Design this as orchestration of established installation mechanisms and
+package managers, not as a general-purpose package manager. Before choosing
+a manifest or command interface, resolve:
+
+- Declarative sources, supported installation providers, version or Git
+  revision pins, and how to reproduce the same resolved tooling.
+- Destination scope and how to detect and distinguish compatible existing
+  installs, incompatible versions, and unmanaged or manually installed tools.
+- Shared ownership and lifecycle rules: how projects acquire and release a
+  claim, who can update an install, and when removal is safe. Removing one
+  configuration must not remove tools still in use or unmanaged installations.
+- Provider and source trust boundaries: what must be trusted or authorized,
+  how provenance is verified, and how conflicts and installation failures
+  are surfaced without presenting a partial install as successful.
+
+This capability is deferred. Do not treat development tool requirements as
+ordinary configuration dependencies or declare them in current manifests.
+
 ### Resolve managed configuration conflicts without manual receipt repair
 
 A user removed duplicate instructions outside a managed section and then
@@ -954,7 +1015,7 @@ packages must not deploy these policies implicitly through dependencies. In
 third-party repositories without explicit authorization, leave existing policy
 files untouched and do not create missing ones.
 
-`DeveloperEnvironment.Configurations` should remain the canonical source of
+The shared configuration collection should remain the canonical source of
 reusable policy definitions. We would edit a shared definition there, then
 deliberately propagate the reviewed version to each opted-in project.
 Contributors receive self-contained files through the product repository and
