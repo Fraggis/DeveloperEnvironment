@@ -809,6 +809,70 @@ block in the same file. The original conflict cannot be attributed to one
 of these causes without the original bytes and filesystem evidence.
 Interactive repair remains a future improvement.
 
+### Reconcile orphaned user dependency registrations (discovered 2026-12-25)
+
+Deleting a previously configured Git checkout outside DeveloperEnvironment
+can remove its project receipt without releasing its user-package holder.
+Recloning at the same or a different path does not restore the old filesystem
+identity or installation UUID. Renaming or moving an intact checkout can
+also leave a stale recorded locator. The triggering scenario was a checkout
+replacement; whether that particular checkout had a user dependency holder
+has not been verified.
+
+Current behavior, confirmed by reading
+[`ConfigurationUserScope.psm1`](../Modules/ConfigurationUserScope.psm1)
+and the [user-scope ownership rules](UserScopedConfigurations.md):
+
+- Project uninstall releases its own holder, preserving other holders and
+  explicit user ownership. It requires the existing Git worktree.
+- Legacy user receipts record a project filesystem identity, installation
+  UUID and encoded project/receipt locators. State validation fails on a
+  missing, replaced or inconsistent holder. Normal reinstall or user
+  uninstall can therefore be blocked even if the remaining holders and
+  managed content are valid.
+- Global synchronization discovers project receipts, not an independent
+  user-holder cleanup inventory. It neither retires a missing checkout's
+  holder nor synchronizes user-owned content.
+- Fail-closed validation is correct: a missing locator alone cannot prove
+  deletion rather than an inaccessible volume, a moved checkout, incomplete
+  discovery or an interrupted transaction. No automatic pruning or supported
+  orphan-reconciliation operation has been established. Do not instruct
+  users to edit or delete receipts manually to bypass the conflict.
+
+Desired behavior: read-only discovery identifies valid holders, relocated
+holders whose identity and receipt can be verified, potential orphans, and
+ambiguous conflicts. An explicit, previewable reconciliation operation
+allows verified relocation or user-authorized retirement of a confirmed
+orphan without affecting valid ownership. Only remove a user installation
+when its last holder is released, it is not explicitly installed, and its
+managed content and filesystem identity still validate. Preserve unrelated
+user instructions, receipts and pending recovery evidence.
+
+- [ ] Define discovery scope, locator recovery, missing/inaccessible/replaced
+  identity classification and evidence needed before a holder can be retired.
+  Require explicit authorization for retirement; incomplete discovery never
+  implies deletion. Distinguish an intact moved checkout from a fresh clone.
+- [ ] Report affected user packages, project holders, proposed changes and
+  remaining blockers; provide `-WhatIf` without writes and do not silently
+  weaken install, uninstall or Force semantics.
+- [ ] Reuse existing receipt validation, stable identities and durable
+  transaction/recovery infrastructure; revalidate before changes and preserve
+  unrelated valid installations. Avoid a new permanent global ownership
+  database.
+- [ ] Test deleted checkout, move/rename, same-path replacement, missing or
+  inaccessible volume, missing receipt, incomplete discovery, pending
+  transaction, multiple holders, explicit ownership, final-holder release,
+  modified managed content, rollback/interruption and idempotent retry.
+- [ ] Verify on the target Windows filesystem with isolated user/project
+  fixtures and the deterministic shared verification wrappers; document
+  supported repair workflows.
+
+Prioritize this recovery gap before a broad policy rollout. Its design and
+implementation should respect the existing stable-receipt and coordinated
+transaction roadmap; no stage has been marked complete or reordered by this
+discovery. No local user receipt was inspected or modified, and no new tests
+were executed for this documentation change.
+
 ### Revisit user-scoped receipt and transaction locations
 
 Project receipts live in the project's Git metadata, close to the files
@@ -880,6 +944,27 @@ each project. The user must run the installer separately for every affected
 configuration, even though those configurations are already installed. This
 makes maintaining a centralized configuration collection unnecessarily
 cumbersome.
+
+A concrete rollout case (2026-12-25) is the new shared deterministic
+verification instruction. Updating a configuration collection does not
+guarantee that existing projects receive a newly introduced instruction
+file. Global `ToDestinations` sync can report **Configuration updates
+required**, but cannot install the missing mapping; reinstall the existing
+consuming package, not its dependency separately. The shared user-scoped
+Codex instructions currently require an explicit install/update path and
+are not refreshed by global sync.
+
+For a future rollout, inventory all eligible discovered worktrees,
+installed configurations and required-but-missing mappings; distinguish
+projects without a selected configuration from already installed projects
+requiring an update. Preview the intended package selection for uncovered
+projects rather than automatically installing to every discovered Git
+repository. Reconcile already installed packages in place and refresh a
+shared user installation once, preserving its valid holders and unmanaged
+content. Report complete coverage, preserved local edits, blocked or
+unreachable projects and no-op updates. Resolve the
+[orphaned-holder recovery gap](#reconcile-orphaned-user-dependency-registrations-discovered-2026-12-25)
+before relying on broad rollout results.
 
 Our intended workflow is to install a configuration once, then synchronize it
 as its definition evolves. Installation establishes which configurations a
