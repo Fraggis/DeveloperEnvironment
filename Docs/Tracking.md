@@ -30,22 +30,21 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
 
 **Immediate maintenance blocker (2026-12-25): orphaned user dependency
 registration.** A real configuration rollout reproduced the failure described
-in [orphaned-holder reconciliation](#reconcile-orphaned-user-dependency-registrations-discovered-2026-12-25).
-Destination-only sync successfully updated two files, but the shared user
+in [automatic dependency reconciliation](#automatic-dependency-reconciliation-stages-57).
+Destination-only sync updated two files and verified their bytes, but the shared user
 configuration update and all five affected project reinstall previews were
 blocked by one stale holder. The old checkout and referenced receipt were
 reported absent; two other holders' paths and receipts were reported present.
 These are reported Windows-session observations, not a local rerun here.
 
-**Local repair on `feature/user-scoped-configurations` (HEAD `d6f4f80`).**
-The working tree adds [explicit retirement and recovery](UserScopedConfigurations.md#retire-a-deleted-project-registration)
-to uninstall. It retires one legacy registration from one named user receipt,
+**Committed repair (`6de8d8c`).**
+Uninstall has an [explicit retirement and recovery mode](UserScopedConfigurations.md#retire-a-deleted-project-registration).
+It retires one legacy registration from one named user receipt,
 using the existing single-receipt journal and leaving the installed content
 and other owners intact. Retirement requires independent confirmation of
 deletion; linked worktrees and final dependency-only ownership remain out of
-scope. The local changes include the user-scope implementation, uninstall
-entry point, isolated user-scope tests, packaged help assertions and
-documentation.
+scope. This is the underlying repair mechanism, not the intended everyday
+workflow. Automatic reconciliation remains planned for Stages 5–7.
 
 The deterministic focused run passed 22 tests with no failures or skips
 on PowerShell 7.7.1 and Pester 6.2.0. It covers authorization, preservation
@@ -68,9 +67,9 @@ blocks. The packaging test had no findings. The independent Reviewer
 accepted the corrected implementation and test evidence.
 
 No live receipt has changed. Next, preview and apply the specific repair
-on the affected machine with user
-authorization. Then update the shared user configuration once and reinstall
-the five existing consumers. Verify actual deployed bytes and receipts, not
+on the affected machine with user authorization. Then update the shared user
+configuration once and reinstall the five existing consumers. Verify actual
+deployed bytes and receipts, not
 only success status. Do not edit the live receipt manually. Broader global
 synchronization and tool provisioning remain separate; this is not Stage 5
 or coordinated cross-scope recovery.
@@ -599,9 +598,9 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
 | 3 | 3A and 3B complete | Destination-local transaction journals and interruption recovery |
 | 4 | Stage 4C checkpoint | Durable project managed-section installation, update and removal |
-| 5 | Planned | User receipt migration and stable dependency holders |
-| 6 | Planned | Coordinated project and user transactions |
-| 7 | Planned | Independent project outcomes during global sync |
+| 5 | Planned | User receipt migration, stable dependency holders and read-only reconciliation discovery |
+| 6 | Planned | Coordinated project and user transactions, including automatic dependency reconciliation |
+| 7 | Planned | Independent project outcomes and grouped reconciliation reporting during global sync |
 | 8 | Planned | Migrate Codex packages, complete example dependency coverage, update documentation and verify end to end |
 
 ### Why receipts come next
@@ -749,6 +748,44 @@ these are distinct guarantees.
   plan exists for these effects. Reuse the coordinated release plan rather
   than predicting them independently in the report.
 
+### Automatic dependency reconciliation (Stages 5–7)
+
+Normal configuration operations should discover stale project registrations
+and reconcile them automatically when the evidence is sufficient. Show the
+user the affected projects and shared configurations, what was fixed, and
+what needs attention. Users should not have to inspect receipts, find
+installation UUIDs, or recover transaction journals to resolve ordinary issues.
+
+- [ ] **Stage 5 — Discover and classify before writing.** Recognize a relocated
+  checkout by its original installation and filesystem identity. Treat a
+  recreated checkout, even at the same path, as a distinct installation.
+  Distinguish reliable evidence of deletion from an inaccessible checkout,
+  incomplete discovery, or pending recovery. A missing path alone is not
+  evidence of deletion. Use existing ownership records rather than adding a
+  permanent global inventory.
+- [ ] **Stage 6 — Reconcile within the normal operation.** Rebind a verified
+  relocation or retire a registration whose checkout is reliably known to be
+  deleted, without prompting. If an otherwise safe retirement depends on
+  whether the original checkout was deleted, request confirmation only for
+  that unresolved decision. Defer inaccessible or conflicting cases rather
+  than using confirmation to bypass validation. In unattended runs, apply
+  only verified changes and report deferred decisions without prompting.
+  `-WhatIf` reports both proposed changes and unresolved decisions without
+  writing or prompting for retirement. Reuse the repair and transaction
+  boundaries and revalidate before writing; `Force` must not bypass these
+  checks. Preserve managed and unmanaged content while any other owner
+  remains. A final release may remove an installation only if there is no
+  explicit owner and its owned state still validates.
+- [ ] **Stage 7 — Isolate failures and group results.** Process unrelated
+  projects even if another project or shared configuration is blocked.
+  Group reconciled, proposed, and deferred registrations by affected shared
+  configuration, naming projects and explaining the next action without
+  repeating diagnostics for every consumer. Verify deletion, relocation,
+  recreation, missing receipts, unavailable locations, modified managed
+  content, shared and final ownership, interruption and retry, preview, and
+  unattended execution across mixed project outcomes. Use isolated Windows
+  fixtures and the deterministic verification wrappers.
+
 ### Independent global synchronization (Stage 7)
 
 Resolve shared-source proposal consensus before mutation. Suppose three
@@ -861,81 +898,6 @@ block in the same file. The original conflict cannot be attributed to one
 of these causes without the original bytes and filesystem evidence.
 Interactive repair remains a future improvement.
 
-### Reconcile orphaned user dependency registrations (discovered 2026-12-25)
-
-Deleting a previously configured Git checkout outside DeveloperEnvironment
-can remove its project receipt without releasing its user-package holder.
-Recloning at the same or a different path does not restore the old filesystem
-identity or installation UUID. Renaming or moving an intact checkout can
-also leave a stale recorded locator. The triggering scenario was a checkout
-replacement. A subsequent Windows rollout confirmed a stale registered
-holder for a deleted checkout: both the recorded checkout and receipt were
-absent; two other registered holder paths and receipts existed. The managed
-user instruction and five consuming-project reinstall previews were blocked.
-No receipts were edited; two independently eligible destination-only file
-updates succeeded and were verified byte-for-byte.
-
-Baseline behavior before the targeted local repair, confirmed by reading
-[`ConfigurationUserScope.psm1`](../Modules/ConfigurationUserScope.psm1)
-and the [user-scope ownership rules](UserScopedConfigurations.md):
-
-- Project uninstall releases its own holder, preserving other holders and
-  explicit user ownership. It requires the existing Git worktree.
-- Legacy user receipts record a project filesystem identity, installation
-  UUID and encoded project/receipt locators. State validation fails on a
-  missing, replaced or inconsistent holder. Normal reinstall or user
-  uninstall can therefore be blocked even if the remaining holders and
-  managed content are valid.
-- Global synchronization discovers project receipts, not an independent
-  user-holder cleanup inventory. It neither retires a missing checkout's
-  holder nor synchronizes user-owned content.
-- Fail-closed validation is correct: a missing locator alone cannot prove
-  deletion rather than an inaccessible volume, a moved checkout, incomplete
-  discovery or an interrupted transaction. No automatic pruning or supported
-  orphan-reconciliation operation was available in the baseline. Do not
-  instruct users to edit or delete receipts manually to bypass the conflict.
-
-The local repair covers the reproduced deleted-checkout case when the
-receipt still has another owner. It does not infer deletion from a missing
-locator, search across volumes for a moved checkout, rewrite locators,
-or remove payloads as part of retirement. A same-parent rename can be
-detected by filesystem identity; confirmation covers what the local checks
-cannot establish. The remaining checklist describes broader reconciliation.
-
-Desired behavior: read-only discovery identifies valid holders, relocated
-holders whose identity and receipt can be verified, potential orphans, and
-ambiguous conflicts. An explicit, previewable reconciliation operation
-allows verified relocation or user-authorized retirement of a confirmed
-orphan without affecting valid ownership. Only remove a user installation
-when its last holder is released, it is not explicitly installed, and its
-managed content and filesystem identity still validate. Preserve unrelated
-user instructions, receipts and pending recovery evidence.
-
-- [ ] Define discovery scope, locator recovery, missing/inaccessible/replaced
-  identity classification and evidence needed before a holder can be retired.
-  Require explicit authorization for retirement; incomplete discovery never
-  implies deletion. Distinguish an intact moved checkout from a fresh clone.
-- [ ] Report affected user packages, project holders, proposed changes and
-  remaining blockers; provide `-WhatIf` without writes and do not silently
-  weaken install, uninstall or Force semantics.
-- [ ] Reuse existing receipt validation, stable identities and durable
-  transaction/recovery infrastructure; revalidate before changes and preserve
-  unrelated valid installations. Avoid a new permanent global ownership
-  database.
-- [ ] Test deleted checkout, move/rename, same-path replacement, missing or
-  inaccessible volume, missing receipt, incomplete discovery, pending
-  transaction, multiple holders, explicit ownership, final-holder release,
-  modified managed content, rollback/interruption and idempotent retry.
-- [ ] Verify on the target Windows filesystem with isolated user/project
-  fixtures and the deterministic shared verification wrappers; document
-  supported repair workflows.
-
-Prioritize this recovery gap before a broad policy rollout. Its design and
-implementation should respect the existing stable-receipt and coordinated
-transaction roadmap; no stage has been marked complete or reordered by this
-discovery. The rollout observations are reported by the local Windows session;
-this documentation change did not modify any local user receipt or run tests.
-
 ### Revisit user-scoped receipt and transaction locations
 
 Project receipts live in the project's Git metadata, close to the files
@@ -1026,7 +988,7 @@ repository. Reconcile already installed packages in place and refresh a
 shared user installation once, preserving its valid holders and unmanaged
 content. Report complete coverage, preserved local edits, blocked or
 unreachable projects and no-op updates. Resolve the
-[orphaned-holder recovery gap](#reconcile-orphaned-user-dependency-registrations-discovered-2026-12-25)
+[automatic dependency reconciliation gap](#automatic-dependency-reconciliation-stages-57)
 before relying on broad rollout results.
 
 Our intended workflow is to install a configuration once, then synchronize it
