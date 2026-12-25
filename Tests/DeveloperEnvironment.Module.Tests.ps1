@@ -236,11 +236,14 @@ foreach (`$name in @(
             'Uninstall-DEConfiguration' = @{
                 ProjectPath = 'worktree root'
                 Configuration = 'Omit this parameter'
+                OrphanedProjectPath = 'former checkout root'
+                ConfirmDeletedProject = 'deleted and not relocated'
+                RecoverUserDependencyTransaction = 'recover the interrupted receipt replacement'
             }
         }
         $expectedHelpDetails = @{
             'Install-DEConfiguration' = @(
-                'dependency graph', 'destination', 'transaction', 'symbolic links', 'schema version 4'
+                'dependency graph', 'destination', 'transaction', 'symbolic links', 'v5 receipts', 'v4-only worktrees'
             )
             'Sync-DEConfiguration' = @(
                 'Project parameter set', 'Global parameter set', 'bidirectionally',

@@ -19,6 +19,10 @@ function Uninstall-DEConfiguration {
     Post-commit cleanup warnings identify recovery evidence. Use -WhatIf to
     preview; the command emits information messages, not structured pipeline output.
 
+    OrphanedProjectPath retires one legacy project registration from one named user configuration
+    without changing the user installation. Preview with WhatIf first. Only use ConfirmDeletedProject
+    after independently confirming permanent deletion (not a move, rename or unavailable checkout).
+
     .PARAMETER ProjectPath
     Existing directory in the target Git worktree. It may be a subdirectory; receipts and managed
     destinations are resolved relative to the worktree root.
@@ -27,6 +31,19 @@ function Uninstall-DEConfiguration {
     Optional configuration name from the project's valid installation receipts. Tab completion is
     receipt-backed. Omit this parameter to uninstall all configurations in the project in one
     transaction; shared resources remain while any receipt still owns them.
+
+    .PARAMETER OrphanedProjectPath
+    Absolute former checkout root recorded in a legacy user receipt. The checkout and its in-tree
+    Git receipt must be absent. Linked worktrees and removal of the final dependency-only holder
+    are not supported.
+
+    .PARAMETER ConfirmDeletedProject
+    Attests that you verified the checkout was deleted and not relocated, and authorizes retiring
+    the selected registration. Not required with WhatIf.
+
+    .PARAMETER RecoverUserDependencyTransaction
+    Transaction UUID from pending user transaction evidence. Preview with WhatIf, then use Confirm
+    to recover the interrupted receipt replacement before retrying retirement.
 
     .EXAMPLE
     Uninstall-DEConfiguration -ProjectPath '<project>' -Configuration Example -WhatIf
@@ -45,15 +62,63 @@ function Uninstall-DEConfiguration {
     .LINK
     https://github.com/Fraggis/DeveloperEnvironment/blob/main/Docs/InstallationAndReceipts.md
     #>
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium', DefaultParameterSetName = 'Uninstall')]
     [OutputType([void])]
     param(
-        [Parameter(Position = 0)][string]$ProjectPath,
-        [Parameter(Position = 1)][string]$Configuration
+        [Parameter(ParameterSetName = 'Uninstall', Position = 0)][string]$ProjectPath,
+        [Parameter(ParameterSetName = 'Uninstall', Position = 1)]
+        [Parameter(ParameterSetName = 'RetireHolder', Mandatory)][string]$Configuration,
+        [Parameter(ParameterSetName = 'RetireHolder', Mandatory)][string]$OrphanedProjectPath,
+        [Parameter(ParameterSetName = 'RetireHolder')][switch]$ConfirmDeletedProject,
+        [Parameter(ParameterSetName = 'RecoverUserDependency', Mandatory)][guid]$RecoverUserDependencyTransaction
     )
 
     $ErrorActionPreference = 'Stop'
+    if ($PSCmdlet.ParameterSetName -eq 'RecoverUserDependency') {
+        $recovery = @{
+            Id = $RecoverUserDependencyTransaction; LocalAppDataPath = $env:LOCALAPPDATA
+            UserProfilePath = $env:USERPROFILE
+        }
+        foreach ($parameter in 'WhatIf', 'Confirm') {
+            if ($PSBoundParameters.ContainsKey($parameter)) { $recovery[$parameter] = $PSBoundParameters[$parameter] }
+        }
+        Invoke-UserDependencyJournalRecovery @recovery
+        return
+    }
+    if ($PSCmdlet.ParameterSetName -eq 'RetireHolder') {
+        $selection = @{
+            Configuration = $Configuration; ProjectPath = $OrphanedProjectPath
+            LocalAppDataPath = $env:LOCALAPPDATA; UserProfilePath = $env:USERPROFILE
+        }
+        $plan = Get-OrphanedProjectHolderPlan @selection
+        if (-not $plan) {
+            Write-Information -MessageData "No registration for '$OrphanedProjectPath' in '$Configuration'." -InformationAction Continue
+            return
+        }
+        foreach ($root in $plan.ProjectRoots) { Assert-NoPendingProjectJournal -Root $root }
+        Write-Information -MessageData (
+            "Proposed: retire '$($plan.Holder.Configuration)' ($($plan.Holder.InstallationId)) at '$($plan.Holder.Root)' " +
+            "from '$($plan.Receipt.Path)'; retain $($plan.Remaining) other holder(s), " +
+            "explicit ownership: $($plan.Receipt.ExplicitInstall), and all installed files."
+        ) -InformationAction Continue
+        if (-not $WhatIfPreference -and -not $ConfirmDeletedProject) {
+            throw 'Preview with -WhatIf. Independently verify permanent deletion, then specify -ConfirmDeletedProject to authorize retirement.'
+        }
+        if (-not $PSCmdlet.ShouldProcess($plan.Receipt.Path, "Retire the deleted checkout registration at '$($plan.Holder.Root)'")) { return }
+
+        $current = Get-OrphanedProjectHolderPlan @selection
+        if (-not $current -or $current.Holder.Key -cne $plan.Holder.Key -or
+            $current.Operation.Original.Identity -cne $plan.Operation.Original.Identity -or
+            $current.Operation.Original.Hash -cne $plan.Operation.Original.Hash) {
+            throw 'The selected registration or receipt changed after preview; retry retirement.'
+        }
+        foreach ($root in $current.ProjectRoots) { Assert-NoPendingProjectJournal -Root $root }
+        $outcome = Invoke-OrphanedProjectHolderTransaction -Plan $current
+        Write-Information -MessageData "User dependency retirement: $outcome." -InformationAction Continue
+        return
+    }
     if (-not $PSBoundParameters.ContainsKey('ProjectPath') -or [string]::IsNullOrWhiteSpace($ProjectPath)) {
+        Assert-NoPendingUserConfigurationJournal -LocalAppDataPath $env:LOCALAPPDATA
         $receiptDirectory = Join-Path $env:LOCALAPPDATA 'DeveloperEnvironment\Receipts'
         if ($PSBoundParameters.ContainsKey('Configuration')) {
             $stable = @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $env:LOCALAPPDATA -StableOnly |

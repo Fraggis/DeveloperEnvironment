@@ -36,6 +36,44 @@ Install-DEConfiguration -ConfigurationRoot '<configuration-root>' -Configuration
 Uninstall-DEConfiguration -Configuration Codex
 ```
 
+## Retire a deleted project registration
+
+If a checkout was deleted outside DeveloperEnvironment, its legacy project
+registration can block an update to a shared user configuration. Preview
+retirement for one named user configuration and one exact former checkout path:
+
+```powershell
+Uninstall-DEConfiguration -Configuration Codex -OrphanedProjectPath '<absolute former checkout path>' -WhatIf
+```
+
+Verify independently that the checkout was permanently deleted, not moved,
+renamed, or temporarily unavailable. The command checks the recorded path and
+receipt, the original volume, and sibling directory identities; it does not
+search other locations for moved checkouts. If deletion is confirmed, run:
+
+```powershell
+Uninstall-DEConfiguration -Configuration Codex -OrphanedProjectPath '<absolute former checkout path>' -ConfirmDeletedProject -Confirm
+```
+
+This replaces only the user receipt. It leaves installed files, other holders,
+and explicit ownership intact. The operation refuses a still-present or
+recreated checkout, external Git metadata (including linked worktrees),
+unresolved transaction evidence, invalid managed content, and retirement of the
+last holder of a dependency-only installation. No receipt is edited manually.
+After retirement, use the normal install command to update the user package.
+
+Run retirement and recovery without another DeveloperEnvironment writer.
+If retirement is interrupted, normal receipt operations block on the user
+journal. Use the UUID from the reported journal filename to preview recovery,
+then repeat with `-Confirm` in place of `-WhatIf`:
+
+```powershell
+Uninstall-DEConfiguration -RecoverUserDependencyTransaction '<transaction UUID>' -WhatIf
+```
+
+Recovery restores an uncommitted receipt or finishes committed cleanup. If
+recovery rejects ambiguous evidence, preserve the journal and its artifacts.
+
 ## Managed sections
 
 A package can declare `managedSection` with distinct single-line `beginMarker` and `endMarker`

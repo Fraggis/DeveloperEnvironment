@@ -37,20 +37,43 @@ blocked by one stale holder. The old checkout and referenced receipt were
 reported absent; two other holders' paths and receipts were reported present.
 These are reported Windows-session observations, not a local rerun here.
 
-Next session: implement the smallest supported, explicitly authorized
-orphan-holder retirement operation using the existing ownership and
-transaction/recovery boundaries. Start with read-only diagnosis and isolated
-fixtures; require preview and confirmation, preserve remaining holders and
-unmanaged content, and refuse ambiguous/inaccessible/moved or pending
-transaction states. Do not repair the live receipt manually. Verify the
-operation through the deterministic verification wrapper, then preview and
-apply the specific repair on the affected machine with user authorization.
-Afterward update the shared user configuration once and reinstall the five
-existing consumers. Verify actual deployed bytes and receipts, not only
-success status. Broader global installation reconciliation and development
-tool provisioning remain separate follow-ups. This is a targeted blocker
-fix before returning to Stage 5, not a claim that Stage 5 or coordinated
-cross-scope recovery is already complete.
+**Local repair on `feature/user-scoped-configurations` (HEAD `d6f4f80`).**
+The working tree adds [explicit retirement and recovery](UserScopedConfigurations.md#retire-a-deleted-project-registration)
+to uninstall. It retires one legacy registration from one named user receipt,
+using the existing single-receipt journal and leaving the installed content
+and other owners intact. Retirement requires independent confirmation of
+deletion; linked worktrees and final dependency-only ownership remain out of
+scope. The local changes include the user-scope implementation, uninstall
+entry point, isolated user-scope tests, packaged help assertions and
+documentation.
+
+The deterministic focused run passed 22 tests with no failures or skips
+on PowerShell 7.7.1 and Pester 6.2.0. It covers authorization, preservation
+of other ownership and bytes, ambiguous and pending states, rollback and
+committed journal recovery. The initial focused run failed two fault-mock
+tests; the corrected run supersedes it. The dependency, uninstall,
+transaction journal and packaging batch discovered 95 tests: 90 passed,
+4 symbolic-link cases were skipped because Windows required administrator
+privileges, and one packaging assertion expected obsolete install-help
+wording. After updating the help assertions, the packaging suite passed
+all 13 cases on its own; its counts replace the packaging portion of the
+batch. No full repository suite ran.
+
+The static wrapper parsed and analyzed the edited PowerShell files on
+PowerShell 7.7.1 with PSScriptAnalyzer 1.25.0, with no parse or analyzer
+errors. The user-scope module retained two existing ShouldProcess warnings;
+the user-scope test reported one existing automatic-variable warning and
+five unused-variable findings for values passed between Pester lifecycle
+blocks. The packaging test had no findings. The independent Reviewer
+accepted the corrected implementation and test evidence.
+
+No live receipt has changed. Next, preview and apply the specific repair
+on the affected machine with user
+authorization. Then update the shared user configuration once and reinstall
+the five existing consumers. Verify actual deployed bytes and receipts, not
+only success status. Do not edit the live receipt manually. Broader global
+synchronization and tool provisioning remain separate; this is not Stage 5
+or coordinated cross-scope recovery.
 
 **Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
 and kept v2 execution disabled. The sync follow-ups (`921ece6`, `deaf2a7`)
@@ -852,7 +875,7 @@ user instruction and five consuming-project reinstall previews were blocked.
 No receipts were edited; two independently eligible destination-only file
 updates succeeded and were verified byte-for-byte.
 
-Current behavior, confirmed by reading
+Baseline behavior before the targeted local repair, confirmed by reading
 [`ConfigurationUserScope.psm1`](../Modules/ConfigurationUserScope.psm1)
 and the [user-scope ownership rules](UserScopedConfigurations.md):
 
@@ -869,8 +892,15 @@ and the [user-scope ownership rules](UserScopedConfigurations.md):
 - Fail-closed validation is correct: a missing locator alone cannot prove
   deletion rather than an inaccessible volume, a moved checkout, incomplete
   discovery or an interrupted transaction. No automatic pruning or supported
-  orphan-reconciliation operation has been established. Do not instruct
-  users to edit or delete receipts manually to bypass the conflict.
+  orphan-reconciliation operation was available in the baseline. Do not
+  instruct users to edit or delete receipts manually to bypass the conflict.
+
+The local repair covers the reproduced deleted-checkout case when the
+receipt still has another owner. It does not infer deletion from a missing
+locator, search across volumes for a moved checkout, rewrite locators,
+or remove payloads as part of retirement. A same-parent rename can be
+detected by filesystem identity; confirmation covers what the local checks
+cannot establish. The remaining checklist describes broader reconciliation.
 
 Desired behavior: read-only discovery identifies valid holders, relocated
 holders whose identity and receipt can be verified, potential orphans, and

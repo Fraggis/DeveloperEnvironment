@@ -4,6 +4,53 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..\Scripts\InstallerSafety.ps1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationReceipt.psm1')
 Import-Module (Join-Path $PSScriptRoot 'ConfigurationManifest.psm1')
+. (Join-Path $PSScriptRoot '..\Scripts\ConfigurationTransactionJournal.ps1')
+
+function Get-PendingUserConfigurationJournal {
+    param([string]$LocalAppDataPath)
+
+    if (-not (Get-ExistingItem $LocalAppDataPath)) { return }
+    $LocalAppDataPath = [IO.Path]::GetFullPath($LocalAppDataPath)
+    $store = Join-Path $LocalAppDataPath 'DeveloperEnvironment\Transactions'
+    if (-not (Get-ExistingItem $store)) { return }
+    Assert-SafeDestinationParent -RepositoryRoot ([IO.Path]::GetPathRoot($store)) -Path (Join-Path $store 'probe')
+    Get-ChildItem -LiteralPath $store -Force -ErrorAction Stop
+}
+
+function Assert-NoPendingUserConfigurationJournal {
+    param([string]$LocalAppDataPath)
+
+    $pending = @(Get-PendingUserConfigurationJournal -LocalAppDataPath $LocalAppDataPath)
+    if ($pending.Count) {
+        throw "Pending user transaction evidence at '$($pending[0].FullName)'. Preserve it and review recovery with Uninstall-DEConfiguration -RecoverUserDependencyTransaction <transaction-id> -WhatIf."
+    }
+}
+
+function Invoke-UserDependencyJournalRecovery {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([guid]$Id, [string]$LocalAppDataPath, [string]$UserProfilePath)
+
+    $key = $Id.ToString('N')
+    $pending = @(Get-PendingUserConfigurationJournal -LocalAppDataPath $LocalAppDataPath)
+    if (-not $pending.Count) {
+        Write-Information -MessageData 'No pending user transaction.' -InformationAction Continue
+        return
+    }
+    if ($pending.Count -ne 1 -or $pending[0].Name -cne "$key.jsonl") {
+        throw 'Unexpected user transaction evidence. Preserve it for inspection.'
+    }
+    $location = Get-ConfigurationJournalLocation -Scope User -Root $UserProfilePath -LocalAppDataPath $LocalAppDataPath
+    $journal = Read-ConfigurationJournal -Location $location -Id $key
+    if (-not $journal -or $journal.ContainsKey('Shared') -or $journal.Operations.Count -ne 1 -or
+        $journal.Operations[0].Plan.Kind -cne 'Receipt' -or -not $journal.Operations[0].Plan.Original -or
+        $journal.Operations[0].Plan.RelativePath -cnotmatch '^[0-9a-f]{64}\.json$') {
+        throw 'Expected a single legacy user receipt replacement journal. Preserve the evidence for inspection.'
+    }
+    if ($PSCmdlet.ShouldProcess($journal.Path, "Recover pending user receipt replacement ($($journal.Phase))")) {
+        $outcome = Repair-ConfigurationJournal -Scope User -Root $UserProfilePath -LocalAppDataPath $LocalAppDataPath -Id $key
+        Write-Information -MessageData "User dependency transaction recovery: $outcome." -InformationAction Continue
+    }
+}
 
 function Get-UserConfigurationReceiptPath {
     [CmdletBinding()]
@@ -143,6 +190,7 @@ function Get-UserConfigurationReceiptCatalog {
     param([Parameter(Mandatory)][string]$LocalAppDataPath, [string]$UserProfilePath = $env:USERPROFILE,
         [switch]$StableOnly)
 
+    Assert-NoPendingUserConfigurationJournal -LocalAppDataPath $LocalAppDataPath
     if ($null -eq (Get-ExistingItem $LocalAppDataPath)) { return }
     $probe = Get-UserConfigurationReceiptPath $LocalAppDataPath '__catalog_probe__'
     Assert-SafeDestinationParent -RepositoryRoot $LocalAppDataPath -Path $probe
@@ -292,7 +340,7 @@ function Assert-UserScopeSnapshot {
 function Assert-UserConfigurationReceiptState {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Receipt, [string[]]$IgnoreDependentInstallation = @(),
-        [string]$UserProfilePath = $env:USERPROFILE, [switch]$ForDiscovery)
+        [string]$UserProfilePath = $env:USERPROFILE, [switch]$ForDiscovery, [switch]$ValidateHolderPaths)
 
     if ($Receipt.SchemaVersion -ne 1) { throw "Receipt execution is not supported for user receipt v2: $($Receipt.Path)" }
     $currentUserRoot = [IO.Path]::GetFullPath($UserProfilePath)
@@ -316,7 +364,9 @@ function Assert-UserConfigurationReceiptState {
         if (-not (Test-PathIsWithinDirectory -ParentPath $currentUserRoot -ChildPath $file.destination)) {
             throw "User receipt conflict: destination escapes the user profile: $($file.destination)"
         }
-        if ($ForDiscovery) { Assert-SafeDestinationParent -RepositoryRoot $currentUserRoot -Path $file.destination }
+        if ($ForDiscovery -or $ValidateHolderPaths) {
+            Assert-SafeDestinationParent -RepositoryRoot $currentUserRoot -Path $file.destination
+        }
         if (-not (Test-Path -LiteralPath $file.destination -PathType Leaf)) {
             throw "User receipt conflict: managed destination is missing: $($file.destination)"
         }
@@ -353,7 +403,7 @@ function Assert-UserConfigurationReceiptState {
             if ((Get-ReceiptObjectIdentity -Path $projectRoot) -cne $parts[1]) {
                 throw "User receipt conflict: dependent project identity changed: $projectRoot"
             }
-            if ($ForDiscovery -and (
+            if (($ForDiscovery -or $ValidateHolderPaths) -and (
                 $projectReceiptPath -ine (Get-ConfigurationReceiptPath $projectRoot $configuration) -or
                 [IO.Path]::GetFileNameWithoutExtension($projectReceiptPath) -cne $parts[3])) {
                 throw "User receipt conflict: unexpected legacy project holder address '$projectReceiptPath'."
@@ -372,7 +422,7 @@ function Assert-UserConfigurationReceiptState {
                 $userReceiptPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[3]))
             }
             catch { throw "User receipt conflict: malformed user dependency relationship '$key'." }
-            if ($ForDiscovery -and $userReceiptPath -ine (Join-Path (Split-Path -Parent $Receipt.Path) (
+            if (($ForDiscovery -or $ValidateHolderPaths) -and $userReceiptPath -ine (Join-Path (Split-Path -Parent $Receipt.Path) (
                 Get-ReceiptFileName -Configuration $configuration))) {
                 throw "User receipt conflict: unexpected legacy user holder address '$userReceiptPath'."
             }
@@ -389,6 +439,93 @@ function Assert-UserConfigurationReceiptState {
         }
         else { throw "User receipt conflict: unknown dependency relationship '$key'." }
     }
+}
+
+function Get-OrphanedProjectHolderPlan {
+    param([string]$Configuration, [string]$ProjectPath, [string]$LocalAppDataPath, [string]$UserProfilePath)
+
+    if (-not [IO.Path]::IsPathFullyQualified($ProjectPath)) { throw 'Specify an absolute former checkout path.' }
+    $root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($ProjectPath))
+    $location = Get-ConfigurationJournalLocation -Scope User -Root $UserProfilePath -LocalAppDataPath $LocalAppDataPath
+    $catalog = @(Get-UserConfigurationReceiptCatalog -LocalAppDataPath $LocalAppDataPath -UserProfilePath $UserProfilePath)
+    $selected = @($catalog | Where-Object Configuration -ieq $Configuration)
+    if ($selected.Count -ne 1 -or $selected[0].SchemaVersion -ne 1) {
+        throw "Expected one legacy user receipt for '$Configuration'."
+    }
+    $receipt = $selected[0]
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $holders = @(foreach ($dependent in $receipt.Dependents) {
+        $parts = $dependent.Key.Split('|')
+        if ($parts[0] -ine 'project') { continue }
+        if ($parts[0] -cne 'project' -or $parts.Count -ne 7) { throw 'Malformed project holder key.' }
+        [pscustomobject]@{
+            Key = $dependent.Key; Identity = $parts[1]; InstallationId = $parts[2]; NameHash = $parts[3]
+            Root = $utf8.GetString([Convert]::FromBase64String($parts[4]))
+            Configuration = $utf8.GetString([Convert]::FromBase64String($parts[5]))
+            ReceiptPath = $utf8.GetString([Convert]::FromBase64String($parts[6]))
+        }
+    })
+    $matchesAtPath = @($holders | Where-Object Root -ieq $root)
+    if (-not $matchesAtPath.Count) {
+        Assert-UserConfigurationReceiptState -Receipt $receipt -UserProfilePath $UserProfilePath -ValidateHolderPaths
+        return
+    }
+    if ($matchesAtPath.Count -ne 1) { throw "More than one holder matches '$root'." }
+    $holder = $matchesAtPath[0]
+    $leaf = Get-ReceiptFileName -Configuration $holder.Configuration
+    $expectedReceipt = Join-Path $root ".git\developer-environment\receipts\$leaf"
+    if ($holder.ReceiptPath -ine $expectedReceipt -or "$($holder.NameHash).json" -cne $leaf -or
+        $holder.Identity -cnotmatch '^[0-9a-f]{40}$' -or
+        [guid]::ParseExact($holder.InstallationId, 'D') -eq [guid]::Empty) {
+        throw 'Invalid holder or Git metadata outside the former checkout; cannot retire this registration.'
+    }
+    $parent = [IO.Path]::GetDirectoryName($root)
+    if (-not $parent -or -not (Test-JournalVolume -Path $root)) {
+        throw 'Retirement requires a former checkout on an accessible local NTFS volume.'
+    }
+    $relative = [IO.Path]::GetRelativePath([IO.Path]::GetPathRoot($root), $root)
+    $null = ConvertTo-ReceiptRelativePath -Value $relative -Location 'Former checkout path'
+    $parentIdentity = Get-JournalDirectoryIdentity -Path $parent
+    if ($parentIdentity.Substring(0, 8) -cne $holder.Identity.Substring(0, 8) -or
+        (Get-ExistingItem $root) -or (Get-ExistingItem $holder.ReceiptPath)) {
+        throw "Former checkout or receipt still exists, or the recorded volume does not match: $root"
+    }
+    foreach ($sibling in Get-ChildItem -LiteralPath $parent -Directory -Force -ErrorAction Stop) {
+        if ($sibling.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $identity = Get-ReceiptObjectIdentity -Path $sibling.FullName
+        if ($identity.Substring(0, 24) -ceq $holder.Identity.Substring(0, 24)) {
+            throw "Former checkout may have moved to '$($sibling.FullName)'; retirement refused."
+        }
+    }
+    $remaining = @($receipt.Dependents | Where-Object Key -cne $holder.Key)
+    if (-not $remaining.Count -and -not $receipt.ExplicitInstall) {
+        throw 'Cannot retire the final holder of a dependency-only user configuration.'
+    }
+    Assert-LegacyDependencyExecution -LocalAppDataPath $LocalAppDataPath -DependentInstallation $holder.Key `
+        -UserProfilePath $UserProfilePath
+    Assert-UserConfigurationReceiptState -Receipt $receipt -UserProfilePath $UserProfilePath `
+        -IgnoreDependentInstallation $holder.Key -ValidateHolderPaths
+    $data = $utf8.GetString($receipt.OriginalBytes) | ConvertFrom-Json -AsHashtable -DateKind String
+    $data.dependents = $remaining
+    $data.updatedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+    @{
+        Holder = $holder; Receipt = $receipt; Remaining = $remaining.Count
+        ProjectRoots = @($holders | Where-Object Key -cne $holder.Key | Select-Object -ExpandProperty Root -Unique)
+        Location = $location
+        Operation = @{
+            Kind = 'Receipt'; RelativePath = [IO.Path]::GetFileName($receipt.Path)
+            Original = @{ Identity = $receipt.ObjectIdentity; Hash = Get-JournalHash -Bytes $receipt.OriginalBytes }
+            Bytes = $utf8.GetBytes(($data | ConvertTo-Json -Depth 100))
+        }
+    }
+}
+
+function Invoke-OrphanedProjectHolderTransaction {
+    param($Plan)
+
+    $location = $Plan.Location
+    Assert-NoPendingUserConfigurationJournal -LocalAppDataPath $location.Anchor
+    Invoke-ConfigurationJournal -Scope User -Root $location.Root -LocalAppDataPath $location.Anchor -Operations @($Plan.Operation)
 }
 
 function Get-LegacyUserManagedSectionRecord {
@@ -577,6 +714,7 @@ function Invoke-UserConfigurationInstall {
     if (-not $PSCmdlet.ShouldProcess($Manifest.Name, 'Install user-scoped configuration')) { return }
     $root = $plan.Root
     $local = $plan.Local
+    Assert-NoPendingUserConfigurationJournal -LocalAppDataPath $local
     $rootOrigin = $plan.RootOrigin
     $snapshots = $plan.Snapshots
     $operations = $plan.Operations
@@ -882,4 +1020,6 @@ Export-ModuleMember -Function Get-UserConfigurationReceiptPath, Read-UserConfigu
     Assert-UserConfigurationReceiptState, Invoke-UserConfigurationInstall, Get-UserConfigurationInstallPlan,
     Remove-UserConfigurationDependency, Remove-UserConfigurationInstallation,
     Get-ProjectDependencyOwnerKey, Test-UserConfigurationDependencyRegistration, Uninstall-UserConfiguration,
-    Get-UserConfigurationReceiptCatalog, Find-UserConfigurationInstallation, Assert-LegacyDependencyExecution
+    Get-UserConfigurationReceiptCatalog, Find-UserConfigurationInstallation, Assert-LegacyDependencyExecution,
+    Assert-NoPendingUserConfigurationJournal, Get-OrphanedProjectHolderPlan, Invoke-OrphanedProjectHolderTransaction,
+    Invoke-UserDependencyJournalRecovery

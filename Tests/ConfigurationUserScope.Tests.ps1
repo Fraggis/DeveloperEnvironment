@@ -96,6 +96,170 @@ Describe 'User-scoped configuration receipts and managed sections' {
         }
     }
 
+    Context 'Retiring a deleted project registration' {
+        BeforeEach {
+            Import-Module (Join-Path $PSScriptRoot '..\DeveloperEnvironment.psd1') -Force
+            $savedProfile = $env:USERPROFILE
+            $savedLocal = $env:LOCALAPPDATA
+            $env:USERPROFILE = $profile
+            $env:LOCALAPPDATA = $local
+            $former = Join-Path $case 'former'
+            $survivor = Join-Path $case 'survivor'
+            $app = Join-Path $configurationRoot 'App'
+            $null = New-Item -ItemType Directory -Path $former, $survivor, $app, (Split-Path -Parent $destination)
+            [IO.File]::WriteAllText($destination, "unmanaged user content`n")
+            [IO.File]::WriteAllText((Join-Path $app 'app.txt'), 'project content')
+            [IO.File]::WriteAllText((Join-Path $app 'manifest.json'),
+                '{"name":"App","description":"Fixture","dependencies":[{"package":"Codex"}],"files":[{"source":"app.txt","destination":"app.txt"}]}')
+            foreach ($repo in $former, $survivor) {
+                & git -C $repo init --quiet
+                if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+            }
+            $install = @{ ConfigurationRoot = $configurationRoot; Configuration = 'App'; Confirm = $false }
+            Install-DEConfiguration @install -ProjectPath $former
+            $retire = @{ Configuration = 'Codex'; OrphanedProjectPath = $former; Confirm = $false }
+            $receiptPath = Get-UserConfigurationReceiptPath $local Codex
+            $store = Join-Path $local 'DeveloperEnvironment\Transactions'
+        }
+
+        AfterEach {
+            $env:USERPROFILE = $savedProfile
+            $env:LOCALAPPDATA = $savedLocal
+        }
+
+        It 'previews without writes, then retires only the deleted holder and unblocks reinstall' {
+            $formerKey = (Read-UserConfigurationReceipt $receiptPath).Dependents[0].Key
+            Install-DEConfiguration @install -ProjectPath $survivor
+            $survivorKey = ((Read-UserConfigurationReceipt $receiptPath).Dependents | Where-Object Key -cne $formerKey).Key
+            $payloadBefore = [IO.File]::ReadAllBytes($destination)
+            $before = [IO.File]::ReadAllBytes($receiptPath)
+            Remove-Item -LiteralPath $former -Recurse -Force
+            { Install-DEConfiguration @install -ProjectPath $survivor -WhatIf } | Should -Throw
+            (Uninstall-DEConfiguration @retire -WhatIf 6>&1) -join "`n" | Should -Match 'retain 1 other holder'
+            { Uninstall-DEConfiguration @retire } | Should -Throw '*-ConfirmDeletedProject*'
+            $store | Should -Not -Exist
+            [IO.File]::ReadAllBytes($receiptPath) | Should -Be $before
+
+            Uninstall-DEConfiguration @retire -ConfirmDeletedProject
+            $receipt = Read-UserConfigurationReceipt $receiptPath
+            $receipt.Dependents.Count | Should -Be 1
+            $receipt.Dependents[0].Key | Should -BeExactly $survivorKey
+            $receipt.ExplicitInstall | Should -BeFalse
+            [IO.File]::ReadAllBytes($destination) | Should -Be $payloadBefore
+            $repaired = [IO.File]::ReadAllBytes($receiptPath)
+            Uninstall-DEConfiguration @retire -ConfirmDeletedProject
+            [IO.File]::ReadAllBytes($receiptPath) | Should -Be $repaired
+            Install-DEConfiguration @install -ProjectPath $survivor
+        }
+
+        It 'refuses a present checkout even when its receipt is absent, a rename, and a same-path replacement' {
+            $projectReceipt = Get-ConfigurationReceiptPath -ProjectRoot $former -Configuration App
+            Remove-Item -LiteralPath $projectReceipt
+            { Uninstall-DEConfiguration @retire -WhatIf } | Should -Throw '*checkout or receipt still exists*'
+            Rename-Item -LiteralPath $former -NewName 'renamed'
+            { Uninstall-DEConfiguration @retire -WhatIf } | Should -Throw '*may have moved*'
+            $null = New-Item -ItemType Directory -Path $former
+            { Uninstall-DEConfiguration @retire -WhatIf } | Should -Throw '*checkout or receipt still exists*'
+            $store | Should -Not -Exist
+        }
+
+        It 'refuses retirement of the final dependency-only holder' {
+            Remove-Item -LiteralPath $former -Recurse -Force
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*final holder*'
+            $store | Should -Not -Exist
+        }
+
+        It 'preserves an explicit installation but refuses modified managed content' {
+            Install-DEConfiguration -ConfigurationRoot $configurationRoot -Configuration Codex -Confirm:$false
+            Remove-Item -LiteralPath $former -Recurse -Force
+            $original = [IO.File]::ReadAllBytes($destination)
+            [IO.File]::WriteAllText($destination, 'modified')
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*managed section*'
+            [IO.File]::WriteAllBytes($destination, $original)
+            Uninstall-DEConfiguration @retire -ConfirmDeletedProject
+            $receipt = Read-UserConfigurationReceipt $receiptPath
+            $receipt.ExplicitInstall | Should -BeTrue
+            $receipt.Dependents.Count | Should -Be 0
+            [IO.File]::ReadAllBytes($destination) | Should -Be $original
+        }
+
+        It 'blocks on unresolved user or surviving project transactions' {
+            Install-DEConfiguration @install -ProjectPath $survivor
+            Remove-Item -LiteralPath $former -Recurse -Force
+            $pending = Join-Path $survivor '.git\developer-environment\transactions'
+            $null = New-Item -ItemType Directory -Path $pending
+            [IO.File]::WriteAllText((Join-Path $pending 'unexpected'), 'preserve')
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*Unexpected transaction evidence*'
+            $null = New-Item -ItemType Directory -Path $store
+            [IO.File]::WriteAllText((Join-Path $store 'unexpected'), 'preserve')
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*Pending user transaction evidence*'
+            [IO.File]::ReadAllText((Join-Path $store 'unexpected')) | Should -BeExactly 'preserve'
+        }
+
+        It 'refuses a stable receipt referencing the same project installation' {
+            Install-DEConfiguration -ConfigurationRoot $configurationRoot -Configuration Codex -Confirm:$false
+            $projectReceipt = Read-ConfigurationReceipt -Path (Get-ConfigurationReceiptPath -ProjectRoot $former -Configuration App)
+            $origin = Get-ConfigurationRootOrigin -ConfigurationRoot $configurationRoot
+            $stable = @{
+                schemaVersion = 2; scope = 'user'; configuration = 'Stable'; packageId = 'example.stable'
+                installationId = [guid]::NewGuid().ToString('D'); configurationRoot = $origin
+                destinationRoot = Get-ConfigurationRootOrigin -ConfigurationRoot $profile
+                updatedUtc = [DateTimeOffset]::UtcNow.ToString('O'); explicitInstall = $true
+                files = @(); directories = @(); dependencies = @()
+                dependents = @(@{
+                    scope = 'project'; destinationRootIdentity = Get-ReceiptObjectIdentity -Path $former
+                    installationId = $projectReceipt.InstallationId
+                })
+            }
+            $stablePath = Get-UserConfigurationReceiptPath -LocalAppData $local -PackageId $stable.packageId `
+                -ConfigurationRootIdentity $origin.identity
+            [IO.File]::WriteAllText($stablePath, ($stable | ConvertTo-Json -Depth 10))
+            Remove-Item -LiteralPath $former -Recurse -Force
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*Dependency execution is not supported for user receipt v2*'
+            $store | Should -Not -Exist
+        }
+
+        It 'refuses an ambiguous case-variant registration' {
+            $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable
+            $receipt.dependents += @{ Key = $receipt.dependents[0].Key -creplace '^project\|', 'PROJECT|' }
+            [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 10))
+            Remove-Item -LiteralPath $former -Recurse -Force
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*Malformed project holder key*'
+            $store | Should -Not -Exist
+        }
+
+        It 'rolls back a failed receipt publication with the original identity' {
+            Install-DEConfiguration @install -ProjectPath $survivor
+            Remove-Item -LiteralPath $former -Recurse -Force
+            $before = Read-UserConfigurationReceipt $receiptPath
+            Mock -ModuleName ConfigurationUserScope Invoke-JournalCheckpoint {
+                if ($Phase -eq 'DuringReceiptReplacement') { throw 'injected replacement failure' }
+            }
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*injected replacement failure*'
+            [IO.File]::ReadAllBytes($receiptPath) | Should -Be $before.OriginalBytes
+            (Get-ReceiptObjectIdentity -Path $receiptPath) | Should -BeExactly $before.ObjectIdentity
+            @(Get-ChildItem -LiteralPath $store -Force).Count | Should -Be 0
+        }
+
+        It 'blocks normal mutations after a commit interruption until approved recovery' {
+            Install-DEConfiguration @install -ProjectPath $survivor
+            Remove-Item -LiteralPath $former -Recurse -Force
+            Mock -ModuleName ConfigurationUserScope Invoke-JournalCheckpoint {
+                if ($Phase -eq 'AfterCommitDecision') { throw 'injected commit interruption' }
+            }
+            { Uninstall-DEConfiguration @retire -ConfirmDeletedProject } | Should -Throw '*injected commit interruption*'
+            $journal = Get-ChildItem -LiteralPath $store -File
+            $recover = @{ RecoverUserDependencyTransaction = [guid]$journal.BaseName; Confirm = $false }
+            { Install-DEConfiguration @install -ProjectPath $survivor } | Should -Throw '*Pending user transaction evidence*'
+            Uninstall-DEConfiguration @recover -WhatIf
+            $journal.FullName | Should -Exist
+            Uninstall-DEConfiguration @recover
+            $journal.FullName | Should -Not -Exist
+            (Read-UserConfigurationReceipt $receiptPath).Dependents.Count | Should -Be 1
+            Uninstall-DEConfiguration @retire -ConfirmDeletedProject
+        }
+    }
+
     It 'updates owned whole files and adds only destinations that do not already exist' {
         $manifestPath = Join-Path $package 'manifest.json'
         $manifestData.Remove('managedSection')

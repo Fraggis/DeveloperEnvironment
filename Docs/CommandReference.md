@@ -92,6 +92,9 @@ Uninstall-DEConfiguration -ProjectPath '<project>' -Configuration Example -WhatI
 Uninstall-DEConfiguration -ProjectPath '<project>' -WhatIf
 ```
 
+For the separate receipt-only repair and interrupted-transaction recovery
+parameter sets, see [Retire a deleted project registration](UserScopedConfigurations.md#retire-a-deleted-project-registration).
+
 ## Requirements and behavior
 
 Configuration operations require Windows, PowerShell 7.7.1 or later, Git, and reliable filesystem object identities. Project paths may point to worktree subdirectories; destinations remain rooted at the worktree root. Configuration roots and search paths must exist.
