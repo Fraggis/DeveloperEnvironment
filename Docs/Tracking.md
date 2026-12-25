@@ -15,7 +15,8 @@ That's why a project package can depend on the user-scoped Codex package. The pr
 **Where we are now** — User-scoped packages work with legacy receipts. Stage 4
 connects project managed-section installation, update and removal to the
 durable journal. DeveloperEnvironment is intended to pause after Stage 4C
-while AgentAudit takes priority.
+while AgentAudit takes priority. When DeveloperEnvironment resumes, Stage 4D
+(managed repository configurations) precedes Stage 5.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -368,13 +369,117 @@ baseline is committed. Incremental credit monitoring comes first, followed by
 timestamp-based consumption reporting. Shared verification adoption is useful
 but does not gate either task or replace the longer-term normalized audit
 engine roadmap. This work is separate from Stage 4C; DeveloperEnvironment
-resumes at Stage 5.
+resumes at [Stage 4D — managed repository configurations](#publish-shared-configurations-to-repositories),
+ahead of Stage 5.
 
 For the longer-term AgentAudit handoff, centralize reusable agent workflow
 definitions and adapters in DeveloperEnvironment.Configurations and configure
 AgentAudit through existing installation capabilities. Establish deterministic
 session auditing and model attribution, then measure usage and delegation
 efficiency before resuming DeveloperEnvironment.
+
+### Publish shared configurations to repositories
+
+**Stage 4D — Managed repository configurations (high priority).** This is
+the next DeveloperEnvironment implementation milestone, before Stage 5. The
+existing installer rejects Git-tracked destinations even with `-Force`, so
+centrally maintained agent workflows cannot yet be adopted or refreshed as
+shared repository policy. DeveloperEnvironment's own tracked Tester and
+Reviewer workflow is the first practical acceptance case. This is separate
+from AgentAudit's immediate usage-monitoring work.
+
+Imagine maintaining several open-source projects that all use the same coding
+and testing instructions. We want every contributor, including those using
+different coding agents, to benefit from the same guidance. Maintaining a
+separate editable copy of those instructions in every project would make
+small improvements unnecessarily repetitive and eventually lead to drift.
+
+DeveloperEnvironment already helps us install personal configurations into
+projects. These files are locally managed and can be excluded from Git, which
+is useful when contributing to a third-party project. For a project whose
+maintainers want to adopt the same instructions as shared project policy, we
+need an explicitly opted-in publication mode: prepare selected portable files
+as ordinary Git-tracked project content. Reuse manifest mapping, content and
+ownership validation, existing managed-section planning and durable project
+transactions where applicable rather than introducing a parallel installer.
+
+Personal development settings reflect an individual's workflow; repository-wide
+policies define shared behaviour. For example, a `.gitattributes` rule can change
+how Git normalizes line endings or treats files in diffs and merges. Installing
+it as a personal preference could change how Git handles files in the checkout
+and, if committed, affect every contributor.
+
+Repository-wide policy management must require explicit opt-in for each target
+project, including projects the user owns. Repository ownership, write access
+and ownership of a fork do not establish authorization. Personal configuration
+packages must not deploy these policies implicitly through dependencies. In
+third-party repositories without explicit authorization, leave existing policy
+files untouched and do not create missing ones.
+
+The shared configuration collection should remain the canonical source of
+reusable policy definitions. We would edit a shared definition there, then
+deliberately propagate the reviewed version to each opted-in project.
+Contributors receive self-contained files through the product repository and
+do not need access to the original configuration collection.
+
+However, portable guidance and personal configuration can coexist in a package.
+General coding principles and testing instructions may be suitable for public
+distribution, while private tracking discovery, machine-specific paths and
+personal development context must remain local. One possible design is an
+explicit per-file publication designation in the manifest, with files excluded
+from publication by default. We have not agreed on the manifest syntax or
+public command interface yet.
+
+Publication needs different ownership rules from installation:
+
+- Normal installation must continue protecting existing Git-tracked files.
+- For an explicitly managed policy, merge safely with existing content:
+  preserve unrelated rules and surface conflicts for review rather than
+  overwriting them. Prepare the resulting file for intentional inclusion in
+  Git, whether it is new or already tracked, without treating it as an
+  ordinary installed file.
+- If a contributor has edited a previously published file, detect the divergence
+  and preserve the change until it is reconciled with the authoritative source.
+- Define how a locally installed file becomes a published file, including its
+  existing receipt claim and Git exclusion. Uninstalling personal configuration
+  must never remove a published project file.
+- Review the content for public suitability before publication. Do not copy
+  personal instructions, private repository references or machine-specific
+  details into public repositories. A publication designation alone does not
+  establish that content is safe to disclose.
+- Publication must not implicitly stage, commit or push changes. Show a concise
+  preview and normal Git diff for intentional review. Do not add Git exclusions
+  for published files, and remove only installer-owned exclusions when a
+  personal installation is explicitly converted.
+
+For now, we can copy selected portable instruction files from their canonical
+source into a project, inspect the diff and commit them explicitly. Before
+doing so, check for existing installation ownership. Stage 4D should deliver project-local, one-way publication and refresh from
+the canonical source, with existing tracked destinations supported only under
+explicit authorization and validated baselines. Do not silently adopt or
+overwrite divergent, staged or unstaged local content. Uninstalling or
+releasing a publication claim must leave the published project content in
+place; any intentional removal is a separately reviewed project change.
+Global reconciliation and mixed-catalog synchronization remain Stage 7.
+
+- [ ] Define how to opt files and target projects into publication while keeping
+  personal installation available.
+- [ ] Decide how published copies record their source baseline and how direct
+  project edits are detected and reconciled, without exposing private source
+  locations or requiring contributors to access the collection.
+- [ ] Define safe transitions between locally installed and published files,
+  including receipts, exclusions, updates and removal.
+- [ ] Verify explicit adoption and refresh of an existing tracked destination,
+  creation of a new publishable file, refusal without opt-in, conflict detection,
+  preservation of unrelated managed-section content, and no Git exclusion or
+  implicit staging for published files. Verify non-mutating previews and
+  transaction rollback/recovery; ordinary personal installs must continue to
+  protect tracked files.
+- [ ] Use DeveloperEnvironment's tracked agent workflow as the first practical
+  acceptance case; verify portable sources remain canonical and all public
+  copies are self-contained. Prototype a second independent opted-in project
+  and verify that one source change can refresh both without altering unrelated
+  project files or leaking private content.
 
 ### Reuse deterministic verification across projects (design)
 
@@ -1096,83 +1201,6 @@ The simplest option to explore is a one-way refresh from the collection to the u
 - [ ] Compare an explicit user-package update with including user packages in global sync. Explain when each would run and how often a shared package would be processed.
 - [ ] Define what happens when the managed section has local edits or one of its sources is unavailable.
 - [ ] If we support collecting edits, demonstrate that each change goes back to the correct source and that personal or machine-specific text cannot leak into portable guidance.
-
-### Publish shared configurations to repositories
-
-Imagine maintaining several open-source projects that all use the same coding
-and testing instructions. We want every contributor, including those using
-different coding agents, to benefit from the same guidance. Maintaining a
-separate editable copy of those instructions in every project would make
-small improvements unnecessarily repetitive and eventually lead to drift.
-
-DeveloperEnvironment already helps us install personal configurations into
-projects. These files are locally managed and can be excluded from Git, which
-is useful when contributing to a third-party project. For a project whose
-maintainers want to adopt the same instructions as shared project policy, we
-need a different workflow: publish selected portable files as ordinary
-Git-tracked project content.
-
-Personal development settings reflect an individual's workflow; repository-wide
-policies define shared behaviour. For example, a `.gitattributes` rule can change
-how Git normalizes line endings or treats files in diffs and merges. Installing
-it as a personal preference could change how Git handles files in the checkout
-and, if committed, affect every contributor.
-
-Repository-wide policy management must require explicit opt-in for each target
-project, including projects the user owns. Repository ownership, write access
-and ownership of a fork do not establish authorization. Personal configuration
-packages must not deploy these policies implicitly through dependencies. In
-third-party repositories without explicit authorization, leave existing policy
-files untouched and do not create missing ones.
-
-The shared configuration collection should remain the canonical source of
-reusable policy definitions. We would edit a shared definition there, then
-deliberately propagate the reviewed version to each opted-in project.
-Contributors receive self-contained files through the product repository and
-do not need access to the original configuration collection.
-
-However, portable guidance and personal configuration can coexist in a package.
-General coding principles and testing instructions may be suitable for public
-distribution, while private tracking discovery, machine-specific paths and
-personal development context must remain local. One possible design is an
-explicit per-file publication designation in the manifest, with files excluded
-from publication by default. We have not agreed on the manifest syntax or
-public command interface yet.
-
-Publication needs different ownership rules from installation:
-
-- Normal installation must continue protecting existing Git-tracked files.
-- For an explicitly managed policy, merge safely with existing content:
-  preserve unrelated rules and surface conflicts for review rather than
-  overwriting them. Prepare the resulting file for intentional inclusion in
-  Git, whether it is new or already tracked, without treating it as an
-  ordinary installed file.
-- If a contributor has edited a previously published file, detect the divergence
-  and preserve the change until it is reconciled with the authoritative source.
-- Define how a locally installed file becomes a published file, including its
-  existing receipt claim and Git exclusion. Uninstalling personal configuration
-  must never remove a published project file.
-- Review the content for public suitability before publication. Do not copy
-  personal instructions, private repository references or machine-specific
-  details into public repositories. A publication designation alone does not
-  establish that content is safe to disclose.
-- Publication must not implicitly commit or push changes.
-
-For now, we can copy selected portable instruction files from their canonical
-source into a project, inspect the diff and commit them explicitly. Before
-doing so, check for existing installation ownership. Automated publication is
-a future improvement, independent of the current managed-section feature.
-
-- [ ] Define how to opt files and target projects into publication while keeping
-  personal installation available.
-- [ ] Decide how published copies record their source baseline and how direct
-  project edits are detected and reconciled, without exposing private source
-  locations or requiring contributors to access the collection.
-- [ ] Define safe transitions between locally installed and published files,
-  including receipts, exclusions, updates and removal.
-- [ ] Prototype publication to two independent projects and verify that one
-  source change can update both, while preserving unrelated project files and
-  blocking conflicting edits or private content.
 
 ### Synchronize a configuration collection with its Git remote
 
