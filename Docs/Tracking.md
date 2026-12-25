@@ -28,6 +28,30 @@ If you're picking up the work, start with the [current checkpoint](#current-chec
   project install/update recovery. The related configuration collection was
   not modified.
 
+**Immediate maintenance blocker (2026-12-25): orphaned user dependency
+registration.** A real configuration rollout reproduced the failure described
+in [orphaned-holder reconciliation](#reconcile-orphaned-user-dependency-registrations-discovered-2026-12-25).
+Destination-only sync successfully updated two files, but the shared user
+configuration update and all five affected project reinstall previews were
+blocked by one stale holder. The old checkout and referenced receipt were
+reported absent; two other holders' paths and receipts were reported present.
+These are reported Windows-session observations, not a local rerun here.
+
+Next session: implement the smallest supported, explicitly authorized
+orphan-holder retirement operation using the existing ownership and
+transaction/recovery boundaries. Start with read-only diagnosis and isolated
+fixtures; require preview and confirmation, preserve remaining holders and
+unmanaged content, and refuse ambiguous/inaccessible/moved or pending
+transaction states. Do not repair the live receipt manually. Verify the
+operation through the deterministic verification wrapper, then preview and
+apply the specific repair on the affected machine with user authorization.
+Afterward update the shared user configuration once and reinstall the five
+existing consumers. Verify actual deployed bytes and receipts, not only
+success status. Broader global installation reconciliation and development
+tool provisioning remain separate follow-ups. This is a targeted blocker
+fix before returning to Stage 5, not a claim that Stage 5 or coordinated
+cross-scope recovery is already complete.
+
 **Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
 and kept v2 execution disabled. The sync follow-ups (`921ece6`, `deaf2a7`)
 keep global sync project-only, separate preserved edits from conflicts,
@@ -317,7 +341,7 @@ Windows symbolic-link privileges; no tests failed in the retained runs.
 The static launcher checked the changed PowerShell files without errors or
 warnings, and Git whitespace validation passed. No full repository suite ran.
 
-**Next priority: AgentAudit.** Its usage diagnostic and credit-estimation
+**Previous priority: AgentAudit (resume after the immediate configuration blocker).** Its usage diagnostic and credit-estimation
 baseline is committed. Incremental credit monitoring comes first, followed by
 timestamp-based consumption reporting. Shared verification adoption is useful
 but does not gate either task or replace the longer-term normalized audit
@@ -352,9 +376,14 @@ the consuming project root separately from the module location and keep
 temporary work outside the project. Reuse the isolated launcher fixtures and
 accepted evidence below; this design update did not rerun checks.
 
-The next utility-specific action is to extract the launchers and exercise
-their isolated fixtures against a normally installed module before migrating
-either consumer. [Release verification](../Build/Test-Release.ps1) remains
+The shared ProjectVerification repository now provides the extracted Pester
+module and a cross-language launcher for Node native tests and Python
+unittest. Static-analysis extraction and automatic provisioning remain
+separate follow-ups. A reported Windows rollout found the Pester module
+installed, but DeveloperEnvironment itself was not discoverable on
+PSModulePath; a checkout import provided DeveloperEnvironment 1.0.0 under
+PowerShell 7.7.1. Investigate normal module discovery/provisioning separately
+rather than changing the supported import path opportunistically. [Release verification](../Build/Test-Release.ps1) remains
 repository-specific: it selects the full suite, gates analyzer errors only,
 and stages and checks the product package. Agent role routing and sandbox
 approvals remain separate from executable verification.
@@ -816,8 +845,12 @@ can remove its project receipt without releasing its user-package holder.
 Recloning at the same or a different path does not restore the old filesystem
 identity or installation UUID. Renaming or moving an intact checkout can
 also leave a stale recorded locator. The triggering scenario was a checkout
-replacement; whether that particular checkout had a user dependency holder
-has not been verified.
+replacement. A subsequent Windows rollout confirmed a stale registered
+holder for a deleted checkout: both the recorded checkout and receipt were
+absent; two other registered holder paths and receipts existed. The managed
+user instruction and five consuming-project reinstall previews were blocked.
+No receipts were edited; two independently eligible destination-only file
+updates succeeded and were verified byte-for-byte.
 
 Current behavior, confirmed by reading
 [`ConfigurationUserScope.psm1`](../Modules/ConfigurationUserScope.psm1)
@@ -870,8 +903,8 @@ user instructions, receipts and pending recovery evidence.
 Prioritize this recovery gap before a broad policy rollout. Its design and
 implementation should respect the existing stable-receipt and coordinated
 transaction roadmap; no stage has been marked complete or reordered by this
-discovery. No local user receipt was inspected or modified, and no new tests
-were executed for this documentation change.
+discovery. The rollout observations are reported by the local Windows session;
+this documentation change did not modify any local user receipt or run tests.
 
 ### Revisit user-scoped receipt and transaction locations
 
