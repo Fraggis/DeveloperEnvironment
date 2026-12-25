@@ -334,8 +334,8 @@ efficiency before resuming DeveloperEnvironment.
 
 Extract the focused [Pester launcher](../Build/Invoke-PesterVerification.ps1)
 and [static launcher](../Build/Invoke-PowerShellStaticVerification.ps1) into
-an independently maintained PowerShell module, provisionally named
-`PowerShellVerification`. DeveloperEnvironment and AgentAudit are intended
+the independently maintained ProjectVerification repository (the Pester
+module retains its name, `PowerShellVerification`). DeveloperEnvironment and AgentAudit are intended
 consumers. Install the module once per user using normal PowerShell module
 installation and discovery. It is a development dependency, not a product
 runtime dependency, and invoking it must not require DeveloperEnvironment.
