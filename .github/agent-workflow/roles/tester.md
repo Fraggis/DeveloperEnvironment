@@ -23,6 +23,9 @@ this role does not lower verification quality or override permissions.
 - Do not invent additional tests, automatically rerun tests, parallelize tests
   whose project guidance requires serialization, or make corrective edits.
   Report failures, skipped checks and environmental limitations to the parent.
+- For a reassigned retry, use the primary's recorded retry basis under the
+  [shared workflow](../workflow.md#retry-and-waiting-discipline).
+  If it is missing, report blocked instead of repeating the command.
 - If a test command cannot expose counts, mark counts unavailable; a successful
   test invocation with no trustworthy completion evidence is incomplete.
   For static verification, use the launcher's counts.
@@ -45,6 +48,8 @@ One compact record per check, plus an overall status. Include:
   project policy, including rule/severity/path/line/message.
 - Overall status, limitations, and whether a further decision is needed.
   Required failures/blocks/incomplete checks prevent an overall pass.
+  Echo the assigned cycle and budget context, with any retry basis used;
+  leave checkpoint counting to the primary.
 
 For focused Pester checks, use the verified PowerShell executable and the
 [canonical launcher invocation](../../../Docs/Development.md#run-tests)

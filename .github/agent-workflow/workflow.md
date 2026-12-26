@@ -74,9 +74,76 @@ workflow supplements those instructions; it does not lower verification quality.
    context when available; do not resend unrelated history, reread unaffected
    files, re-review unchanged behavior or repeat valid verification.
 6. The Reviewer returns an acceptable, changes required or blocked outcome.
-   The primary tracks attempts per unresolved issue: allow at most two
-   automatic correction attempts, then escalate if it remains unresolved.
    Do not treat unavailable review or required evidence as acceptance.
+
+## Checkpoint budgets and stop conditions
+
+The primary keeps a single ledger for the approved checkpoint, starting at
+zero. Check the ledger before assigning any correction, rerun or re-review:
+
+- **Two automatic corrections per unresolved issue.** Charge one attempt to
+  each issue deliberately addressed by a focused correction round, when that
+  round begins. Multiple edits or checks in the round are not extra attempts.
+  The second attempt may receive the verification and review needed to
+  assess it, subject to the checkpoint limits below. If evidence shows the
+  issue still unresolved after that attempt, stop; do not start a third.
+- **Three unsuccessful verification cycles per checkpoint.** Count the
+  initial verification and focused reruns alike. A cycle is one planned set
+  of required checks for a snapshot, including its prerequisites. Charge
+  once when the cycle ends without trustworthy passing evidence for all its
+  required checks (failed, blocked or incomplete), not once per command,
+  failure, diagnostic, or log retrieval. A newly assigned rerun is a new
+  cycle; finishing the currently running set is not.
+- **Two unsuccessful re-reviews per checkpoint.** The initial independent
+  review is required but does not count against this limit. Charge one for
+  each completed follow-up review of a correction or newly supplied evidence
+  that returns changes required or blocked, regardless of finding count.
+  Acceptable reviews and passing verification cycles do not consume their
+  respective failure budgets or refund earlier failures.
+
+New defects start at zero only in their own per-issue ledger. Failures that
+reveal them still count against the same checkpoint limits. Recurrences of
+the same unresolved defect retain its count; renaming or splitting findings,
+artificially splitting the checkpoint, or changing specialist threads does
+not reset any count. A genuinely separate, user-approved checkpoint has its
+own ledger.
+
+Stop automatic correction, verification reruns and re-review as soon as the
+third unsuccessful verification cycle, second unsuccessful re-review, or
+second unsuccessful correction for any unresolved issue is established. Keep
+the work and evidence intact. Send the user a structured handover with the
+checkpoint and snapshot, unmet requirements and open findings, all ledger
+counts and limits reached, observed failures or blockers and evidence
+references, attempted corrections, and the smallest proposed recovery.
+Request guidance before resuming; there is no automatic recovery role or
+fallback. Exhaustion is not acceptance and never waives a required gate.
+
+## Retry and waiting discipline
+
+- Diagnose a failing command before repeating it. The primary authorizes a
+  specific retry only when new evidence supports another attempt, a relevant
+  prerequisite or input changed, or a documented transient failure has
+  cleared or has a documented retry procedure. Record the reason and prior
+  outcome. Repeating an unchanged failure without such a basis is not a
+  correction. Never retry a denied approval or weaken permissions. Different
+  required checks and valid focused reruns are not duplicates merely because
+  they use the same wrapper.
+- Use the longest appropriate supported blocking wait for the active
+  specialist. Do not duplicate its work or edit the frozen inputs while
+  waiting. A timeout is not a failure, a completed cycle or a reason to
+  respawn. If timeouts repeat, reassess worker status, pending approvals and
+  the assignment before waiting again; do not loop through short polls.
+  Continue necessary tool completion polling and normal approval procedures.
+- Include the current ledger and relevant retry basis in specialist
+  assignments and focused follow-ups. Specialists report evidence against
+  that assignment; the primary updates the ledger and decides whether any
+  further attempt is allowed.
+
+For new Codex Tester and Reviewer agents, select the project-local named role
+via `agent_type`, explicitly set `fork_turns: "none"`, and leave model and effort
+overrides unset. Give each a concise, self-contained assignment with the
+applicable role contract, snapshot, scope, evidence and budget context. Do not
+substitute a generic agent or a client that cannot express these spawn settings.
 
 ## User checkpoints
 

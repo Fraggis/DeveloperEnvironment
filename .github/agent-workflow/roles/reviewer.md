@@ -36,4 +36,7 @@ findings, say so; do not manufacture findings.
 
 For any needed check, name the affected inputs and expected evidence and
 explain what it would resolve. On re-review, identify which findings are
-resolved or remain open. Return the concise report to the primary and finish.
+resolved or remain open, and separate newly discovered findings from existing
+ones. Echo the assigned review and budget context; the primary owns the ledger
+under the [shared workflow](../workflow.md#checkpoint-budgets-and-stop-conditions).
+Return the concise report to the primary and finish.

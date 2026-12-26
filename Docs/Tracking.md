@@ -14,9 +14,9 @@ That's why a project package can depend on the user-scoped Codex package. The pr
 
 **Where we are now** — User-scoped packages work with legacy receipts. Stage 4
 connects project managed-section installation, update and removal to the
-durable journal. DeveloperEnvironment is intended to pause after Stage 4C
-while AgentAudit takes priority. When DeveloperEnvironment resumes, Stage 4D
-(managed repository configurations) precedes Stage 5.
+durable journal. Stage 4D (managed repository configurations) is the
+immediate next implementation task, ahead of the recovery Implementer role
+and Stage 5. Stage 4D has not started.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -374,9 +374,7 @@ ahead of Stage 5.
 
 For the longer-term AgentAudit handoff, centralize reusable agent workflow
 definitions and adapters in DeveloperEnvironment.Configurations and configure
-AgentAudit through existing installation capabilities. Establish deterministic
-session auditing and model attribution, then measure usage and delegation
-efficiency before resuming DeveloperEnvironment.
+AgentAudit through existing installation capabilities. Deterministic auditing and delegation-efficiency measurement remain separate follow-ups; neither blocks Stage 4D.
 
 ### Publish shared configurations to repositories
 
@@ -656,8 +654,13 @@ GPT-6.2 Sol with medium reasoning; the shared role is client-independent.
 The Reviewer reports confirmed defects separately from unverified concerns
 and optional improvements. After corrections, rerun only affected checks and
 re-review only affected behavior. Reuse valid evidence and review context.
-Allow at most two automatic correction attempts per unresolved issue, then
-escalate. Routine corrections stay within approved scope; the user handles
+The final manual Git refresh before Stage 4D added checkpoint-wide limits
+of three unsuccessful verification cycles and two unsuccessful re-reviews,
+retaining two automatic corrections per unresolved issue. Exhaustion stops
+automatic work and requires a structured handover and user guidance.
+Retry and waiting discipline and explicit clean-context spawns are in the
+tracked workflow. The role definitions, project launchers and review gates
+are unchanged. Existing verification evidence was reused; no suite was run. Routine corrections stay within approved scope; the user handles
 material scope, compatibility, permission and milestone decisions.
 
 **Acceptance passed.** The earlier session rejected the role as unknown.
