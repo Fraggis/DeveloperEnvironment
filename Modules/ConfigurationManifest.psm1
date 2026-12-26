@@ -331,6 +331,7 @@ function Get-ManifestGlobFile {
                 Destination = $destination
                 InstallMode = if ($isLink) { 'SymbolicLink' } else { 'Copy' }
                 Strategy = 'copy'
+                Publishable = $false
                 Format = $null
                 BeginMarker = $null
                 EndMarker = $null
@@ -513,8 +514,8 @@ function Read-ConfigurationPackage {
         foreach ($entry in $properties['files'].EnumerateArray()) {
             $fileLocation = "${location}.files[$index]"
             $allowedFileProperties = if ($schemaVersion -eq 2) {
-                @('source', 'destination', 'strategy', 'installMode', 'excludeFromGit', 'format', 'markers')
-            } else { @('source', 'destination', 'installMode', 'excludeFromGit') }
+                @('source', 'destination', 'strategy', 'installMode', 'excludeFromGit', 'format', 'markers', 'publishable')
+            } else { @('source', 'destination', 'installMode', 'excludeFromGit', 'publishable') }
             $fields = Get-ManifestObject $entry $allowedFileProperties $fileLocation
             $source = ConvertTo-ManifestPath (Get-ManifestString $fields 'source' $fileLocation) "$fileLocation.source"
             $destination = ConvertTo-ManifestPath (Get-ManifestString $fields 'destination' $fileLocation) "$fileLocation.destination"
@@ -523,6 +524,16 @@ function Read-ConfigurationPackage {
                 $mode = Get-ManifestString $fields 'installMode' $fileLocation
                 if ($mode -cne 'Copy' -and $mode -cne 'SymbolicLink') {
                     throw "${fileLocation}.installMode: must be exactly Copy or SymbolicLink."
+                }
+            }
+            $publishable = $false
+            if ($fields.ContainsKey('publishable')) {
+                if ($fields['publishable'].ValueKind -notin @('True', 'False')) {
+                    throw "${fileLocation}.publishable: must be a Boolean."
+                }
+                $publishable = $fields['publishable'].GetBoolean()
+                if ($publishable -and ($scope -ne 'project' -or $mode -ne 'Copy')) {
+                    throw "${fileLocation}.publishable: only project copies and managed sections can be published."
                 }
             }
             $strategy = 'copy'
@@ -586,6 +597,7 @@ function Read-ConfigurationPackage {
                     Destination    = $destination
                     InstallMode    = $mode
                     Strategy       = $strategy
+                    Publishable    = $publishable
                     Format         = if ($null -ne $merge) { $merge.Format } else { $null }
                     BeginMarker    = if ($null -ne $merge) { $merge.BeginMarker } else { $null }
                     EndMarker      = if ($null -ne $merge) { $merge.EndMarker } else { $null }
@@ -801,6 +813,7 @@ function Get-ConfigurationManifest {
                 Destination = $file.Destination
                 InstallMode = $file.InstallMode
                 Strategy = $file.Strategy
+                Publishable = $file.Publishable
                 Format = $file.Format
                 BeginMarker = $file.BeginMarker
                 EndMarker = $file.EndMarker

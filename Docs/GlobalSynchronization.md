@@ -8,7 +8,13 @@ Sync-DEConfiguration `
     -Direction ToSource -WhatIf -PassThru
 ```
 
-The operation requires version 4 receipts. Configuration-root identity, not package name, determines participation. A blocking conflict prevents all mutations, regardless of `-WhatIf`. There is no `-Force`. Its global-only parameters cannot be combined with the project parameter set of `Sync-DEConfiguration`.
+The operation requires personal installations with version 4 receipts.
+Discovery of a published installation blocks global sync to prevent
+collection of repository edits. Use [single-project publication refresh](PerProjectSynchronization.md#published-repository-files)
+instead. Configuration-root identity, not package name, determines participation.
+A blocking conflict prevents all mutations, regardless of `-WhatIf`. There is no
+`-Force`. Global-only parameters cannot be combined with the project parameter
+set of `Sync-DEConfiguration`.
 
 ## Discovery
 

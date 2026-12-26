@@ -31,12 +31,17 @@ Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot`, t
 | `ConfigurationRoot` | String | Required, position 1 | Existing directory containing configuration packages. |
 | `Configuration` | String | Required, position 2 | Unique package name declared by a manifest; supports contextual completion. |
 | `Force` | Switch | False | Allows safe adoption/replacement of unowned regular files only; never overrides ownership or reparse-point checks. |
+| `Publish` | String[] | Empty | Authorizes the named worktree-relative paths for publication in this worktree. Each path must have an explicit manifest mapping with `"publishable": true`. |
 
 Install validates the dependency graph and complete destination plan before changes. Project
 installs use v4 for legacy manifests and v5 for supported project-only v2 manifests.
 V2 installation requires the [durable project transaction](TransactionJournal.md#invoking-recovery-and-filesystem-compatibility).
 User installations use separate user receipts.
 If the selected manifest declares `scope: "user"`, `ProjectPath` is not used.
+Publication can adopt an identical, clean tracked file without rewriting it, or
+convert a matching personal installation while releasing only exclusions no
+other installation needs. Neither eligibility, a dependency nor `-Force`
+authorizes publication. See [publication](InstallationAndReceipts.md#publish-selected-files-as-repository-content).
 
 ## Sync-DEConfiguration
 
@@ -49,8 +54,12 @@ This command has mutually exclusive `Project` and `Global` parameter sets.
 | `ProjectPath` | String | Required | 0 |
 | `ConfigurationRoot` | String | Resolved from receipt | 1 |
 | `Configuration` | String | Required | 2 |
+| `Direction` | String | Omit for personal sync; published files accept `ToDestinations` | Named |
 
-Project scope preserves the existing bidirectional, receipt-owned synchronization and conflict behavior. It has no direction or force option.
+Personal sync remains bidirectional. For a published installation, project
+sync refreshes only published files from the authoritative collection; it
+never collects repository edits. Omit `Direction` or specify
+`ToDestinations`. See [per-project synchronization](PerProjectSynchronization.md).
 
 ### Global scope
 
@@ -63,6 +72,8 @@ Project scope preserves the existing bidirectional, receipt-owned synchronizatio
 | `PassThru` | Switch | False | Named |
 
 `Direction` accepts `ToSource`, `ToDestinations`, or `All`. Global scope discovers worktrees and coordinates source, destination, and receipt changes in one transaction. With `-PassThru`, it returns a structured result containing discovery, proposals, conflicts, notes, failures, and planned/executed counts.
+Discovery of a published installation blocks global synchronization. Use
+per-project refresh instead.
 
 Project-only parameters cannot be combined with global-only parameters. Supplying `ProjectPath` selects project scope; supplying `ProjectSearchPath` selects global scope. Common `-WhatIf` and `-Confirm` options apply to either scope. Use `-Verbose` for individual already-current files and discovery details.
 
@@ -82,6 +93,7 @@ Sync-DEConfiguration '<projects-root>' '<configuration-root>' -Direction All -Wh
 | `Configuration` | String | Optional; omitted means all installations in selected scope | 1 |
 
 Uninstall uses validated receipt ownership. Shared resources remain while another receipt claims them; an omitted configuration removes every installation in one transaction. Configuration name completion is based on valid project receipts.
+Published files remain in the worktree; uninstall releases only their management.
 
 Without `ProjectPath`, uninstall operates on user-scoped receipts. Explicit installations remain while
 dependent installations hold them; removing the final dependent may release a dependency-only user
@@ -101,8 +113,9 @@ Configuration operations require Windows, PowerShell 7.7.1 or later, Git, and re
 
 Project receipts use schema version 4 or 5; user installations write their separate schema version 1.
 Manifest and receipt versioning are independent. Project uninstall supports mixed v4/v5 catalogs;
-any selected v5 receipt requires durable execution. Synchronization still requires a v4-only
-worktree catalog. Installation,
+any selected v5 receipt or publication requires durable execution. Personal sync
+uses v4 receipts; single-project publication refresh supports both v4 and v5
+project receipts. Global sync is limited to personal v4 installations. Installation,
 project synchronization, and uninstall report operations without structured pipeline output. Global
 synchronization returns structured output only with `-PassThru`. See the detailed installation,
 synchronization, receipt, and [user-scope](UserScopedConfigurations.md) guides linked above.

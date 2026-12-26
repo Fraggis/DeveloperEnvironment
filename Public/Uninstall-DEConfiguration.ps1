@@ -199,7 +199,12 @@ function Uninstall-DEConfiguration {
         )
         return
     }
-    $durable = @($selectedReceipts | Where-Object SchemaVersion -eq 5).Count -gt 0
+    $publishedDestinations = @(foreach ($receipt in $selectedReceipts) {
+        foreach ($entry in $receipt.Files) {
+            if ($entry.Published) { $entry.Destination }
+        }
+    })
+    $durable = $publishedDestinations.Count -gt 0 -or @($selectedReceipts | Where-Object SchemaVersion -eq 5).Count -gt 0
     $ownerKeys = @(foreach ($receipt in $selectedReceipts) {
         Get-ProjectDependencyOwnerKey -ProjectRoot $root -Configuration $receipt.Configuration `
             -InstallationId $receipt.InstallationId
@@ -230,6 +235,7 @@ function Uninstall-DEConfiguration {
     $filesToRemove = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($receipt in $selectedReceipts) {
         foreach ($entry in $receipt.Files) {
+            if ($entry.Published) { continue }
             $remainingOwner = $false
             foreach ($otherReceipt in $remainingReceipts) {
                 if (@($otherReceipt.Files | Where-Object {
@@ -246,7 +252,7 @@ function Uninstall-DEConfiguration {
     $receiptIdentities = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($receipt in $selectedReceipts) {
         $receiptIdentities[$receipt.Path] = Get-ReceiptObjectIdentity $receipt.Path
-        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing -SkipPublishedFiles
     }
     $sections = @{}
     $filesPresent = @{}
@@ -296,6 +302,9 @@ function Uninstall-DEConfiguration {
     )
     Write-Information -MessageData 'Files (proposed):' -InformationAction Continue
     Write-ConfigurationFileTree -Files $fileRows -ForceInformation
+    if ($publishedDestinations.Count) {
+        Write-Information -MessageData "Preserve published files: $($publishedDestinations -join ', ')" -InformationAction Continue
+    }
     $directoriesToConsider = @($selectedReceipts | ForEach-Object { $_.Directories } |
         Sort-Object { $_.Destination.Length } -Descending)
     $directoryRows = @(

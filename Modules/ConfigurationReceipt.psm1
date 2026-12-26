@@ -379,10 +379,10 @@ function Read-ConfigurationReceipt {
             foreach ($entry in $root['files'].EnumerateArray()) {
                 $location = "files[$index]"
                 $names = @('destination', 'type', 'state', 'identity', 'provenance')
-                $optionalFile = @()
+                $optionalFile = @('published')
                 if ($stable) {
                     $names += @('strategy', 'createdByInstaller')
-                    $optionalFile = @('merge')
+                    $optionalFile += 'merge'
                 }
                 $fields = Get-ReceiptPropertyMap $entry $names $location $optionalFile
                 $destination = ConvertTo-ReceiptRelativePath (Get-ReceiptString $fields 'destination' $location) "$location.destination"
@@ -399,6 +399,10 @@ function Read-ConfigurationReceipt {
                     }
                 }
                 else { throw "$location.type: unsupported object type '$type'." }
+                $published = $fields.ContainsKey('published')
+                if ($published -and ($fields['published'].ValueKind -ne 'True' -or $type -cne 'Copy')) {
+                    throw "${location}.published: expected true on a regular copy."
+                }
                 $identity = Get-ReceiptString $fields 'identity' $location
                 if ($identity -cnotmatch '^[0-9a-f]{40}$') { throw "$location.identity: invalid object identity." }
                 if ($fields['provenance'].ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
@@ -447,7 +451,7 @@ function Read-ConfigurationReceipt {
                 $provenance = $parsedProvenance.ToArray()
                 $file = [pscustomobject]@{
                     Destination = $destination; Type = $type; State = $state; Identity = $identity
-                    Provenance = $provenance
+                    Provenance = $provenance; Published = $published
                 }
                 if ($stable) {
                     $strategy = Get-ReceiptString $fields 'strategy' $location
@@ -518,13 +522,14 @@ function Read-ConfigurationReceipt {
 function Assert-ConfigurationReceiptState {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Receipt, [Parameter(Mandatory)][string]$ProjectRoot,
-        [switch]$AllowMissing)
+        [switch]$AllowMissing, [switch]$SkipPublishedFiles)
 
     $root = [IO.Path]::GetFullPath($ProjectRoot)
     if ($Receipt.SchemaVersion -ne 4) {
         Assert-ReceiptRootMatch -Recorded $Receipt.DestinationRoot -Actual (Get-ConfigurationRootOrigin $root) -Label 'destination root'
     }
     foreach ($entry in $Receipt.Files) {
+        if ($SkipPublishedFiles -and $entry.Published) { continue }
         $relative = ConvertTo-ReceiptRelativePath $entry.Destination 'receipt destination'
         $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
         if (-not (Test-PathIsWithinDirectory -ParentPath $root -ChildPath $path)) {
@@ -582,7 +587,8 @@ function Assert-ConfigurationReceiptState {
 
 function Get-ConfigurationReceiptCatalog {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$ProjectRoot, [switch]$ForExecution, [string[]]$TransactionBackups = @())
+    param([Parameter(Mandatory)][string]$ProjectRoot, [switch]$ForExecution,
+        [switch]$AllowPublicationClaims, [string[]]$TransactionBackups = @())
 
     $probePath = Get-ConfigurationReceiptPath -ProjectRoot $ProjectRoot -Configuration '__catalog_probe__'
     $directory = Split-Path -Parent $probePath
@@ -602,11 +608,17 @@ function Get-ConfigurationReceiptCatalog {
             throw "Unexpected item in receipt directory '$directory': $($entry.Name). Inspect it manually before retrying."
         }
         $receipt = Read-ConfigurationReceipt -Path $entry.FullName
+        $hasPublication = $receipt.Files.Where({ $_.Published }, 'First').Count -gt 0
+        if ($ForExecution -and $hasPublication -and -not $AllowPublicationClaims) {
+            throw "Publication for '$($receipt.Configuration)' requires single-project synchronization."
+        }
         $expectedLeaf = if ($receipt.SchemaVersion -eq 4) {
             Get-ReceiptFileName -Configuration $receipt.Configuration
         }
         else {
-            if ($ForExecution) { throw "Receipt execution is not supported for project receipt v5: $($entry.FullName)" }
+            if ($ForExecution -and -not ($hasPublication -and $AllowPublicationClaims)) {
+                throw "Receipt execution is not supported for project receipt v5: $($entry.FullName)"
+            }
             Assert-ReceiptRootMatch -Recorded $receipt.DestinationRoot -Actual (Get-ConfigurationRootOrigin $ProjectRoot) -Label 'destination root'
             Get-ReceiptFileName -PackageId $receipt.PackageId -ConfigurationRootIdentity $receipt.ConfigurationRoot.Identity
         }
@@ -638,7 +650,8 @@ function Get-ConfigurationReceiptCatalog {
         if ($claims.Count -lt 2) { continue }
         $first = $claims[0]
         foreach ($claim in $claims | Select-Object -Skip 1) {
-            if (($first.Receipt.SchemaVersion -eq 5 -and $first.File.Strategy -ceq 'merge') -or
+            if ($first.File.Published -or $claim.File.Published -or
+                ($first.Receipt.SchemaVersion -eq 5 -and $first.File.Strategy -ceq 'merge') -or
                 ($claim.Receipt.SchemaVersion -eq 5 -and $claim.File.Strategy -ceq 'merge') -or
                 $first.File.Type -cne $claim.File.Type -or $first.File.State -cne $claim.File.State -or
                 $first.File.Identity -cne $claim.File.Identity -or
@@ -689,6 +702,9 @@ function ConvertTo-StableReceiptJson {
                     @{ provider = $provider.ProviderPackage; source = $provider.SourceRelativePath
                         dependencyChains = $provider.DependencyChains }
                 })
+            }
+            if ($Receipt.SchemaVersion -eq 5 -and $file.PSObject.Properties['Published'] -and $file.Published) {
+                $entry.published = $true
             }
             if ($file.Strategy -ceq 'merge') {
                 $entry.merge = @{
@@ -749,7 +765,7 @@ function Find-ConfigurationInstallation {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot, [Parameter(Mandatory)][string]$ConfigurationRoot,
         [Parameter(Mandatory)]$Manifest, [guid]$InstallationId = [guid]::Empty,
-        [AllowEmptyCollection()][object[]]$Catalog)
+        [AllowEmptyCollection()][object[]]$Catalog, [switch]$SkipPublishedFiles)
 
     if ($Manifest.Scope -cne 'project') { throw 'Discovery requires a project manifest.' }
     $origin = Get-ConfigurationRootOrigin $ConfigurationRoot
@@ -797,7 +813,7 @@ function Find-ConfigurationInstallation {
             }
         }
     }
-    Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $ProjectRoot
+    Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $ProjectRoot -SkipPublishedFiles:$SkipPublishedFiles
     return $receipt
 }
 

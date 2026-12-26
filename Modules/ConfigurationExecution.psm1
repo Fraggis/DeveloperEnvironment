@@ -292,7 +292,8 @@ function Get-StableProjectReceiptContent {
         }
     }
     foreach ($entry in $Plan.Entries) {
-        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and -not $entry.SharedClaims.Count) { continue }
+        if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and -not $entry.SharedClaims.Count -and
+            -not ($entry.PSObject.Properties['Published'] -and $entry.Published)) { continue }
         $previous = $files[$entry.RelativePath]
         $state = if ($entry.ManagedSection) { $entry.ManagedSection.ManagedHash }
             elseif ($entry.InstallMode -ceq 'Copy') { (Get-JournalHash -Bytes $entry.SourceBytes).ToLowerInvariant() }
@@ -306,6 +307,7 @@ function Get-StableProjectReceiptContent {
             Strategy = $entry.Strategy; CreatedByInstaller = $created
             Merge = if ($entry.ManagedSection) { $entry.ManagedSection.Merge }
             Provenance = $entry.Provenance
+            Published = $entry.PSObject.Properties['Published'] -and $entry.Published
         }
     }
     foreach ($release in $Plan.DependencyReleases) { $null = $files.Remove($release.Entry.Destination) }
@@ -346,6 +348,7 @@ function Get-TransactionReceiptContent {
                     }
                 })
             }
+            if ($entry.Published) { $files[$entry.Destination].published = $true }
         }
         foreach ($directory in $Plan.Receipt.Directories) {
             $directories[$directory.Destination] = [ordered]@{
@@ -375,6 +378,7 @@ function Get-TransactionReceiptContent {
                     }
                 })
             }
+            if ($entry.PSObject.Properties['Published'] -and $entry.Published) { $files[$entry.RelativePath].published = $true }
             continue
         }
         $state = if ($entry.InstallMode -eq 'Copy') {
@@ -392,6 +396,7 @@ function Get-TransactionReceiptContent {
                 }
             })
         }
+        if ($entry.PSObject.Properties['Published'] -and $entry.Published) { $files[$entry.RelativePath].published = $true }
     }
     foreach ($release in $Plan.DependencyReleases) {
         $null = $files.Remove($release.Entry.Destination)
@@ -454,6 +459,7 @@ function Get-SharedTransactionReceiptContent {
                 }
             })
         }
+        if ($entry.Published) { $files[$entry.Destination].published = $true }
     }
     foreach ($entry in $Update.Entries) {
         $copy = $files[$entry.RelativePath]
@@ -627,7 +633,7 @@ function Repair-ProjectInstallation {
 }
 
 function Invoke-DurableProjectInstallation {
-    param($Plan)
+    param($Plan, [switch]$PublicationRefresh)
 
     Assert-ConfigurationPlanContract $Plan
     Invoke-TransactionCheckpoint -Phase 'BeforeStart' -Path $Plan.ProjectRoot
@@ -645,7 +651,17 @@ function Invoke-DurableProjectInstallation {
         Assert-SafeDestinationParent -RepositoryRoot $Plan.ProjectRoot -Path $entry.DestinationPath
         Assert-TransactionSource -Plan $Plan -Entry $entry
         $section = $entry.ManagedSection
-        if ($stable) {
+        if ($entry.PSObject.Properties['Published'] -and $entry.Published) {
+            $index = Get-PublicationGitState -Root $Plan.ProjectRoot -RelativePath $entry.RelativePath `
+                -AllowWorktreeChanges:($entry.ReceiptOwned -and $null -ne $section)
+            if ($index -cne $entry.PublicationIndex) { throw "Git index changed after planning: $($entry.RelativePath)" }
+            $item = Get-ExistingItem $entry.DestinationPath
+            if (($item -and ($item.LinkType -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) -or
+                $(if ($item) { Get-ReceiptObjectIdentity -Path $entry.DestinationPath }) -cne $entry.PublicationIdentity) {
+                throw "Publication destination identity changed after planning: $($entry.RelativePath)"
+            }
+        }
+        elseif ($stable) {
             Assert-UntrackedPlanDestination -Root $Plan.ProjectRoot -RelativePath $entry.RelativePath
         }
         if ($entry.ReceiptOwned) {
@@ -762,7 +778,11 @@ function Invoke-DurableProjectInstallation {
             }
             foreach ($entry in $currentPlan.Entries) {
                 Assert-TransactionSource -Plan $currentPlan -Entry $entry
-                if ($stablePlan) {
+                if ($entry.PSObject.Properties['Published'] -and $entry.Published) {
+                    if ((Get-PublicationGitState -Root $currentPlan.ProjectRoot -RelativePath $entry.RelativePath -AllowWorktreeChanges) -cne
+                        $entry.PublicationIndex) { throw "Git index changed during publication: $($entry.RelativePath)" }
+                }
+                elseif ($stablePlan) {
                     Assert-UntrackedPlanDestination -Root $currentPlan.ProjectRoot -RelativePath $entry.RelativePath
                 }
                 if ($entry.InstallMode -eq 'Copy') {
@@ -770,6 +790,9 @@ function Invoke-DurableProjectInstallation {
                     Assert-TransactionFile -Path $entry.DestinationPath -Expected $expected
                     $expectedIdentity = if ($entry.Action -eq 'AdoptCopy') { $entry.AdoptionIdentity }
                         elseif ($entry.ManagedSection -and $entry.Action -eq 'Unchanged') { $entry.ManagedSection.OriginalIdentity }
+                        elseif ($entry.Action -eq 'Unchanged' -and $entry.PSObject.Properties['Published'] -and $entry.Published) {
+                            $entry.PublicationIdentity
+                        }
                     if ($expectedIdentity -and (Get-ReceiptObjectIdentity -Path $entry.DestinationPath) -cne $expectedIdentity) {
                         throw "Receipt conflict: installed object identity has changed: $($entry.DestinationPath)"
                     }
@@ -791,6 +814,14 @@ function Invoke-DurableProjectInstallation {
                 }
                 Assert-ConfigurationReceiptState -Receipt $written[0] -ProjectRoot $currentPlan.ProjectRoot
             }
+        }
+    }
+    if ($PublicationRefresh) {
+        $parameters.Description = 'Publication refresh'
+        $parameters.PublicationRefresh = @{
+            Configuration = $Plan.Configuration
+            SourceIdentity = $Plan.ConfigurationOrigin.Identity
+            PackageId = $Plan.PackageId
         }
     }
     Invoke-ProjectConfigurationJournal @parameters
@@ -1184,7 +1215,7 @@ function Invoke-DurableProjectUninstallation {
     }
     $operations = [Collections.Generic.List[object]]::new()
     foreach ($receipt in $Plan.Receipts) {
-        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -AllowMissing -SkipPublishedFiles
     }
     foreach ($entry in $Plan.Files.Values) {
         $relative = $entry.Destination

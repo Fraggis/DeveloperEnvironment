@@ -53,7 +53,7 @@ function Assert-UntrackedPlanDestination {
 }
 
 function Get-ProjectManagedSectionPlan {
-    param([string]$Destination, $File, [byte[]]$SourceBytes, $Previous)
+    param([string]$Destination, $File, [byte[]]$SourceBytes, $Previous, [switch]$AdoptPublication)
 
     $item = Get-ExistingItem $Destination
     $exists = $null -ne $item
@@ -76,8 +76,23 @@ function Get-ProjectManagedSectionPlan {
     $created = if ($Previous) { $Previous.CreatedByInstaller } else { -not $exists }
     $remove = $null -eq $File
     $markers = if ($remove) { $Previous.Merge } else { $File }
+    $adopting = $false
+    if ($AdoptPublication -and $exists -and -not $Previous) {
+        $parsed = Get-ReceiptManagedSection $original $markers.BeginMarker $markers.EndMarker
+        if ($parsed.Found) {
+            $adopting = $true
+            $Previous = @{
+                State = $parsed.BlockHash
+                Merge = @{ BeginMarker = $markers.BeginMarker; EndMarker = $markers.EndMarker
+                    SeparatorBefore = ''; SeparatorAfter = '' }
+            }
+        }
+    }
     $content = Get-ManagedSectionContent -Original $original -Payload $SourceBytes -BeginMarker $markers.BeginMarker `
         -EndMarker $markers.EndMarker -Previous $Previous -CreatedByInstaller $created -Path $Destination -Remove:$remove
+    if ($adopting -and -not (Test-BytesEqual $original $content.Bytes)) {
+        throw "Cannot adopt '$Destination': existing managed section differs from the authoritative source."
+    }
     $merge = if ($remove) { $Previous.Merge } else {
         [pscustomobject]@{
             Format = $markers.Format; DefaultsVersion = $markers.DefaultsVersion
@@ -93,6 +108,35 @@ function Get-ProjectManagedSectionPlan {
     }
 }
 
+function Get-PublicationGitState {
+    param([string]$Root, [string]$RelativePath, [switch]$AllowWorktreeChanges)
+
+    $gitPath = $RelativePath.Replace([IO.Path]::DirectorySeparatorChar, '/')
+    $pathspec = ":(top,literal,icase)$gitPath"
+    $ancestor = [IO.Path]::GetDirectoryName($RelativePath)
+    while ($ancestor) {
+        $ancestorPath = $ancestor.Replace([IO.Path]::DirectorySeparatorChar, '/')
+        $ancestorIndex = @(& git --no-optional-locks -c core.quotePath=false -C $Root ls-files --stage -- ":(top,literal,icase)$ancestorPath")
+        if ($LASTEXITCODE -ne 0 -or $ancestorIndex -match "^160000 [0-9a-f]+ [0-3]\t$([regex]::Escape($ancestorPath))$" -or
+            (Get-ExistingItem (Join-Path $Root "$ancestor/.git"))) {
+            throw "Cannot publish '$gitPath' across a Git repository boundary at '$ancestorPath'."
+        }
+        $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+    }
+    $index = @(& git --no-optional-locks -C $Root ls-files -v --stage -- $pathspec)
+    if ($LASTEXITCODE -ne 0 -or $index.Count -gt 1 -or
+        ($index.Count -eq 1 -and $index[0] -cnotmatch '^H 100(?:644|755) [0-9a-f]+ 0\t')) {
+        throw "Cannot publish '$gitPath': unsupported or conflicting Git index entry."
+    }
+    & git --no-optional-locks -C $Root diff --cached --quiet --no-ext-diff --no-textconv --ignore-submodules=none -- $pathspec
+    if ($LASTEXITCODE -ne 0) { throw "Cannot publish '$gitPath': Git reports staged changes or could not inspect the index." }
+    if (-not $AllowWorktreeChanges) {
+        & git --no-optional-locks -C $Root diff --quiet --no-ext-diff --no-textconv --ignore-submodules=none -- $pathspec
+        if ($LASTEXITCODE -ne 0) { throw "Cannot publish '$gitPath': Git reports unstaged changes or could not inspect the file." }
+    }
+    return ($index -join '')
+}
+
 function New-ConfigurationPlan {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory plan and reads current state; filesystem mutations and ShouldProcess belong to Install-DEConfiguration.')]
     [CmdletBinding()]
@@ -102,7 +146,9 @@ function New-ConfigurationPlan {
         [Parameter(Mandatory)][string]$Configuration,
         [switch]$Force,
         [switch]$PlanManagedSections,
-        [switch]$EnableProjectV2
+        [switch]$EnableProjectV2,
+        [string[]]$Publish = @(),
+        [switch]$RefreshPublication
     )
 
     $ErrorActionPreference = 'Stop'
@@ -131,8 +177,9 @@ function New-ConfigurationPlan {
         $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
             -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)
     }
-    $receipt = if ($PlanManagedSections -or $stableExecution) {
-        Find-ConfigurationInstallation -ProjectRoot $root -ConfigurationRoot $ConfigurationRoot -Manifest $manifest -Catalog $catalog
+    $receipt = if ($PlanManagedSections -or $stableExecution -or $Publish.Count -or $RefreshPublication) {
+        Find-ConfigurationInstallation -ProjectRoot $root -ConfigurationRoot $ConfigurationRoot `
+            -Manifest $manifest -Catalog $catalog -SkipPublishedFiles
     }
     else {
         $namedReceipts = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
@@ -144,10 +191,31 @@ function New-ConfigurationPlan {
             $namedReceipts[0]
         }
     }
-    if ($null -ne $receipt -and -not ($PlanManagedSections -or $stableExecution)) {
-        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root
+    $publishedFiles = @()
+    if ($receipt) { $publishedFiles = @($receipt.Files | Where-Object Published) }
+    if ($Publish.Count -or $RefreshPublication -or $publishedFiles.Count) {
+        if ($userScopePackages.Count) {
+            throw 'Publication cannot participate in an installation that changes user dependencies.'
+        }
+        $publicationOrigin = Get-ConfigurationRootOrigin $ConfigurationRoot
+        if ($receipt) {
+            Assert-ReceiptRootMatch -Recorded $receipt.ConfigurationRoot -Actual $publicationOrigin -Label 'configuration root'
+        }
     }
-    $configurationOrigin = if ($stableExecution) { Get-ConfigurationRootOrigin $ConfigurationRoot }
+    $publicationPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($RefreshPublication -and -not $publishedFiles.Count) { throw 'No published files to synchronize for this configuration.' }
+    foreach ($path in @($Publish) + @($publishedFiles | ForEach-Object Destination)) {
+        $relative = ConvertTo-ReceiptRelativePath $path 'publication destination'
+        $mappings = @($manifest.Files | Where-Object Destination -eq $relative)
+        if ($mappings.Count -ne 1 -or -not $mappings[0].Publishable) {
+            throw "Cannot publish '$relative': expected one explicitly publishable source mapping."
+        }
+        $null = $publicationPaths.Add($relative)
+    }
+    if ($null -ne $receipt -and -not ($PlanManagedSections -or $stableExecution)) {
+        Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -SkipPublishedFiles
+    }
+    $configurationOrigin = if ($stableExecution -or $publicationPaths.Count) { Get-ConfigurationRootOrigin $ConfigurationRoot }
     $receiptPath = if ($stableExecution) {
         Get-ConfigurationReceiptPath -ProjectRoot $root -PackageId $manifest.Id -ConfigurationRootIdentity $configurationOrigin.Identity
     }
@@ -168,6 +236,7 @@ function New-ConfigurationPlan {
     $resolvedFiles = [Collections.Generic.Dictionary[string, object]]::new($comparer)
     $resolvedDestinations = [Collections.Generic.List[string]]::new()
     foreach ($file in $manifest.Files) {
+        if ($RefreshPublication -and -not $publicationPaths.Contains($file.Destination)) { continue }
         $sourceBytes = [IO.File]::ReadAllBytes($file.SourcePath)
         $provenance = [pscustomobject]@{
             ProviderPackage = $file.ProviderPackage
@@ -228,7 +297,13 @@ function New-ConfigurationPlan {
             throw "Destination must be inside the target repository: $($file.Destination)"
         }
         Assert-SafeDestinationParent -RepositoryRoot $root -Path $destination
-        Assert-UntrackedPlanDestination -Root $root -RelativePath $file.Destination
+        $published = $publicationPaths.Contains($file.Destination)
+        if (-not $published) {
+            Assert-UntrackedPlanDestination -Root $root -RelativePath $file.Destination
+            if ($file.Destination.Replace('\', '/') -match '(^|/)(\.gitattributes|AGENTS\.md|CODEOWNERS|\.gitmodules)$|^\.github/(workflows|actions|agent-workflow)/') {
+                throw "Shared repository policy '$($file.Destination)' requires explicit publication authorization."
+            }
+        }
 
         $sourceBytes = $resolved.SourceBytes
         $item = Get-ExistingItem $destination
@@ -236,6 +311,27 @@ function New-ConfigurationPlan {
         $owned = $null -ne $previousFile
         $merge = $file.Strategy -ceq 'merge'
         $wasMerge = $owned -and $receipt.SchemaVersion -eq 5 -and $previousFile.Strategy -ceq 'merge'
+        $publicationIdentity = $null
+        $publicationIndex = if ($published) {
+            Get-PublicationGitState -Root $root -RelativePath $file.Destination -AllowWorktreeChanges:($owned -and $merge)
+        }
+        if ($published -and $item) {
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink') {
+                throw "Cannot publish '$destination': expected a regular file without links."
+            }
+            $publicationIdentity = Get-ReceiptObjectIdentity -Path $destination
+        }
+        if ($published -and $owned -and ($previousFile.Type -cne 'Copy' -or
+            $publicationIdentity -cne $previousFile.Identity)) {
+            throw "Cannot publish '$destination': installed type or identity no longer matches."
+        }
+        if ($published -and $owned) {
+            $recordedSources = @($previousFile.Provenance)
+            if ($recordedSources.Count -ne 1 -or $recordedSources[0].ProviderPackage -ine $file.ProviderPackage -or
+                $recordedSources[0].SourceRelativePath -ine $file.SourceRelativePath) {
+                throw "Cannot publish '$destination': the recorded source mapping changed."
+            }
+        }
         if ($owned -and $merge -ne $wasMerge) {
             throw "Receipt ownership conflict at '$($file.Destination)': cannot change between whole-file and managed-section ownership."
         }
@@ -245,7 +341,7 @@ function New-ConfigurationPlan {
             if ($receipt -and $candidateReceipt.Path -eq $receipt.Path) { continue }
             foreach ($candidateFile in $candidateReceipt.Files) {
                 if ([string]::Equals($candidateFile.Destination, $file.Destination, $comparison)) {
-                    if ($merge -or ($candidateReceipt.SchemaVersion -eq 5 -and $candidateFile.Strategy -ceq 'merge')) {
+                    if ($published -or $candidateFile.Published -or $merge -or ($candidateReceipt.SchemaVersion -eq 5 -and $candidateFile.Strategy -ceq 'merge')) {
                         throw "Receipt ownership conflict at '$($file.Destination)': a managed section requires one owner."
                     }
                     if ($PlanManagedSections -or $stableExecution -or $candidateReceipt.SchemaVersion -eq 5) {
@@ -299,10 +395,10 @@ function New-ConfigurationPlan {
         $action = if ($file.InstallMode -eq 'Copy') { 'CreateCopy' } else { 'CreateSymbolicLink' }
         if ($merge) {
             $managedSection = Get-ProjectManagedSectionPlan -Destination $destination -File $file `
-                -SourceBytes $sourceBytes -Previous $previousFile
+                -SourceBytes $sourceBytes -Previous $previousFile -AdoptPublication:$published
             $original = $managedSection.OriginalBytes
             $action = if (-not $managedSection.DestinationExisted) { 'CreateManagedSection' }
-                elseif ($owned -and
+                elseif (($owned -or $published) -and
                     (Test-BytesEqual $original $managedSection.IntendedBytes)) { 'Unchanged' }
                 elseif ($owned) { 'UpdateManagedSection' }
                 else { 'InsertManagedSection' }
@@ -313,8 +409,13 @@ function New-ConfigurationPlan {
                     throw "Copy destination is not a regular file: $destination"
                 }
                 $original = [IO.File]::ReadAllBytes($destination)
+                if ($published -and (($owned -and
+                    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($original)).ToLowerInvariant() -cne $previousFile.State) -or
+                    (-not $owned -and -not (Test-BytesEqual $sourceBytes $original)))) {
+                    throw "Cannot publish '$destination': content differs from the publication baseline or source. Review it before retrying."
+                }
                 if (Test-BytesEqual $sourceBytes $original) {
-                    if ($Force -and -not $owned) {
+                    if (($Force -or $published) -and -not $owned) {
                         $action = 'AdoptCopy'
                         $adoptionIdentity = Get-ReceiptObjectIdentity -Path $destination
                     }
@@ -369,13 +470,16 @@ function New-ConfigurationPlan {
                 OriginalBytes = $original
                 Strategy = $file.Strategy
                 ManagedSection = $managedSection
-                ReceiptMetadataChanged = $stableExecution -and (
+                Published = $published
+                PublicationIdentity = $publicationIdentity
+                PublicationIndex = $publicationIndex
+                ReceiptMetadataChanged = ($published -and (-not $owned -or -not $previousFile.Published)) -or ($stableExecution -and (
                     (-not $owned -and $existingClaims.Count -gt 0) -or
                     ($owned -and (($merge -and ($managedSection.Merge | ConvertTo-Json -Compress) -cne
                         ($previousFile.Merge | ConvertTo-Json -Compress)) -or
                     (ConvertTo-Json -InputObject $resolved.Provenance.ToArray() -Depth 10 -Compress) -cne
-                        (ConvertTo-Json -InputObject $previousFile.Provenance -Depth 10 -Compress))))
-                ExcludeFromGit = $file.ExcludeFromGit
+                        (ConvertTo-Json -InputObject $previousFile.Provenance -Depth 10 -Compress)))))
+                ExcludeFromGit = -not $published -and $file.ExcludeFromGit
                 ReceiptOwned = $owned
                 AdoptionIdentity = $adoptionIdentity
             })
@@ -418,7 +522,7 @@ function New-ConfigurationPlan {
         $plannedDestinations = [Collections.Generic.HashSet[string]]::new($comparer)
         foreach ($entry in $entries) { $null = $plannedDestinations.Add($entry.RelativePath) }
         foreach ($oldFile in $receipt.Files) {
-            if ($plannedDestinations.Contains($oldFile.Destination)) { continue }
+            if ($RefreshPublication -or $plannedDestinations.Contains($oldFile.Destination)) { continue }
             if ($receipt.SchemaVersion -eq 5 -and $oldFile.Strategy -ceq 'merge') {
                 if ($stableExecution) { throw "Managed-section removal requires Stage 4C: '$($oldFile.Destination)'." }
                 $destination = Join-Path $root $oldFile.Destination
@@ -500,6 +604,7 @@ function New-ConfigurationPlan {
     }
     $newPatterns = [Collections.Generic.List[string]]::new()
     $desiredManagedPatterns = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($RefreshPublication) { $desiredManagedPatterns.UnionWith([string[]]$receipt.ExcludePatterns) }
     $exclusionOutcomes = [Collections.Generic.List[object]]::new()
     foreach ($entry in $entries) {
         if ($entry.ExcludeFromGit) {
@@ -571,6 +676,7 @@ function New-ConfigurationPlan {
         Configuration = $manifest.Name
         PlanningOnly = [bool]$PlanManagedSections
         StableExecution = $stableExecution
+        HasPublication = $publicationPaths.Count -gt 0
         ConfigurationOrigin = $configurationOrigin
         PackageId = $manifest.Id
         UserScopeDependencies = @($userScopePackages | ForEach-Object Name)
@@ -603,4 +709,5 @@ function New-ConfigurationPlan {
     }
 }
 
-Export-ModuleMember -Function New-ConfigurationPlan, Assert-UntrackedPlanDestination, Get-ProjectManagedSectionPlan
+Export-ModuleMember -Function New-ConfigurationPlan, Assert-UntrackedPlanDestination, Get-ProjectManagedSectionPlan,
+    Get-PublicationGitState

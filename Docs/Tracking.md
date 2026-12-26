@@ -14,9 +14,10 @@ That's why a project package can depend on the user-scoped Codex package. The pr
 
 **Where we are now** — User-scoped packages work with legacy receipts. Stage 4
 connects project managed-section installation, update and removal to the
-durable journal. Stage 4D (managed repository configurations) is the
-immediate next implementation task, ahead of the recovery Implementer role
-and Stage 5. Stage 4D has not started.
+durable journal. Stage 4D (managed repository configurations) passed
+milestone verification and independent review and is committed on the
+feature branch. The next separate checkpoint is DeveloperEnvironment publication
+preparation; it has not been authorized or started.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -368,9 +369,8 @@ warnings, and Git whitespace validation passed. No full repository suite ran.
 baseline is committed. Incremental credit monitoring comes first, followed by
 timestamp-based consumption reporting. Shared verification adoption is useful
 but does not gate either task or replace the longer-term normalized audit
-engine roadmap. This work is separate from Stage 4C; DeveloperEnvironment
-resumes at [Stage 4D — managed repository configurations](#publish-shared-configurations-to-repositories),
-ahead of Stage 5.
+engine roadmap. This work is separate from the
+[DeveloperEnvironment publication preparation checkpoint](#developer-environment-publication-preparation).
 
 For the longer-term AgentAudit handoff, centralize reusable agent workflow
 definitions and adapters in DeveloperEnvironment.Configurations and configure
@@ -378,106 +378,88 @@ AgentAudit through existing installation capabilities. Deterministic auditing an
 
 ### Publish shared configurations to repositories
 
-**Stage 4D — Managed repository configurations (high priority).** This is
-the next DeveloperEnvironment implementation milestone, before Stage 5. The
-existing installer rejects Git-tracked destinations even with `-Force`, so
-centrally maintained agent workflows cannot yet be adopted or refreshed as
-shared repository policy. DeveloperEnvironment's own tracked Tester and
-Reviewer workflow is the first practical acceptance case. This is separate
-from AgentAudit's immediate usage-monitoring work.
+**Stage 4D — milestone approved and committed locally.** The milestone
+commit is on `feature/user-scoped-configurations`, based on `27fc988`.
+Per-file manifest eligibility and explicit worktree authorization
+extend the existing install plan, receipt and durable project transaction.
+Sync refreshes published files from the authoritative collection; uninstall
+leaves them in the worktree. Global sync blocks on published installations.
+See [the publication workflow](InstallationAndReceipts.md#publish-selected-files-as-repository-content).
+No live installation, canonical collection or remote was changed.
 
-Imagine maintaining several open-source projects that all use the same coding
-and testing instructions. We want every contributor, including those using
-different coding agents, to benefit from the same guidance. Maintaining a
-separate editable copy of those instructions in every project would make
-small improvements unnecessarily repetitive and eventually lead to drift.
+**Confirmation diagnosis.** On the same temporary module path and with the
+same PowerShell/Pester versions, redirected host, and unchanged assertions,
+the baseline passed all 12 confirmation cases. The pre-stabilization code
+failed project-sync approval and uninstall approval/decline inside
+PowerShell ConsoleHost's `PromptForChoice`; launching through a script file
+did not fix it. Disabling only the four new publication-enumeration pipelines
+made the three failing rows pass. Direct iteration and in-memory array
+filtering preserve their results without those pipelines. The final replay
+passed all 12 original cases; no confirmation calls or expectations changed.
+The exact individual pipeline and ConsoleHost input mechanism were not
+isolated. Pester generated fresh fixture directories for each replay.
 
-DeveloperEnvironment already helps us install personal configurations into
-projects. These files are locally managed and can be excluded from Git, which
-is useful when contributing to a third-party project. For a project whose
-maintainers want to adopt the same instructions as shared project policy, we
-need an explicitly opted-in publication mode: prepare selected portable files
-as ordinary Git-tracked project content. Reuse manifest mapping, content and
-ownership validation, existing managed-section planning and durable project
-transactions where applicable rather than introducing a parallel installer.
+**Recovery correction.** A new refresh journal records validated attribution
+to the selected configuration, collection and worktree. Sync cannot recover
+another installation or a journal without that attribution. When a committed
+refresh needs cleanup, sync reports recovery and stops without replanning the
+now-unstaged update. Before-commit rollback still permits a fresh refresh
+under normal checks; older journals retain their existing recovery paths.
 
-Personal development settings reflect an individual's workflow; repository-wide
-policies define shared behaviour. For example, a `.gitattributes` rule can change
-how Git normalizes line endings or treats files in diffs and merges. Installing
-it as a personal preference could change how Git handles files in the checkout
-and, if committed, affect every contributor.
+**Full-suite milestone verification (before review corrections).** All 18 suites ran sequentially
+through the deterministic launcher on PowerShell 7.7.1 and Pester 6.2.0:
+741 discovered, 717 passed, 0 failed, 24 skipped and 0 not run. Every launcher
+exited 0. All skips were Windows symbolic-link cases requiring administrator
+privileges. Full global sync passed 117 with one skip; uninstall passed 28
+with four skips; the previously failing confirmation cases all passed.
+No failures in the milestone run required further baseline comparison.
 
-Repository-wide policy management must require explicit opt-in for each target
-project, including projects the user owns. Repository ownership, write access
-and ownership of a fork do not establish authorization. Personal configuration
-packages must not deploy these policies implicitly through dependencies. In
-third-party repositories without explicit authorization, leave existing policy
-files untouched and do not create missing ones.
+The independent full-diff review found two gaps. Shared personal updates
+could strip publication ownership from another installation's receipt or
+attempt a legacy rewrite of a shared v5 receipt. Both v4 shared writers
+now preserve publication metadata, and personal sync blocks shared v5
+updates, including baseline-only updates. The install report now calls
+byte-identical managed-section adoption an adoption without rewriting
+the file. The receipt and global-sync references reflect these limits.
 
-The shared configuration collection should remain the canonical source of
-reusable policy definitions. We would edit a shared definition there, then
-deliberately propagate the reviewed version to each opted-in project.
-Contributors receive self-contained files through the product repository and
-do not need access to the original configuration collection.
+**Focused re-verification of the corrected tree.** All five runs exited 0:
+130 discovered, 128 passed, 0 failed, 2 skipped and 0 not run. Publication passed 20/20,
+dependencies 18/18, project sync 67/69 (two privilege-related symlink
+skips), packaged module 13/13, and the original global-suite confirmation
+selection 10/10. Unaffected full-suite evidence was retained. Parse and
+PSScriptAnalyzer 1.25.0 coverage for all 13 changed PowerShell files had
+no parse or analyzer errors. The last four-file scan reported eight test
+warnings (seven Pester lifecycle-variable findings and one naming
+finding) and 46 informational findings. Tracked and untracked whitespace
+checks found no diagnostics. Temporary diagnostics were removed; logs
+were retained.
 
-However, portable guidance and personal configuration can coexist in a package.
-General coding principles and testing instructions may be suitable for public
-distribution, while private tracking discovery, machine-specific paths and
-personal development context must remain local. One possible design is an
-explicit per-file publication designation in the manifest, with files excluded
-from publication by default. We have not agreed on the manifest syntax or
-public command interface yet.
+The independent Reviewer accepted the corrections with no remaining
+material findings or verification gaps. The milestone used zero of three
+unsuccessful verification cycles. The approved milestone was committed
+using that evidence; tests and review were not repeated. The commit was
+not pushed or merged into `main`.
 
-Publication needs different ownership rules from installation:
+#### DeveloperEnvironment publication preparation
 
-- Normal installation must continue protecting existing Git-tracked files.
-- For an explicitly managed policy, merge safely with existing content:
-  preserve unrelated rules and surface conflicts for review rather than
-  overwriting them. Prepare the resulting file for intentional inclusion in
-  Git, whether it is new or already tracked, without treating it as an
-  ordinary installed file.
-- If a contributor has edited a previously published file, detect the divergence
-  and preserve the change until it is reconciled with the authoritative source.
-- Define how a locally installed file becomes a published file, including its
-  existing receipt claim and Git exclusion. Uninstalling personal configuration
-  must never remove a published project file.
-- Review the content for public suitability before publication. Do not copy
-  personal instructions, private repository references or machine-specific
-  details into public repositories. A publication designation alone does not
-  establish that content is safe to disclose.
-- Publication must not implicitly stage, commit or push changes. Show a concise
-  preview and normal Git diff for intentional review. Do not add Git exclusions
-  for published files, and remove only installer-owned exclusions when a
-  personal installation is explicitly converted.
+This is the next checkpoint and requires separate approval. The read-only
+comparison found all five tracked workflow files clean but different
+byte-for-byte from their canonical counterparts. No publication baseline
+has been created.
 
-For now, we can copy selected portable instruction files from their canonical
-source into a project, inspect the diff and commit them explicitly. Before
-doing so, check for existing installation ownership. Stage 4D should deliver project-local, one-way publication and refresh from
-the canonical source, with existing tracked destinations supported only under
-explicit authorization and validated baselines. Do not silently adopt or
-overwrite divergent, staged or unstaged local content. Uninstalling or
-releasing a publication claim must leave the published project content in
-place; any intentional removal is a separately reviewed project change.
-Global reconciliation and mixed-catalog synchronization remain Stage 7.
+- Replace reliance on canonical glob mappings with explicit publication-eligible
+  mappings for the five paths without changing existing personal deployment
+  behavior. The two Codex adapter destinations already match
+  `.codex/agents/{tester,reviewer}.toml`. Map the two shared role documents
+  to `.github/agent-workflow/roles/{tester,reviewer}.md`, and the canonical
+  `verification.md` to `.github/agent-workflow/workflow.md`.
+- Reconcile the five content differences while preserving repository-specific
+  paths and verification guidance. Review the resulting mappings and an
+  explicit worktree-scoped publication preview before authorizing any
+  installation change.
 
-- [ ] Define how to opt files and target projects into publication while keeping
-  personal installation available.
-- [ ] Decide how published copies record their source baseline and how direct
-  project edits are detected and reconciled, without exposing private source
-  locations or requiring contributors to access the collection.
-- [ ] Define safe transitions between locally installed and published files,
-  including receipts, exclusions, updates and removal.
-- [ ] Verify explicit adoption and refresh of an existing tracked destination,
-  creation of a new publishable file, refusal without opt-in, conflict detection,
-  preservation of unrelated managed-section content, and no Git exclusion or
-  implicit staging for published files. Verify non-mutating previews and
-  transaction rollback/recovery; ordinary personal installs must continue to
-  protect tracked files.
-- [ ] Use DeveloperEnvironment's tracked agent workflow as the first practical
-  acceptance case; verify portable sources remain canonical and all public
-  copies are self-contained. Prototype a second independent opted-in project
-  and verify that one source change can refresh both without altering unrelated
-  project files or leaking private content.
+User receipt migration, cross-scope coordination and global sync redesign
+remain out of scope.
 
 ### Reuse deterministic verification across projects (design)
 
@@ -694,7 +676,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 ### Current implementation limits
 
 - Schema v1 supports project and user packages. The Codex example uses a user-scoped managed section. SampleProject depends on Codex.
-- A selected project v2 package with project-only dependencies can install or update within the verified durable boundary. V1 cannot install a v2 dependency; user v2 and synchronization still reject v2 execution.
+- A selected project v2 package with project-only dependencies can install or update within the verified durable boundary. V1 cannot install a v2 dependency. User v2 and personal v2 synchronization are not supported; Stage 4D adds single-project refresh of published v2 files.
 - Project receipts are v4 or v5 in worktree Git metadata. User writes remain v1. Current project and user transactions are separate. Global sync still has a single failure boundary.
 - The Stage 1 follow-up requires whole-file ownership of each existing copy destination, protects managed sections from silent conversion to whole-file ownership and checks execution eligibility in the direct user installer.
 
@@ -705,7 +687,7 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
 | 2 | Complete | Receipt readers, validation, stable identity and discovery |
 | 3 | 3A and 3B complete | Destination-local transaction journals and interruption recovery |
-| 4 | Stage 4C checkpoint | Durable project managed-section installation, update and removal |
+| 4 | Stage 4C and 4D committed | Durable managed sections and opt-in repository publication |
 | 5 | Planned | User receipt migration, stable dependency holders and read-only reconciliation discovery |
 | 6 | Planned | Coordinated project and user transactions, including automatic dependency reconciliation |
 | 7 | Planned | Independent project outcomes and grouped reconciliation reporting during global sync |

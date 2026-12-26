@@ -11,9 +11,47 @@ Install-DEConfiguration `
     -Configuration LLVM -WhatIf
 ```
 
-Remove `-WhatIf` to execute. `-Confirm` uses standard PowerShell confirmation. Installation validates the complete dependency graph and destination plan first. `-Force` adopts an identical unowned regular copy without rewriting it, or allows safe replacement of a different unowned regular file using a temporary backup. It never bypasses ownership checks or permits replacing/adopting a symbolic link or other reparse point. Tracked Git destinations and unsafe parent paths are refused.
+Remove `-WhatIf` to execute. `-Confirm` uses standard PowerShell confirmation. Installation validates the complete dependency graph and destination plan first. `-Force` adopts an identical unowned regular copy without rewriting it, or allows safe replacement of a different unowned regular file using a temporary backup. It never bypasses ownership checks or permits replacing/adopting a symbolic link or other reparse point. Personal installation refuses tracked Git destinations and unsafe parent paths.
 
 An unowned identical copy is left unmanaged unless `-Force` is used. Adoption transfers responsibility to the installer; later managed changes require the recorded object identity and content state to match. A managed object modified or replaced outside the installer is protected even when `-Force` is supplied.
+
+## Publish selected files as repository content
+
+Mark reviewed, portable mappings with `"publishable": true` in the package's
+explicit `files` array. Before marking a file eligible, remove personal
+information, private references, machine-specific paths and private guidance.
+Apply the same review to subsequent source edits before synchronization.
+Neither package dependencies nor repository ownership authorize publication.
+
+```powershell
+Install-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<collection>' `
+    -Configuration Example -Publish '.github/agent-workflow/workflow.md' -WhatIf
+Sync-DEConfiguration -ProjectPath '<project>' -Configuration Example -Direction ToDestinations -WhatIf
+```
+
+Authorize exact worktree-relative paths with `-Publish`, then remove
+`-WhatIf` to apply the reviewed plan. Other mappings retain personal-install
+behavior. Shared policy paths such as `.gitattributes`, `AGENTS.md`, and
+GitHub workflow definitions require publication rather than personal installation.
+
+A matching tracked file is adopted without rewriting it. A divergent whole
+file, staged changes, and unexpected object replacement are conflicts, even
+with `-Force`. For an owned managed section, unrelated unstaged edits can
+remain in place; staged changes or edits to the owned block prevent refresh.
+Commit published changes yourself before refreshing a tracked file again.
+Publication never stages, commits, pushes or creates a Git exclusion. On
+conversion from personal ownership it releases only tool-owned exclusions
+that are no longer needed, including by linked worktrees. Existing ignore
+rules not owned by the installer are left alone.
+
+Single-project sync uses the existing authorization and refreshes only the
+published files for that configuration. It does not collect repository edits,
+publish newly eligible mappings, or update personal mappings in the same
+invocation. `ToSource` and `All` are rejected for that installation; omit the
+direction or use `ToDestinations`. Global sync blocks when it discovers a
+published installation. Uninstall releases ownership without deleting or
+editing the published files. Putting them under management again requires a
+new explicit authorization.
 
 ### Installation output
 
@@ -69,7 +107,12 @@ receipt, use a durable transaction on supported local NTFS worktrees and Git
 metadata locations. The transaction covers files, directories, file links, Git
 excludes and affected receipts. Install and uninstall request approval to
 recover overlapping transactions before planning. WhatIf and declined recovery
-leave the evidence unchanged. Synchronization blocks overlapping transactions.
+leave the evidence unchanged. Personal synchronization blocks overlapping transactions.
+For publication, explicit single-project `-Direction ToDestinations` can
+recover a pending refresh only when its journal identifies the selected
+configuration and worktree. An already-committed refresh is reported as
+recovered without starting a second refresh. Unrelated or unattributed
+pending transactions still block synchronization.
 If recovery cannot verify the journal or objects, preserve the reported
 evidence and resolve the conflict before retrying.
 

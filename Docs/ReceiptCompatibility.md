@@ -89,11 +89,18 @@ when the selection includes v5. An unrelated v5 does not change how a v4-only
 selection executes. Linked-worktree exclusion checks can read v5 exclusion
 claims without executing the other receipt.
 
-Per-project and global synchronization still reject catalogs containing v5.
-Dropping the catalog gate alone would let v4 synchronization plan legacy
-receipt rewrites for shared v5 destinations or write collection sources
-also used by stable installations. Stage 7 must validate both destination
-and source participation without executing v5 synchronization.
+An explicitly published project file uses the optional `published: true`
+field in either v4 or v5. Missing means personal ownership. Publication
+requires an exclusive claim on a regular copy, including copies with an owned
+managed section. Older readers that do not recognize the field reject these
+receipts; use a publication-aware module to manage them. Updating a shared
+personal file must preserve separate publication claims in the same receipt.
+
+Single-project publication refresh supports both versions. Personal sync
+uses v4 receipts and cannot update a shared destination whose other owner
+uses v5, even if that receipt also contains an unrelated publication.
+Global sync still rejects v5 catalogs and published v4 receipts. Broader
+reconciliation is deferred to Stage 7.
 
 Legacy user operations reject v2 receipts, conflicting v2 claims, and
 dependency changes involving stable holder identities. A v1 installation

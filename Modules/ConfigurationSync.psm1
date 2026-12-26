@@ -171,12 +171,25 @@ function Get-ConfigurationSyncPlan {
     }
     $projectRoot = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
     Assert-NoPendingProjectJournal -Root $projectRoot
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution -AllowPublicationClaims)
     $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $manifest.Name })
     if ($receiptMatches.Count -gt 1) {
         throw "Ambiguous receipts for configuration '$($manifest.Name)'."
     }
     $receipt = if ($receiptMatches.Count -eq 1) { $receiptMatches[0] } else { $null }
+    $publishedPaths = @(foreach ($installed in $catalog) {
+        foreach ($entry in $installed.Files) {
+            if ($entry.Published) { $entry.Destination }
+        }
+    })
+    foreach ($file in $manifest.Files) {
+        if ($file.Destination -in $publishedPaths) {
+            throw "Cannot synchronize '$($file.Destination)' as a personal file: it has a publication claim."
+        }
+    }
+    if ($receipt -and $receipt.Files.Where({ $_.Published }, 'First').Count) {
+        throw "Publication for '$($receipt.Configuration)' requires one-way project synchronization."
+    }
     $rootIdentity = (Get-ConfigurationRootOrigin -ConfigurationRoot $ConfigurationRoot).identity
     if ($null -ne $receipt -and $receipt.ConfigurationRoot.Identity -cne $rootIdentity) {
         throw "ForeignConfigurationRoot: receipt '$($receipt.Path)' does not belong to configuration root '$ConfigurationRoot'."
@@ -400,6 +413,12 @@ function Get-ConfigurationSyncPlan {
             foreach ($candidateFile in $candidateReceipt.Files) {
                 if (-not [string]::Equals($candidateFile.Destination, $relative,
                         [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($candidateReceipt.SchemaVersion -ne 4) {
+                    $entry.Action = 'Conflict'
+                    $entry.BaselineAdvance = $false
+                    $entry.Reason = 'A shared destination belongs to an installation that personal sync cannot update. Use Install-DEConfiguration for this shared file.'
+                    continue
+                }
                 if ($candidateReceipt.ConfigurationRoot.Identity -cne $rootIdentity) {
                     $entry.Action = 'Conflict'
                     $entry.Reason = 'A shared destination is owned by a receipt from a different configuration root.'
@@ -892,7 +911,7 @@ function Get-UpdatedSharedSyncReceiptContent {
         }
         else { $null }
         $values = Get-SyncReceiptEntryValue -ReceiptEntry $receiptEntry -Entry $entry
-        [ordered]@{
+        $record = [ordered]@{
             destination = $receiptEntry.Destination
             type        = $receiptEntry.Type
             state       = $values.State
@@ -907,6 +926,8 @@ function Get-UpdatedSharedSyncReceiptContent {
                     }
                 })
         }
+        if ($receiptEntry.Published) { $record.published = $true }
+        $record
     }
     $directories = foreach ($directory in $Update.Receipt.Directories) {
         [ordered]@{ destination = $directory.Destination; identity = $directory.Identity }
@@ -938,7 +959,7 @@ function Invoke-ConfigurationSync {
     }
     $projectRoot = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
     Assert-NoPendingProjectJournal -Root $projectRoot
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution)
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $projectRoot -ForExecution -AllowPublicationClaims)
     $receiptMatches = @($catalog | Where-Object { $_.Configuration -ieq $Configuration })
     if ($receiptMatches.Count -gt 1) { throw "Ambiguous receipts for configuration '$Configuration'." }
     $receipt = if ($receiptMatches.Count -eq 1) { $receiptMatches[0] } else { $null }

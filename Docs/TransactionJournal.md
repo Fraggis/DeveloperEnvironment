@@ -212,6 +212,12 @@ after the decision, recovery retains the verified v5 receipt and finishes
 cleanup. The pending shared record protects exclusion claims across this
 transition.
 
+Publication refresh journals additionally record the selected configuration
+and authoritative collection identity. Sync may recover only an attributed
+refresh belonging to the selected worktree and configuration; older or
+unrelated journals remain recoverable through the normal project recovery
+entry points.
+
 The version 2 header binds the Git common directory and resolved exclude
 path as well as the worktree Git directory. It records operation areas,
 parent identities, original and intended states, and existing parent

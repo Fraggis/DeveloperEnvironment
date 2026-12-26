@@ -8,6 +8,7 @@ param(
     [string]$Configuration = 'Example',
     [ValidateSet('Install','Uninstall','Sync')][string]$Action = 'Install',
     [switch]$Force,
+    [string]$Publish,
     [switch]$WhatIf,
     [switch]$ConfirmRecovery,
     [switch]$Legacy,
@@ -38,13 +39,15 @@ $execution = Get-Module ConfigurationExecution -All | Select-Object -First 1
 } ([bool]$Legacy) ([bool]$FailInsteadOfInterrupt)
 switch ($Action) {
     'Install' {
-        Install-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration $Configuration -Force:$Force -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
+        $publication = if ($Publish) { @{ Publish = $Publish } } else { @{} }
+        Install-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration $Configuration @publication -Force:$Force -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
     }
     'Uninstall' {
         $selection = if ($Configuration -eq '*') { @{} } else { @{ Configuration = $Configuration } }
         Uninstall-DEConfiguration -ProjectPath $Project @selection -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
     }
     'Sync' {
-        Sync-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration Example -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
+        $publication = if ($Publish) { @{ Direction = 'ToDestinations' } } else { @{} }
+        Sync-DEConfiguration -ProjectPath $Project -ConfigurationRoot $Packages -Configuration $Configuration @publication -WhatIf:$WhatIf -Confirm:$ConfirmRecovery
     }
 }

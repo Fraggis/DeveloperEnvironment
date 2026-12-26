@@ -162,10 +162,12 @@ function Read-ProjectJournal {
     param($Location, [string]$Id, [string]$Path, $State, [array]$Records)
 
     $header = $Records[0]
-    Assert-JournalRecordShape -Record $header -Names @(
+    $headerNames = @(
         'Version','Id','Scope','Root','RootIdentity','Anchor','AnchorIdentity','StoreIdentity',
         'JournalIdentity','Common','CommonIdentity','Exclude','Shared','Operations','Parents'
     )
+    if ($header.Contains('PublicationRefresh')) { $headerNames += 'PublicationRefresh' }
+    Assert-JournalRecordShape -Record $header -Names $headerNames
     $gitLocation = Get-ProjectJournalGitLocation -Root $Location.Root
     $gitLocation.CommonIdentity = Get-JournalDirectoryIdentity -Path $gitLocation.Common
     if ($header.Version -isnot [long] -or $header.Version -ne 2 -or $header.Scope -cne 'Project' -or
@@ -230,6 +232,28 @@ function Read-ProjectJournal {
             $directories.Add($operation.Paths.Target, $operation)
         }
         $operations.Add($operation)
+    }
+    if ($header.Contains('PublicationRefresh')) {
+        $refresh = $header.PublicationRefresh
+        Assert-JournalRecordShape -Record $refresh -Names @('Configuration','SourceIdentity','PackageId')
+        Assert-JournalIdentity -Value $refresh.SourceIdentity
+        if ($refresh.Configuration -isnot [string] -or [string]::IsNullOrWhiteSpace($refresh.Configuration) -or
+            ($null -ne $refresh.PackageId -and $refresh.PackageId -isnot [string])) {
+            throw 'Invalid publication refresh selection.'
+        }
+        $receiptLeaf = if ($null -ne $refresh.PackageId) {
+            Get-ReceiptFileName -PackageId $refresh.PackageId -ConfigurationRootIdentity $refresh.SourceIdentity
+        }
+        else { Get-ReceiptFileName -Configuration $refresh.Configuration }
+        $receiptWrites = @($operations | Where-Object Type -ceq 'Receipt')
+        if ($receiptWrites.Count -ne 1 -or $receiptWrites[0].Plan.RelativePath -cne $receiptLeaf -or
+            @($operations | Where-Object {
+                -not $_.Plan.Original -or $_.Plan.Original.Contains('Type') -or
+                ($_.Type -ne 'Receipt' -and ($_.Plan.Area -ne 'Project' -or
+                    $_.Type -ne 'File' -or -not $_.Plan.IntendedHash))
+            }).Count) {
+            throw 'Publication refresh must replace existing regular files and exactly its selected receipt.'
+        }
     }
     foreach ($parent in $header.Parents) {
         Assert-JournalRecordShape -Record $parent -Names @('Path','Identity','WriteTime','Inventory')
@@ -365,7 +389,10 @@ function Get-PendingProjectJournal {
                         $isUninstall = $receiptOperations.Count -gt 0 -and
                             -not @($receiptOperations | Where-Object Type -ne 'File').Count
                     }
-                    @{ Id = $id; Root = $ownerRoot; Path = $journal.Path; Uninstall = $isUninstall }
+                    @{
+                        Id = $id; Root = $ownerRoot; Path = $journal.Path; Uninstall = $isUninstall
+                        PublicationRefresh = $journal.Header['PublicationRefresh']
+                    }
                 }
             }
             catch {
@@ -595,7 +622,7 @@ function Invoke-ProjectJournalOperation {
 
 function Invoke-ProjectConfigurationJournal {
     param([string]$Root, [array]$Operations, [bool]$Shared, [scriptblock]$Validate, [scriptblock]$Checkpoint,
-        [scriptblock]$Materialize, $Context, [string]$Description = 'Installation')
+        [scriptblock]$Materialize, $Context, [string]$Description = 'Installation', $PublicationRefresh)
 
     $ErrorActionPreference = 'Stop'
     $gitLocation = Get-ProjectJournalGitLocation -Root $Root
@@ -633,6 +660,7 @@ function Invoke-ProjectConfigurationJournal {
         StoreIdentity = Get-JournalDirectoryIdentity -Path $location.Transactions
         Operations = $plan.Operations; Parents = @($plan.Parents.Values | Sort-Object Path)
     }
+    if ($null -ne $PublicationRefresh) { $header.PublicationRefresh = $PublicationRefresh }
     Add-JournalRecord -Path $path -Record $header -Checkpoint $Checkpoint -During 'DuringJournalCreation'
     try {
         $journal = Read-ConfigurationJournal -Location $location -Id $id

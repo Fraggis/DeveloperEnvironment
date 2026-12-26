@@ -3,7 +3,7 @@ function Write-InstallConfigurationSummary {
 
     $installed = @($Entries | Where-Object Action -in @('CreateCopy', 'CreateSymbolicLink', 'CreateManagedSection')).Count
     $updated = @($Entries | Where-Object Action -in @('ReplaceCopy', 'ReplaceWithSymbolicLink', 'InsertManagedSection', 'UpdateManagedSection')).Count
-    $adopted = @($Entries | Where-Object Action -eq 'AdoptCopy').Count
+    $adopted = @($Entries | Where-Object Action -in @('AdoptCopy', 'AdoptManagedSection')).Count
     $unchanged = @($Entries | Where-Object Action -eq 'Unchanged').Count
     $unmanaged = @($Entries | Where-Object {
             $_.Action -eq 'Unchanged' -and -not $_.ReceiptOwned -and @($_.SharedClaims).Count -eq 0
@@ -38,9 +38,14 @@ function Get-InstallReportEntry {
         if (-not $scopePlan) { continue }
         $root = if ($scope -eq 'Project') { $scopePlan.ProjectRoot } else { $scopePlan.Root }
         foreach ($entry in $scopePlan.Entries) {
+            $published = $scope -eq 'Project' -and $entry.Published
             [pscustomobject]@{
-                Action = $entry.Action
+                Action = if ($published -and $entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned) {
+                    'AdoptManagedSection'
+                }
+                else { $entry.Action }
                 InstallMode = if ($scope -eq 'Project' -and $entry.ManagedSection) { 'Managed section' } else { $entry.InstallMode }
+                Published = $published
                 ReceiptOwned = $entry.ReceiptOwned
                 SharedClaims = $entry.SharedClaims; SourcePath = $entry.SourcePath
                 DestinationPath = $entry.DestinationPath; Root = $root; Scope = $scope
@@ -51,7 +56,7 @@ function Get-InstallReportEntry {
         foreach ($release in $Plan.DependencyReleases | Where-Object RemoveDestination) {
             [pscustomobject]@{
                 Action = 'Remove'; InstallMode = $release.Entry.Type; ReceiptOwned = $true
-                SharedClaims = @(); SourcePath = $null; DestinationPath = $release.DestinationPath
+                SharedClaims = @(); SourcePath = $null; DestinationPath = $release.DestinationPath; Published = $false
                 Root = $Plan.ProjectRoot; Scope = 'Project'
             }
         }
@@ -67,12 +72,13 @@ function Write-InstallConfigurationFileTree {
             $status = switch ($entry.Action) {
                 { $_ -in @('CreateCopy', 'CreateSymbolicLink', 'CreateManagedSection') } { 'Install' }
                 { $_ -in @('ReplaceCopy', 'ReplaceWithSymbolicLink', 'InsertManagedSection', 'UpdateManagedSection') } { 'Update' }
-                'AdoptCopy' { 'Adopt' }
+                { $_ -in @('AdoptCopy', 'AdoptManagedSection') } { 'Adopt' }
                 'Unchanged' { 'Unchanged' }
                 'Remove' { 'Remove' }
                 default { throw "Unknown configuration action: $($entry.Action)" }
             }
             $mode = $entry.InstallMode
+            if ($entry.Published) { $mode += ', published' }
             if ($entry.Action -eq 'Unchanged' -and -not $entry.ReceiptOwned -and
                 @($entry.SharedClaims).Count -eq 0) { $mode += ', unmanaged' }
             if (@($entry.SharedClaims).Count -gt 0) {
@@ -133,6 +139,11 @@ function Install-DEConfiguration {
     tracked-file, destination, or reparse-point safety checks. Symbolic links cannot be adopted or
     replaced.
 
+    .PARAMETER Publish
+    Worktree-relative paths authorized for publication in this project. Each path
+    must be explicitly publishable in the manifest. Review source content for
+    portability before authorizing it. Publication does not stage files.
+
     .EXAMPLE
     Install-DEConfiguration -ConfigurationRoot '<configuration-root>' -Configuration Codex
 
@@ -161,7 +172,8 @@ function Install-DEConfiguration {
         [Parameter(Position = 0)][string]$ProjectPath,
         [Parameter(Mandatory, Position = 1)][string]$ConfigurationRoot,
         [Parameter(Mandatory, Position = 2)][string]$Configuration,
-        [switch]$Force
+        [switch]$Force,
+        [string[]]$Publish = @()
     )
 
     $ErrorActionPreference = 'Stop'
@@ -177,6 +189,7 @@ function Install-DEConfiguration {
         throw 'Project schema version 2 cross-scope installation requires Stage 6.'
     }
     if ($resolvedManifest.Scope -eq 'user') {
+        if ($Publish.Count) { throw 'Publication requires a project configuration and ProjectPath.' }
         Write-Information -MessageData 'User-scoped configuration installation:'
         Write-ConfigurationTreeRow -Rows @(
             @{ Label = 'Configuration'; Value = $resolvedManifest.Name }
@@ -213,10 +226,10 @@ function Install-DEConfiguration {
     }
 
     $plan = New-ConfigurationPlan -ProjectPath $ProjectPath -ConfigurationRoot $ConfigurationRoot `
-        -Configuration $Configuration -Force:$Force -EnableProjectV2
+        -Configuration $Configuration -Force:$Force -EnableProjectV2 -Publish $Publish
     Assert-ConfigurationPlanContract $plan
     $current = New-ConfigurationPlan -ProjectPath $plan.ProjectRoot `
-        -ConfigurationRoot $plan.ConfigurationRoot -Configuration $plan.Configuration -Force:$plan.Force -EnableProjectV2
+        -ConfigurationRoot $plan.ConfigurationRoot -Configuration $plan.Configuration -Force:$plan.Force -EnableProjectV2 -Publish $Publish
     Assert-ConfigurationPlanContract $current
     if (($plan | ConvertTo-Json -Depth 20 -Compress) -cne
         ($current | ConvertTo-Json -Depth 20 -Compress)) {
@@ -228,15 +241,15 @@ function Install-DEConfiguration {
     )
     $ownerKey = Get-ProjectDependencyOwnerKey -ProjectRoot $plan.ProjectRoot `
         -Configuration $plan.Configuration -InstallationId $plan.InstallationId
-    $requiresJournal = $plan.StableExecution -or @($plan.SharedClaims | Where-Object { $_.Receipt.SchemaVersion -eq 5 }).Count
+    $requiresJournal = $plan.HasPublication -or $plan.StableExecution -or @($plan.SharedClaims | Where-Object { $_.Receipt.SchemaVersion -eq 5 }).Count
     $registrationAlreadyExisted = Test-UserConfigurationDependencyRegistration `
         -LocalAppDataPath $env:LOCALAPPDATA -DependentInstallation $ownerKey -MatchProjectIdentity:$requiresJournal
     if ($requiresJournal) {
         if ($registrationAlreadyExisted -or $plan.UserScopeDependencies.Count) {
-            throw 'Installation with stable project receipts cannot change user dependency registrations before Stage 6.'
+            throw 'This installation requires project recovery and cannot change user dependency registrations before Stage 6.'
         }
         if (-not (Test-ProjectInstallationJournalCapability -Plan $plan)) {
-            throw 'Installation with stable project receipts requires a worktree and Git metadata within the verified NTFS recovery envelope.'
+            throw 'This installation requires a worktree and Git metadata within the verified NTFS recovery envelope.'
         }
     }
 
@@ -310,7 +323,7 @@ function Install-DEConfiguration {
     if ($plan.ExcludeClaimsChanged -and -not $plan.ExcludeChanged) {
         Write-Verbose 'Receipt (proposed): update managed Git exclusion claims.'
     }
-    $receiptChanged = $plan.StableExecution -and $plan.Receipt -and (
+    $receiptChanged = ($plan.StableExecution -or $plan.HasPublication) -and $plan.Receipt -and (
         $plan.Receipt.Path -cne $plan.ReceiptPath -or $plan.Configuration -cne $plan.Receipt.Configuration -or
         @($plan.Entries | Where-Object ReceiptMetadataChanged).Count -gt 0)
     if ($receiptChanged) { Write-Verbose "Receipt (proposed): update stable ownership at '$($plan.ReceiptPath)'." }

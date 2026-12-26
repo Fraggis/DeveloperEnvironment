@@ -64,7 +64,7 @@ Existing packages may use explicit mappings:
 }
 ```
 
-`files` must be a nonempty array and cannot be combined with `include`, `exclude`, or `links`. Each entry permits only `source`, `destination`, `installMode`, and `excludeFromGit`.
+`files` must be a nonempty array and cannot be combined with `include`, `exclude`, or `links`. Each v1 entry permits only `source`, `destination`, `installMode`, `excludeFromGit`, and `publishable`.
 
 | Property | Required | Behavior |
 |---|---:|---|
@@ -72,6 +72,7 @@ Existing packages may use explicit mappings:
 | `destination` | Yes | Relative path inside the scope root (worktree or user profile); cannot overlap another destination in the same scope. |
 | `installMode` | No | `Copy` (default) or `SymbolicLink`; values are case-sensitive. |
 | `excludeFromGit` | No | True by default. When enabled, reports whether the destination is ignored or adds it to the worktree's local exclude file. |
+| `publishable` | No | False by default. In either schema, marks a project copy or managed section as eligible for explicit `Install-DEConfiguration -Publish` authorization. This flag alone never publishes anything. |
 
 Legacy paths may use either slash style and are normalized for the platform. Rooted paths, traversal, empty or dot components, reserved Windows names, Git metadata names, and invalid filename characters are rejected. Legacy sources are relative to the package directory; glob sources are below `Files`.
 
@@ -111,9 +112,10 @@ Every v2 file mapping must declare `strategy` as `copy` or `merge`. Strategy is 
 
 V2 installation requires a selected project-scoped v2 package, exclusively
 project-scoped dependencies, and a [supported durable project transaction](TransactionJournal.md#invoking-recovery-and-filesystem-compatibility).
-A v1 package cannot use a v2 dependency. V2 user installation,
-synchronization, uninstall and removal of an installed managed mapping
-are not supported.
+A v1 package cannot use a v2 dependency. V2 user installation and personal
+synchronization are not supported. Published project files and managed
+sections support single-project, source-to-project synchronization. Use
+uninstall to release a published claim without removing repository content.
 
 Format defaults are defined in the packaged `Resources/Defaults.json` resource. Its schema and defaults versions, format IDs, extension assignments, merge support, and marker templates are validated while v2 manifests are read. Markdown and PowerShell provide marker defaults. JSON is recognized but does not support marker-based merging; structural JSON merging is not implemented. Unknown extensions require an explicit known format, and duplicate/ambiguous extension assignments in the defaults resource are rejected.
 

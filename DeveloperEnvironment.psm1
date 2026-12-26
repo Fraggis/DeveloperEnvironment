@@ -91,7 +91,7 @@ Register-ArgumentCompleter -CommandName Uninstall-DEConfiguration -ParameterName
 Register-ArgumentCompleter -CommandName Sync-DEConfiguration -ParameterName Configuration -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
 
-    foreach ($globalParameter in @('ProjectSearchPath', 'ExcludePath', 'Direction', 'PassThru')) {
+    foreach ($globalParameter in @('ProjectSearchPath', 'ExcludePath', 'PassThru')) {
         if ($fakeBoundParameters.ContainsKey($globalParameter)) { return }
     }
     foreach ($contextParameter in @('ProjectPath', 'ConfigurationRoot')) {
@@ -120,18 +120,27 @@ Register-ArgumentCompleter -CommandName Sync-DEConfiguration -ParameterName Conf
     foreach ($receipt in $receipts | Sort-Object Configuration) {
         if (-not $receipt.Configuration.StartsWith([string]$wordToComplete, [StringComparison]::OrdinalIgnoreCase) -or
             $receipt.ConfigurationRoot.Identity -cne $origin.identity) { continue }
+        $published = @($receipt.Files | Where-Object Published).Count -gt 0
+        $hasDirection = $fakeBoundParameters.ContainsKey('Direction')
+        if ($hasDirection -and (-not $published -or $fakeBoundParameters['Direction'] -ne 'ToDestinations')) { continue }
         try {
-            $plan = Get-ConfigurationSyncPlan -ProjectPath $projectRoot `
-                -ConfigurationRoot $configurationRoot -Configuration $receipt.Configuration
+            $plan = if ($published) {
+                New-ConfigurationPlan -ProjectPath $projectRoot -ConfigurationRoot $configurationRoot `
+                    -Configuration $receipt.Configuration -EnableProjectV2 -RefreshPublication
+            }
+            else {
+                Get-ConfigurationSyncPlan -ProjectPath $projectRoot `
+                    -ConfigurationRoot $configurationRoot -Configuration $receipt.Configuration
+            }
         }
         catch {
-            if ($_.Exception.Message -match '^(Configuration |ConfigurationRoot|Package |Invalid configuration manifest|Receipt |Provider |Dependency destination conflict|Destination |A shared receipt)') {
+            if ($_.Exception.Message -match '^(Configuration |ConfigurationRoot|Package |Invalid configuration manifest|Receipt |Provider |Dependency destination conflict|Destination |A shared receipt|Cannot publish |Managed section conflict)') {
                 continue
             }
             throw
         }
-        if (@($plan.Entries | Where-Object Action -eq 'Conflict').Count -gt 0 -or
-            @($plan.Entries | Where-Object Action -in @('Unchanged', 'ToProject', 'ToSource')).Count -eq 0) {
+        if (-not $published -and (@($plan.Entries | Where-Object Action -eq 'Conflict').Count -gt 0 -or
+            @($plan.Entries | Where-Object Action -in @('Unchanged', 'ToProject', 'ToSource')).Count -eq 0)) {
             continue
         }
         [Management.Automation.CompletionResult]::new(

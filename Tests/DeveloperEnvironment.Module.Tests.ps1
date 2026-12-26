@@ -174,7 +174,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             ForEach-Object Name) | Should -Be @('ProjectPath', 'ConfigurationRoot', 'Configuration')
         @($globalSet.Parameters | Where-Object Position -ge 0 | Sort-Object Position |
             ForEach-Object Name) | Should -Be @('ProjectSearchPath', 'ConfigurationRoot')
-        $projectSet.Parameters.Name | Should -Not -Contain 'Direction'
+        $projectSet.Parameters.Name | Should -Contain 'Direction'
         $globalSet.Parameters.Name | Should -Not -Contain 'ProjectPath'
         { Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<root>' `
                 -Configuration Example -ProjectSearchPath '<search>' } |
