@@ -987,6 +987,53 @@ Do not delay the urgent JobSearch application packages or existing P0 Auditor
 rollout for this command. Use the existing targeted read-only preview and recorded
 preflight evidence until the dedicated command is implemented and verified.
 
+### Deterministic Git branch reconciliation (deferred; non-blocking)
+
+Routine attended branch reconciliation should be a reusable deterministic
+operation, not a bespoke AI-led merge and full verification cycle each time.
+An observed reconciliation took about 15 minutes despite a successful merge
+and retained artifact checks; some execution/audit evidence remained blocked.
+The timing breakdown and root cause have not yet been established.
+
+- [ ] Design a standalone, project-agnostic Git utility with a read-only
+  plan and explicitly authorized apply/publish operations. Reuse the
+  [engineering preflight](#deterministic-engineering-preflight-deferred-not-an-application-package-dependency)
+  result where applicable, without coupling Git operations to configuration
+  installation or introducing another verification runner. Keep consuming
+  project policy authoritative for semantic decisions and required checks.
+- [ ] Resolve the selected worktree, remote default and active upstream
+  using live refs; record exact pre/post commit and tree identities.
+  Detect unchanged/behind/ahead/diverged refs, dirty worktrees, pending
+  Git operations, sibling worktrees and concurrent ref changes. Provide a
+  cheap no-op path, safe fast-forward or ordinary merge where authorized,
+  and an actionable stop when ownership or semantic conflicts need judgment.
+  Never implicitly reset, rebase, stash, force-push, switch another worktree
+  or discard user work. Protect approved local and published commits.
+- [ ] Classify the actual incoming changes and bind verification reuse to
+  unchanged relevant inputs and execution context under the existing
+  incremental verification policy. Verify ancestry and explicitly protected
+  artifact hashes; check only affected requirements. Escalate unresolved
+  conflicts and mandatory verification failures, not ordinary Git operations.
+  Preserve a clean, pinned baseline suitable for isolated parallel worktrees.
+- [ ] Produce a compact machine-readable receipt with ref/ancestry,
+  diff scope, artifact identity, reused/invalidated evidence, blockers and
+  operation timings. Differentiate deterministic execution from observed
+  model activity, waiting and troubleshooting using existing AgentAudit
+  interfaces; do not infer missing audit boundaries or duplicate its collector.
+- [ ] Test no-op, fast-forward, divergent merge, conflict, unavailable remote,
+  dirty/index/pending operations, concurrent ref updates, isolated worktrees,
+  preservation of approved commits/artifacts, verification invalidation and
+  safe refusal of unauthorized publication in disposable repositories.
+  Benchmark the common paths and compare against an observed manual run.
+  Require no model for ordinary deterministic cases; uncertain semantic
+  decisions remain with the authorized project's coordinator.
+
+This is deferred improvement work, not a prerequisite for the current
+year-end application packages or a change to any existing release gate.
+Continue with the existing attended reconciliation workflow until the utility
+is implemented and verified. Do not start implementation on the application
+delivery path.
+
 ### Provision external development tools
 
 A configuration package should eventually be able to declare external
