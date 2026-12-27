@@ -960,10 +960,24 @@ or modify other projects as a side effect of the read-only check.
   actual client instruction/role discovery; do not claim the latter from file
   presence or a successful install. Keep private paths and raw evidence local;
   expose an allowlisted portable projection for AgentAudit.
+- [ ] Extend the preflight result with execution-capability probes defined by
+  the consuming project's approved verification prerequisites, following the
+  shared execution-capability preflight policy. Run them in the actual assigned
+  execution context; a primary-shell probe cannot certify a specialist.
+  Reuse existing verification adapters and launch paths; do not create a second
+  runner or execute arbitrary unapproved commands. Report expected/observed
+  executable and version, launch/exit status, dependency/wrapper and access
+  checks, diagnostic category, scope/freshness and local evidence references.
+  Distinguish blocked environment from candidate checks not yet run.
 - [ ] Verify quiet no-op, changed/missing mapping, shared user dependency,
   divergent local content, inaccessible source, stale receipt and multiple-worktree
-  cases. Measure deterministic overhead and validate the structured output;
-  no AI inference or global deployment for normal preflight.
+  cases. Add execution-capability fixtures for missing executable, incompatible
+  version, denied access, child-process launch failure despite tool discovery,
+  and a passing probe after authorized recovery. Include the observed AgentAudit
+  PowerShell parser launch failure once its native diagnostic and reproducible
+  cause are established; don't assume the root cause. Verify correct invalidation
+  when launch context changes. Measure deterministic overhead and validate the
+  structured output; no AI inference or global deployment for normal preflight.
 - [ ] Coordinate the versioned result contract with [AgentAudit](https://github.com/Fraggis/AgentAudit)
   for evidence ingestion; DeveloperEnvironment owns the producer, AgentAudit
   owns normalization, scope binding and compliance reporting. Do not duplicate
