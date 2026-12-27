@@ -939,6 +939,40 @@ Most ideas below are not prerequisites for finishing the current feature.
 The examples illustrate possible designs; they are not supported
 configuration syntax.
 
+### Deterministic engineering preflight (deferred; not an application-package dependency)
+
+Provide a reusable read-only preflight command for one explicitly selected
+project/worktree. The shared engineering preflight policy defines when it is
+required; DeveloperEnvironment owns the configuration inspection and result
+contract. Reuse existing discovery, receipt, dependency and preview APIs rather
+than inventing a second synchronization engine. Determine relevant installed
+packages, approved source identity, managed-content drift and conflicts; inspect
+project versus shared-user ownership. Report up-to-date as a cheap no-op, required
+updates as a targeted plan, and unavailable or conflicting evidence as such.
+Keep applying changes separate and subject to existing authorized installer
+operations. Do not fetch, deploy, write receipts, install tooling, invoke a model
+or modify other projects as a side effect of the read-only check.
+
+- [ ] Design the command and versioned, compact structured result: scope and
+  source revision, configuration/receipt identity, expected versus observed
+  state, relevant dependency coverage, per-check status, necessary update plan,
+  timings and evidence references. Distinguish configuration inspection from
+  actual client instruction/role discovery; do not claim the latter from file
+  presence or a successful install. Keep private paths and raw evidence local;
+  expose an allowlisted portable projection for AgentAudit.
+- [ ] Verify quiet no-op, changed/missing mapping, shared user dependency,
+  divergent local content, inaccessible source, stale receipt and multiple-worktree
+  cases. Measure deterministic overhead and validate the structured output;
+  no AI inference or global deployment for normal preflight.
+- [ ] Coordinate the versioned result contract with [AgentAudit](https://github.com/Fraggis/AgentAudit)
+  for evidence ingestion; DeveloperEnvironment owns the producer, AgentAudit
+  owns normalization, scope binding and compliance reporting. Do not duplicate
+  installer inspection in AgentAudit.
+
+Do not delay the urgent JobSearch application packages or existing P0 Auditor
+rollout for this command. Use the existing targeted read-only preview and recorded
+preflight evidence until the dedicated command is implemented and verified.
+
 ### Provision external development tools
 
 A configuration package should eventually be able to declare external
