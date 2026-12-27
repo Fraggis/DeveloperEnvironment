@@ -987,6 +987,39 @@ Do not delay the urgent JobSearch application packages or existing P0 Auditor
 rollout for this command. Use the existing targeted read-only preview and recorded
 preflight evidence until the dedicated command is implemented and verified.
 
+### Authorized configuration provisioning for new Git worktrees (deferred; non-blocking)
+
+A new isolated worktree created for parallel engineering work had the
+correct tracked baseline but lacked the local, Git-excluded managed Reviewer
+contract. The application-specific work could not begin until the existing
+managed role package was explicitly provisioned. A clean Git checkout is not
+evidence of a fully provisioned development environment.
+
+- [ ] Design a deterministic worktree initialization/preflight plan that
+  identifies the approved project package selection, dependencies and source
+  revision from the authorized parent/project scope and the selected worktree.
+  Use the existing [engineering preflight](#deterministic-engineering-preflight-deferred-not-an-application-package-dependency)
+  result and installer preview/apply operations; do not copy installed files
+  directly, infer new package authorization, or add a second installer.
+  Link source resolution to the [shared bootstrap backlog](https://github.com/Fraggis/DeveloperEnvironment.Configurations/blob/feature/user-scoped-configurations/Docs/MultiAgentEngineeringWorkflow.md#shared-bootstrap-and-copilot-integration).
+- [ ] Provision only authorized worktree-local packages and dependencies;
+  preserve shared user-scope ownership, receipts, Git exclusions, sibling
+  worktrees and existing unmanaged or divergent content. Coordinate any
+  shared Git metadata or receipt mutation safely; only the necessary setup
+  step may serialize, not independent downstream work. Keep planning read-only
+  and require scoped authorization before applying new installations.
+- [ ] Verify exact managed bytes, receipts, exclusions and dependency
+  ownership; expose client reload/discovery prerequisites and actual effective
+  role discovery separately. Test clean and already-provisioned worktrees,
+  concurrent initialization, stale/changed sources, conflicting local files,
+  interrupted setup and repeated no-op initialization in isolated fixtures.
+  Keep this reusable with the planned Git reconciliation utility without
+  requiring it for ordinary worktree setup.
+
+Do not block current application delivery on this enhancement. Use the existing
+explicitly authorized scoped installer workflow until it is implemented and
+verified.
+
 ### Deterministic Git branch reconciliation (deferred; non-blocking)
 
 Routine attended branch reconciliation should be a reusable deterministic
