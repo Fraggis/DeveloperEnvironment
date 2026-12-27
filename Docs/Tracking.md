@@ -469,8 +469,11 @@ publication suite passed 20/20 on the unchanged engine.
 A fresh Codex chat launched both named roles with history disabled and
 without routing overrides. The client did not expose per-role configuration
 provenance, so that probe alone does not establish project-local discovery.
-A separate read-only CLI session also returned two role acknowledgments,
-but its structured events did not identify the loaded role definitions.
+A separate read-only CLI session acknowledged both roles. Local telemetry
+linked the two spawn requests, confirmed that both requested no inherited
+history and no overrides, and observed GPT-6 Luna / low for Tester and
+GPT-6.2 Sol / medium for Reviewer. It did not identify the loaded role
+definitions or independently establish the child history boundary.
 
 User receipt migration, cross-scope coordination and global sync redesign
 remain out of scope.
