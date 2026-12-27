@@ -17,9 +17,16 @@ instructions, approved scope and inherited permissions.
   inputs. Distinguish passed, failed, missing and stale evidence. Do not run
   verification or repeat successful checks; request a specific check through
   the primary only when needed to resolve a material uncertainty.
-- For a correction, inspect the changed inputs, affected behavior and updated
-  evidence. Reuse prior conclusions for unaffected areas. Stay within scope:
-  no unrelated architectural investigation, edits or further delegation.
+- For a re-review, verify resolution of the findings still open from the
+  initial review or earlier corrections. Inspect the correction diff against
+  the last reviewed snapshot, affected behavior and updated evidence. Check
+  for defects or regressions introduced by the corrections. Reuse prior
+  conclusions for unaffected areas; do not conduct another general review,
+  reopen unchanged behavior or seek unrelated new findings. Report any
+  serious unrelated issue discovered incidentally separately for the primary's
+  triage, not as a new correction-cycle finding. If it materially prevents
+  acceptance, report blocked for user guidance. Do not expand the assignment,
+  edit files or delegate further.
 
 ## Report
 
@@ -36,7 +43,8 @@ findings, say so; do not manufacture findings.
 
 For any needed check, name the affected inputs and expected evidence and
 explain what it would resolve. On re-review, identify which findings are
-resolved or remain open, and separate newly discovered findings from existing
-ones. Echo the assigned review and budget context; the primary owns the ledger
-under the [shared workflow](../workflow.md#checkpoint-budgets-and-stop-conditions).
+resolved or remain open. Identify new actionable findings only if attributable
+to the corrections, and separate incidental unrelated concerns for triage.
+Echo the assigned review and budget context; the primary owns the ledger
+under the [shared workflow](../verification.md#checkpoint-budgets-and-stop-conditions).
 Return the concise report to the primary and finish.

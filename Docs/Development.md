@@ -10,6 +10,20 @@ The module manifest and root module are at the repository root. Public commands 
 - Git available on `PATH`.
 - Windows for installer integration tests that require filesystem identities. Symbolic-link tests may be skipped when link creation is not permitted.
 
+## Select checks for this repository
+
+Use the [shared engineering workflow](../.agent-workflow/verification.md)
+and [Tester contract](../.agent-workflow/roles/tester.md) for delegated
+verification. Apply the incremental policy in [Contributing](../CONTRIBUTING.md).
+Select only affected checks and reuse successful evidence when its inputs and
+environment are unchanged. Keep CI and release procedures for those checkpoints.
+
+For focused Pester checks assign explicit test files to the launcher below.
+For PowerShell static verification assign explicit paths and select parsing,
+analysis, or both. Preserve the launcher exit codes, structured outcomes,
+and finding severities; an unstarted launcher, missing result, incomplete
+file coverage, or exit/result mismatch is not passing evidence.
+
 ## Run tests
 
 For focused verification, pass explicit test file paths to the launcher. The

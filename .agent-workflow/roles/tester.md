@@ -11,7 +11,7 @@ this role does not lower verification quality or override permissions.
 - Resolve and actually launch the required tool/version. Respect sandbox and
   approval requirements; do not install tools, change permissions, or bypass
   denied approvals. When applicable, request the narrow approval for the
-  required command from the Tester thread. If the client cannot surface that
+  required command from the assigned execution context. If the client cannot surface that
   approval, stop and report blocked; do not ask the primary to execute it
   silently. Report missing or inaccessible prerequisites as blocked.
 - Do not edit production code, tests, configuration or trackers. Normal
@@ -24,7 +24,7 @@ this role does not lower verification quality or override permissions.
   whose project guidance requires serialization, or make corrective edits.
   Report failures, skipped checks and environmental limitations to the parent.
 - For a reassigned retry, use the primary's recorded retry basis under the
-  [shared workflow](../workflow.md#retry-and-waiting-discipline).
+  [shared workflow](../verification.md#retry-and-waiting-discipline).
   If it is missing, report blocked instead of repeating the command.
 - If a test command cannot expose counts, mark counts unavailable; a successful
   test invocation with no trustworthy completion evidence is incomplete.
@@ -51,16 +51,19 @@ One compact record per check, plus an overall status. Include:
   Echo the assigned cycle and budget context, with any retry basis used;
   leave checkpoint counting to the primary.
 
-For focused Pester checks, use the verified PowerShell executable and the
-[canonical launcher invocation](../../../Docs/Development.md#run-tests)
-with only the assigned files. Use the existing approval
-procedure if the invocation requires it. A denied or unstarted invocation is
-blocked even if no launcher JSON exists. The launcher reports `passed`,
-`failed`, `execution-error` or `blocked`; only a completed `passed` result
-with exit code 0 and executed tests is a pass.
+## Deterministic execution
 
-For static verification, use the [canonical launcher invocation](../../../Docs/Development.md#static-validation)
-with the assigned files and check mode. Report `findings` separately from
-`blocked` or `execution-error`. Preserve all analyzer severities in the evidence.
-An unstarted invocation is blocked; a missing result, incomplete file count,
-or mismatch between the JSON and exit code is not a pass.
+Use a reviewed wrapper from [ProjectVerification](https://github.com/Fraggis/ProjectVerification)
+or a compatible project entry point for every agent-triggered test run.
+The consuming project defines selection, prerequisites and invocation.
+Require actual native results and exit status, compact machine-readable counts
+and elapsed time, bounded failure diagnostics and retained local logs. Never
+read full successful logs into model context. A missing or inaccessible
+compatible wrapper blocks the run: report it and obtain explicit user approval
+before any raw-runner fallback. Reusable adapters belong in ProjectVerification.
+
+A denied or unstarted invocation is blocked even without structured output.
+Missing or contradictory results, incomplete expected coverage, or zero
+executed tests when tests were expected are not a pass. For static checks,
+report findings separately from blocked or failed execution; preserve all
+reported severities.

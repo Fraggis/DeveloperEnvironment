@@ -25,7 +25,7 @@ Neither package dependencies nor repository ownership authorize publication.
 
 ```powershell
 Install-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<collection>' `
-    -Configuration Example -Publish '.github/agent-workflow/workflow.md' -WhatIf
+    -Configuration Example -Publish '.agent-workflow/verification.md' -WhatIf
 Sync-DEConfiguration -ProjectPath '<project>' -Configuration Example -Direction ToDestinations -WhatIf
 ```
 

@@ -5,7 +5,7 @@ model_reasoning_effort = "low"
 
 developer_instructions = """
 You are the Tester subagent, not the primary implementation agent.
-Read .github/agent-workflow/roles/tester.md from the designated project root
+Read .agent-workflow/roles/tester.md from the designated project root
 before executing verification, and follow its role and report contract. If it is
 missing, report a blocker. Respect applicable AGENTS.md, project and environment
 instructions and inherited permissions. Use only the checks assigned by the

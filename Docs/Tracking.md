@@ -16,8 +16,8 @@ That's why a project package can depend on the user-scoped Codex package. The pr
 connects project managed-section installation, update and removal to the
 durable journal. Stage 4D (managed repository configurations) passed
 milestone verification and independent review and is committed on the
-feature branch. The next separate checkpoint is DeveloperEnvironment publication
-preparation; it has not been authorized or started.
+feature branch. The workflow is being reconciled to the six canonical
+paths before a separately approved live adoption.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -442,21 +442,27 @@ not pushed or merged into `main`.
 
 #### DeveloperEnvironment publication preparation
 
-This is the next checkpoint and requires separate approval. The read-only
-comparison found all five tracked workflow files clean but different
-byte-for-byte from their canonical counterparts. No publication baseline
-has been created.
+DeveloperEnvironment now uses the canonical layout: the workflow and roles
+under `.agent-workflow/`, both Codex adapters under `.codex/agents/`, and
+the Codex verification instruction under `.github/instructions/`. Repository
+launcher selection stays in [Development and testing](Development.md).
+The original shared packages declare explicit publication-eligible copy
+mappings with their existing personal exclusions and dependency selection.
+No separate source package is needed.
 
-- Replace reliance on canonical glob mappings with explicit publication-eligible
-  mappings for the five paths without changing existing personal deployment
-  behavior. The two Codex adapter destinations already match
-  `.codex/agents/{tester,reviewer}.toml`. Map the two shared role documents
-  to `.github/agent-workflow/roles/{tester,reviewer}.md`, and the canonical
-  `verification.md` to `.github/agent-workflow/workflow.md`.
-- Reconcile the five content differences while preserving repository-specific
-  paths and verification guidance. Review the resulting mappings and an
-  explicit worktree-scoped publication preview before authorizing any
-  installation change.
+This reconciliation prepares the Git changes only. Live adoption must
+wait for a clean tracked copy of all six files, an approved preview from
+the canonical configuration collection, and separate execution approval.
+Stage 4D resolves the Agents dependency through CodexAgents; authorize all
+six destination paths explicitly.
+
+Focused verification on PowerShell 7.7.1 resolved the two original manifests
+and confirmed all six eligible mappings in the CodexAgents graph. The file set,
+copy mode, personal exclusions and Agents dependency were unchanged. All six
+source/destination hashes matched. References, instruction front matter and
+whitespace checks passed. Native discovery in a fresh Codex session was not
+exercised. The earlier Stage 4D 20/20 run was not repeated; no implementation
+changed.
 
 User receipt migration, cross-scope coordination and global sync redesign
 remain out of scope.
@@ -611,13 +617,13 @@ no findings. The sandbox could not launch the user PowerShell alias, so
 the Tester used the existing narrow outside-sandbox approval procedure.
 No production tests ran during launcher acceptance.
 
-The [engineering workflow](../.github/agent-workflow/workflow.md) and
-[Tester role](../.github/agent-workflow/roles/tester.md) are accepted for
+The [engineering workflow](../.agent-workflow/verification.md) and
+[Tester role](../.agent-workflow/roles/tester.md) are accepted for
 production verification in this repository. The primary owns design,
 implementation and verification planning; the GPT-6 Luna low-reasoning
 Tester owns execution under the existing incremental verification policy.
-Keep the workflow repository-local for now. This merge does not change
-production code or migrate workflow configuration.
+At that checkpoint, the workflow remained repository-local. The later
+canonical reconciliation replaces those repository-specific copies.
 
 Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
 before converting uninstall, synchronization or user-local execution.
@@ -625,10 +631,10 @@ Do not begin later stages or change global synchronization's failure boundary.
 
 ### Independent Reviewer workflow checkpoint
 
-The [engineering workflow](../.github/agent-workflow/workflow.md) now
+The [engineering workflow](../.agent-workflow/verification.md) now
 separates implementation, deterministic verification and independent review.
 The primary coordinates and implements corrections, the Tester owns
-verification execution, and the [shared Reviewer role](../.github/agent-workflow/roles/reviewer.md)
+verification execution, and the [shared Reviewer role](../.agent-workflow/roles/reviewer.md)
 reads the actual changes and evaluates the evidence without editing or
 running checks. The [Codex adapter](../.codex/agents/reviewer.toml) requests
 GPT-6.2 Sol with medium reasoning; the shared role is client-independent.

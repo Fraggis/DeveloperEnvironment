@@ -21,12 +21,10 @@ workflow supplements those instructions; it does not lower verification quality.
 - Select focused tests, relevant builds, parsing, static analysis and diff checks
   according to the project's incremental policy. Include broader checks when
   shared infrastructure changes or a review/release checkpoint requires them.
-- For focused Pester verification, assign explicit test files to
-  [Invoke-PesterVerification.ps1](../../Build/Invoke-PesterVerification.ps1).
-- For PowerShell static verification, assign explicit files and select parsing,
-  analysis, or both with the
-  [canonical static launcher](../../Docs/Development.md#static-validation).
-  Keep the existing CI and release procedures for those checkpoints.
+- Have the consuming project define verification selection, prerequisites
+  and entry points. For every agent-triggered test run, select a reviewed
+  ProjectVerification wrapper or a compatible project entry point as
+  described in the Tester contract. Do not prescribe consumer launchers here.
 - Delegate the entire selected verification set to one Tester before running
   any verification command. Include prerequisite discovery, tool/OS version
   checks, launch probes, sandbox and exit-code diagnostics, and diff checks as
@@ -57,8 +55,9 @@ workflow supplements those instructions; it does not lower verification quality.
    baseline and working snapshot, including staged, unstaged and relevant new
    files. Freeze those inputs during verification and review.
 2. The Tester runs the selected deterministic checks and returns its evidence.
-3. The primary selects the client-specific Reviewer role (in Codex, the
-   custom `reviewer` agent). Supply the approved requirements, scope,
+3. For each independent review checkpoint, the primary starts a fresh
+   independent Reviewer through the active client adapter, explicitly without
+   inherited parent conversation. Supply the approved requirements, scope,
    worktree, baseline, snapshot identity, and compact verification evidence
    with references for any necessary detail. The Reviewer reads the actual
    changes in that worktree rather than receiving a pasted diff or relying on
@@ -70,9 +69,20 @@ workflow supplements those instructions; it does not lower verification quality.
    improvements do not trigger corrections.
 5. After a fix, the Tester reruns only checks whose relevant inputs or
    assumptions changed. Pass the new snapshot, affected evidence and open
-   findings to the Reviewer for a focused re-review. Reuse the same Reviewer
-   context when available; do not resend unrelated history, reread unaffected
-   files, re-review unchanged behavior or repeat valid verification.
+   findings to the same Reviewer for a focused re-review, identifying the
+   corrections since its last reviewed snapshot. Reuse that Reviewer for all
+   correction and re-review cycles within this checkpoint. Do not start a new
+   Reviewer merely because the candidate changed. If that Reviewer cannot be
+   resumed, report the blocker and obtain user guidance before replacing it.
+   Limit re-review to resolution of outstanding findings from the initial review
+   or earlier corrections and any defects or regressions introduced by the
+   latest corrections, with affected evidence.
+   Do not resend unrelated history, reread unaffected files, re-review unchanged
+   behavior, repeat valid verification or open a new general review. Separately
+   triage incidentally discovered unrelated defects; do not automatically add
+   them to the correction cycle. If a material unrelated concern prevents
+   acceptance, stop and request user guidance. A broader independent review
+   requires a separate user-approved checkpoint.
 6. The Reviewer returns an acceptable, changes required or blocked outcome.
    Do not treat unavailable review or required evidence as acceptance.
 
@@ -138,12 +148,6 @@ fallback. Exhaustion is not acceptance and never waives a required gate.
   assignments and focused follow-ups. Specialists report evidence against
   that assignment; the primary updates the ledger and decides whether any
   further attempt is allowed.
-
-For new Codex Tester and Reviewer agents, select the project-local named role
-via `agent_type`, explicitly set `fork_turns: "none"`, and leave model and effort
-overrides unset. Give each a concise, self-contained assignment with the
-applicable role contract, snapshot, scope, evidence and budget context. Do not
-substitute a generic agent or a client that cannot express these spawn settings.
 
 ## User checkpoints
 
