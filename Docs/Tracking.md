@@ -1042,12 +1042,34 @@ The timing breakdown and root cause have not yet been established.
   and an actionable stop when ownership or semantic conflicts need judgment.
   Never implicitly reset, rebase, stash, force-push, switch another worktree
   or discard user work. Protect approved local and published commits.
-- [ ] Classify the actual incoming changes and bind verification reuse to
-  unchanged relevant inputs and execution context under the existing
-  incremental verification policy. Verify ancestry and explicitly protected
-  artifact hashes; check only affected requirements. Escalate unresolved
-  conflicts and mandatory verification failures, not ordinary Git operations.
-  Preserve a clean, pinned baseline suitable for isolated parallel worktrees.
+- [ ] Classify the actual incoming changes against the consuming task's
+  declared relevant inputs, not merely whether a remote ref advanced. Resolve
+  direct and transitive source, policy, configuration, implementation, target
+  identity and verification dependencies from the approved task contract.
+  Support deterministic record-level comparison of shared structured data
+  when the consumer defines a reliable identity and dependency contract;
+  a change elsewhere in the same file need not invalidate the target, but
+  an unknown schema, ambiguous dependency or unclassified change may be
+  material. Do not rely on filename allowlists alone or infer irrelevance
+  from an unchanged title.
+- [ ] Distinguish a verified unchanged baseline, a verified unrelated remote
+  delta, an affected task input, and unknown or conflicting scope. Under an
+  explicitly approved consumer policy, let independent work start or continue
+  on its clean pinned baseline when all relevant inputs are proven unchanged;
+  record the observed newer remote tip, exact diff and evidence of irrelevance.
+  Do not force an otherwise unnecessary merge, restart, redeployment or
+  re-review solely to achieve latest-tip ancestry during draft preparation.
+  Never claim the newer tip is an ancestor when it is not. Defer unrelated
+  integration to the coordinator's normal serialized integration/release
+  checkpoint; refresh refs and re-evaluate material changes before acceptance.
+  If a relevant input changes, invalidate and reconcile only affected work;
+  if classification is unknown or conflicts remain, stop the affected work
+  for a focused decision. Preserve existing required gates and any stricter
+  consumer policy until its change is separately approved and deployed.
+  Verify ancestry and explicitly protected artifact hashes, and bind
+  verification reuse to unchanged relevant inputs and execution context under
+  the existing incremental verification policy. Escalate unresolved conflicts
+  and mandatory verification failures, not ordinary unrelated Git operations.
 - [ ] Produce a compact machine-readable receipt with ref/ancestry,
   diff scope, artifact identity, reused/invalidated evidence, blockers and
   operation timings. Differentiate deterministic execution from observed
@@ -1057,7 +1079,14 @@ The timing breakdown and root cause have not yet been established.
   dirty/index/pending operations, concurrent ref updates, isolated worktrees,
   preservation of approved commits/artifacts, verification invalidation and
   safe refusal of unauthorized publication in disposable repositories.
-  Benchmark the common paths and compare against an observed manual run.
+  Include a pinned parallel task whose default branch receives unrelated
+  candidate/watchlist records (including unrelated rows in a shared file):
+  establish no restart or re-verification is needed, then integrate normally.
+  Contrast a change to the assigned target, source evidence, policy, renderer,
+  dependency or verification input, plus unknown schema and concurrent ref
+  movement. Confirm only affected work is invalidated and unknown scope
+  cannot be treated as unrelated. Benchmark the common paths and compare
+  against an observed manual run.
   Require no model for ordinary deterministic cases; uncertain semantic
   decisions remain with the authorized project's coordinator.
 
