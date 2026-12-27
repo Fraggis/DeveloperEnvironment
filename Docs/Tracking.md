@@ -16,8 +16,8 @@ That's why a project package can depend on the user-scoped Codex package. The pr
 connects project managed-section installation, update and removal to the
 durable journal. Stage 4D (managed repository configurations) passed
 milestone verification and independent review and is committed on the
-feature branch. The workflow is being reconciled to the six canonical
-paths before a separately approved live adoption.
+feature branch. DeveloperEnvironment has adopted all six canonical workflow
+files as tracked, managed publications.
 
 If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
 
@@ -450,19 +450,27 @@ The original shared packages declare explicit publication-eligible copy
 mappings with their existing personal exclusions and dependency selection.
 No separate source package is needed.
 
-This reconciliation prepares the Git changes only. Live adoption must
-wait for a clean tracked copy of all six files, an approved preview from
-the canonical configuration collection, and separate execution approval.
-Stage 4D resolves the Agents dependency through CodexAgents; authorize all
-six destination paths explicitly.
+The reconciliation is committed as `47aef74`. On PowerShell 7.7.1, the
+Stage 4D preview using the committed canonical packages proposed six
+adoptions and no file writes. Live installation reported six adoptions and
+zero installs or updates. Post-verification found six tracked,
+unignored files matching their canonical sources and receipt baselines,
+the expected provider provenance, and no pending worktree or shared
+transaction record. The existing personal installation retained its
+ownership and exclusions.
 
-Focused verification on PowerShell 7.7.1 resolved the two original manifests
-and confirmed all six eligible mappings in the CodexAgents graph. The file set,
-copy mode, personal exclusions and Agents dependency were unchanged. All six
-source/destination hashes matched. References, instruction front matter and
-whitespace checks passed. Native discovery in a fresh Codex session was not
-exercised. The earlier Stage 4D 20/20 run was not repeated; no implementation
-changed.
+Five existing consumers were checked with targeted installation previews,
+not global synchronization. Four needed four personal file updates each;
+the fifth was already current. The post-check verified source and receipt
+hashes, ownership, Git exclusions and shared dependency registrations for
+all five. No consumer production suites were rerun. The earlier Stage 4D
+publication suite passed 20/20 on the unchanged engine.
+
+A fresh Codex chat launched both named roles with history disabled and
+without routing overrides. The client did not expose per-role configuration
+provenance, so that probe alone does not establish project-local discovery.
+A separate read-only CLI session also returned two role acknowledgments,
+but its structured events did not identify the loaded role definitions.
 
 User receipt migration, cross-scope coordination and global sync redesign
 remain out of scope.
