@@ -1129,6 +1129,11 @@ The timing breakdown and root cause have not yet been established.
   successful publication despite sibling failure in disposable repositories.
   Keep package orchestration and domain validation with the consuming project;
   reuse Git and preflight primitives, not another reconciliation engine.
+  The shared Architect/Coordinator contracts are configuration-source policy,
+  not engine roles. Verify normal explicit manifest mapping, receipt ownership,
+  Git exclusion, preview/no-op, tracked publication and selective upgrades for
+  the expanded Agents package; avoid hard-coded role file counts. Do not add a
+  second installer, orchestration service or automatic global deployment.
   This is deferred, not a reason to migrate or interrupt current work.
 
 This is deferred improvement work, not a prerequisite for the current
