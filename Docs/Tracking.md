@@ -939,7 +939,9 @@ Most ideas below are not prerequisites for finishing the current feature.
 The examples illustrate possible designs; they are not supported
 configuration syntax.
 
-### Deterministic engineering preflight (deferred; not an application-package dependency)
+<a id="deterministic-engineering-preflight-deferred-not-an-application-package-dependency"></a>
+
+### Deterministic engineering preflight (P0 minimum; broader checks follow)
 
 Provide a reusable read-only preflight command for one explicitly selected
 project/worktree. The shared engineering preflight policy defines when it is
@@ -983,9 +985,21 @@ or modify other projects as a side effect of the read-only check.
   owns normalization, scope binding and compliance reporting. Do not duplicate
   installer inspection in AgentAudit.
 
-Do not delay the urgent JobSearch application packages or existing P0 Auditor
-rollout for this command. Use the existing targeted read-only preview and recorded
-preflight evidence until the dedicated command is implemented and verified.
+Prioritize the minimum read-only producer for the acceptance-critical
+[AgentAudit P0 evidence recovery](https://github.com/Fraggis/AgentAudit/blob/feature/p0-auditor-integration/Docs/Tracking.md#p0-audit-evidence-recovery).
+Agree the versioned contract before implementation: approved source/ref or pin,
+scope/worktree, receipt and managed-state identities, per-check status and
+freshness/provenance. Supply the record for AgentAudit to bind to its actual
+native invocation; do not create or infer client thread identities here.
+Effective instruction/role discovery belongs to client integration, and actual
+execution-probe results must come from the assigned context. Distinguish the
+producer's observed configuration state from client discovery and role dispatch.
+Use existing approved source selection and discovery; coordinate the bootstrap
+source-location correction in the configuration collection. Broader probes and
+timing depth follow after the minimal producer is accepted. Existing scoped
+preview supports provisional work, not an accepted final audit. Keep the
+separately tracked deterministic branch reconciliation utility independent;
+no production package migration or unrelated Stage 5 work is required.
 
 ### Authorized configuration provisioning for new Git worktrees (deferred; non-blocking)
 
@@ -998,7 +1012,7 @@ evidence of a fully provisioned development environment.
 - [ ] Design a deterministic worktree initialization/preflight plan that
   identifies the approved project package selection, dependencies and source
   revision from the authorized parent/project scope and the selected worktree.
-  Use the existing [engineering preflight](#deterministic-engineering-preflight-deferred-not-an-application-package-dependency)
+  Use the existing [engineering preflight](#deterministic-engineering-preflight-p0-minimum-broader-checks-follow)
   result and installer preview/apply operations; do not copy installed files
   directly, infer new package authorization, or add a second installer.
   Link source resolution to the [shared bootstrap backlog](https://github.com/Fraggis/DeveloperEnvironment.Configurations/blob/feature/user-scoped-configurations/Docs/MultiAgentEngineeringWorkflow.md#shared-bootstrap-and-copilot-integration).
@@ -1030,7 +1044,7 @@ The timing breakdown and root cause have not yet been established.
 
 - [ ] Design a standalone, project-agnostic Git utility with a read-only
   plan and explicitly authorized apply/publish operations. Reuse the
-  [engineering preflight](#deterministic-engineering-preflight-deferred-not-an-application-package-dependency)
+  [engineering preflight](#deterministic-engineering-preflight-p0-minimum-broader-checks-follow)
   result where applicable, without coupling Git operations to configuration
   installation or introducing another verification runner. Keep consuming
   project policy authoritative for semantic decisions and required checks.
