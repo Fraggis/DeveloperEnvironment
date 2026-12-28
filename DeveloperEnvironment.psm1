@@ -21,6 +21,7 @@ foreach ($implementationModule in @(
     Import-Module -Name $implementationPath -Scope Local -ErrorAction Stop
 }
 
+. (Join-Path $PSScriptRoot 'Public\Get-DEEngineeringPreflight.ps1')
 . (Join-Path $PSScriptRoot 'Public\Install-DEConfiguration.ps1')
 . (Join-Path $PSScriptRoot 'Public\Sync-DEConfiguration.ps1')
 . (Join-Path $PSScriptRoot 'Public\Uninstall-DEConfiguration.ps1')
@@ -150,4 +151,4 @@ Register-ArgumentCompleter -CommandName Sync-DEConfiguration -ParameterName Conf
     }
 }
 
-Export-ModuleMember -Function Install-DEConfiguration, Sync-DEConfiguration, Uninstall-DEConfiguration
+Export-ModuleMember -Function Get-DEEngineeringPreflight, Install-DEConfiguration, Sync-DEConfiguration, Uninstall-DEConfiguration

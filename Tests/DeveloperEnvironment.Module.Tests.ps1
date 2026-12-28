@@ -11,6 +11,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             -OutputDirectory $script:stageParent
         $script:manifestPath = Join-Path $script:stagedModuleRoot 'DeveloperEnvironment.psd1'
         $script:expectedCommands = @(
+            'Get-DEEngineeringPreflight'
             'Install-DEConfiguration'
             'Sync-DEConfiguration'
             'Uninstall-DEConfiguration'
@@ -76,6 +77,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             'Modules\ConfigurationReceipt.psm1'
             'Modules\ConfigurationSync.psm1'
             'Modules\ConfigurationUserScope.psm1'
+            'Public\Get-DEEngineeringPreflight.ps1'
             'Public\Install-DEConfiguration.ps1'
             'Public\Sync-DEConfiguration.ps1'
             'Public\Uninstall-DEConfiguration.ps1'
@@ -187,7 +189,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
 `$ErrorActionPreference = 'Stop'
 Import-Module '$quotedManifest' -ErrorAction Stop
 `$PSModuleAutoLoadingPreference = 'None'
-foreach (`$name in @('Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration')) {
+foreach (`$name in @('Get-DEEngineeringPreflight', 'Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration')) {
     `$resolved = Get-Command -Name `$name -ErrorAction SilentlyContinue
     if (`$null -eq `$resolved -or `$resolved.ModuleName -ne 'DeveloperEnvironment') {
         throw "Public command not available from DeveloperEnvironment: `$name"
@@ -218,6 +220,7 @@ foreach (`$name in @(
 
     It 'provides help and examples for every exported command' {
         $requiredParameters = @{
+            'Get-DEEngineeringPreflight' = @{ SourceRevision = 'explicit pin'; Portable = 'allowlisted' }
             'Install-DEConfiguration' = @{
                 ProjectPath = 'worktree root'
                 ConfigurationRoot = 'configuration packages'
@@ -242,6 +245,7 @@ foreach (`$name in @(
             }
         }
         $expectedHelpDetails = @{
+            'Get-DEEngineeringPreflight' = @('receipt discovery', 'installer planning')
             'Install-DEConfiguration' = @(
                 'dependency graph', 'destination', 'transaction', 'symbolic links', 'v5 receipts', 'v4-only worktrees'
             )

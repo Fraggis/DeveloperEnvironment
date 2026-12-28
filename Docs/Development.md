@@ -292,7 +292,7 @@ $manifest = Join-Path $destination 'DeveloperEnvironment\DeveloperEnvironment.ps
 $module = Test-ModuleManifest -Path $manifest -ErrorAction Stop
 if ($module.Version -ne [version]$version) { throw 'Unexpected package version.' }
 Import-Module $manifest -Force -ErrorAction Stop
-$expected = 'Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration'
+$expected = 'Get-DEEngineeringPreflight', 'Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration'
 if (Compare-Object ($expected | Sort-Object) (
     Get-Command -Module DeveloperEnvironment | Select-Object -ExpandProperty Name | Sort-Object
 )) { throw 'Unexpected package exports.' }

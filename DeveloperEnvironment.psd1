@@ -6,6 +6,7 @@
     Description = 'Installs manifest-driven configuration packages into Windows Git worktrees, safely synchronizes receipt-owned files with their sources, and uninstalls validated installations.'
     CompatiblePSEditions = @('Core')
     FunctionsToExport = @(
+        'Get-DEEngineeringPreflight'
         'Install-DEConfiguration'
         'Sync-DEConfiguration'
         'Uninstall-DEConfiguration'

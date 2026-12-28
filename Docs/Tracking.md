@@ -1001,6 +1001,21 @@ preview supports provisional work, not an accepted final audit. Keep the
 separately tracked deterministic branch reconciliation utility independent;
 no production package migration or unrelated Stage 5 work is required.
 
+The independent checkpoint adds [Get-DEEngineeringPreflight](CommandReference.md#get-deengineeringpreflight)
+with a v1 local record and a portable projection from the same observation.
+It checks a caller-resolved source revision, discovers receipts for the selected
+worktree, and previews project, dependent-user, and explicitly selected shared
+user packages. It does not infer client discovery, native role dispatch,
+invocation boundaries or execution capability from configuration state.
+Focused verification passed seven producer tests and thirteen unchanged
+packaging/interface tests. Static analysis found no errors or producer
+findings; the test fixture has five lifecycle-variable warnings and the
+root module retains its existing completer warnings. Independent re-review
+accepted the producer corrections for stale ownership, combined dependency
+conflicts, receipt conflict classification and targeted claim-release evidence.
+Reconcile the contract with AgentAudit's host-feasibility findings before
+implementing ingestion or treating the record as acceptance evidence.
+
 ### Authorized configuration provisioning for new Git worktrees (deferred; non-blocking)
 
 A new isolated worktree created for parallel engineering work had the

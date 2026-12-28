@@ -1,10 +1,10 @@
 # Command reference
 
-The module exports exactly three commands: `Install-DEConfiguration`, `Sync-DEConfiguration`,
-and `Uninstall-DEConfiguration`. The imported module is the authoritative public interface;
+The module exports `Get-DEEngineeringPreflight`, `Install-DEConfiguration`,
+`Sync-DEConfiguration`, and `Uninstall-DEConfiguration`. The imported module is the authoritative public interface;
 forwarding scripts are not provided.
 
-Run `Get-Help <command> -Full` for complete comment-based help. Each command supports standard `-WhatIf` and `-Confirm` behavior.
+Run `Get-Help <command> -Full` for complete comment-based help. The modifying commands support standard `-WhatIf` and `-Confirm` behavior.
 
 ## Naming convention
 
@@ -22,6 +22,62 @@ list is also checked by the module tests.
 ## Parameter ordering
 
 Project-scoped positional arguments follow `ProjectPath`, `ConfigurationRoot`, then `Configuration`. Global synchronization positional arguments follow `ProjectSearchPath`, then `ConfigurationRoot`; global-only options are named parameters. Prefer named parameters in scripts.
+
+## Get-DEEngineeringPreflight
+
+Inspect one Git worktree, its installed configurations and their user dependencies.
+Use `-UserConfiguration` to name additional user packages relevant to the
+invocation (for example, the active client's shared instructions). Omitting it
+does not attest to unrelated shared-user packages. The command does not select
+or install new packages, fetch, recover journals, or apply any plan.
+
+```powershell
+$record = Get-DEEngineeringPreflight -ProjectPath '<worktree>' `
+    -ConfigurationRoot '<clean source checkout>' -SourceRepository $approvedOrigin `
+    -SourceRevision $approvedCommit -UserConfiguration Codex
+$record.portable | ConvertTo-Json -Depth 10 -Compress
+```
+
+The caller supplies the approved origin URL and full commit ID after resolving
+its approved rolling ref or pin. The producer compares the local origin and
+HEAD and checks worktree cleanliness before and after inspection. It does not
+verify remote freshness or approve the source. Use a trusted, ordinary source
+checkout (no sparse/assume-unchanged entries, ignored files or local content
+filters that change the meaning of the checkout). Inspection is a point-in-time
+observation, not a transaction or an atomic snapshot. Rerun after relevant
+changes; the consuming integration owns freshness and invocation binding.
+
+The success stream returns one record with schema
+`developer-environment.engineering-preflight`, version `1`. Parameter binding
+errors are PowerShell errors, not records. Inspect `status`, not process exit:
+
+| Status | Meaning |
+| --- | --- |
+| `up-to-date` | Inspected receipt-backed packages have no applicable changes in preview. |
+| `update-required` | An existing package's preview proposes changes. Review its operation and file actions before separately authorizing an installer command. |
+| `conflict` | An existing discovery or planner rule detected conflicting state. |
+| `unavailable` | Required evidence could not be established; do not treat partial results as a pass. |
+| `not-managed` | No project receipt or requested user package was observed; not proof of client configuration. |
+
+Per-check statuses also include `observed` for successful discovery and
+`not-requested` for unselected shared-user coverage. Aggregate precedence is
+conflict, unavailable, update required, up to date, then not managed.
+The local record includes the worktree and Git directory, project HEAD,
+approved-source inputs, receipt paths and SHA-256 receipt hashes, installation
+identity, ownership/coverage, plan actions and available payload/file hashes.
+Project expected payload hashes identify source bytes, not complete rendered
+managed-section files. Observed file hashes are absent where planning does not
+read file bytes (for example, validated symbolic links). Local diagnostics
+may include paths. The plan is advisory, never an apply token.
+
+The embedded `portable` record (or the sole result with `-Portable`) is an
+allowlist: schema, version, projection, producer-generated observation ID,
+timing, overall status, check kinds/statuses and explicit `not-observed`
+values for client discovery, role dispatch and execution capabilities. It
+contains no source locator or revision, paths, package names, receipt IDs,
+hashes or diagnostics. Bind it to the private local record using its
+observation ID. This is not a native thread or invocation identifier and
+cannot establish what a client actually discovered, dispatched or executed.
 
 ## Install-DEConfiguration
 
