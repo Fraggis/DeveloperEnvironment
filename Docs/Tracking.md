@@ -1119,6 +1119,18 @@ The timing breakdown and root cause have not yet been established.
   Require no model for ordinary deterministic cases; uncertain semantic
   decisions remain with the authorized project's coordinator.
 
+- [ ] Extend the same deterministic Git safety primitives for consumers that
+  coordinate disjoint package writes in one checkout: exclusive resource/path
+  lease and scope validation, canonical paths including symlink/reparse-point
+  escapes, scratch outside tracked paths, preservation of unrelated index and
+  working-tree changes, serialized scoped commit and compare-and-publish
+  with remote tree readback. Test overlapping owners, unexpected paths,
+  interrupted publication, concurrent ref/index changes and independent
+  successful publication despite sibling failure in disposable repositories.
+  Keep package orchestration and domain validation with the consuming project;
+  reuse Git and preflight primitives, not another reconciliation engine.
+  This is deferred, not a reason to migrate or interrupt current work.
+
 This is deferred improvement work, not a prerequisite for the current
 year-end application packages or a change to any existing release gate.
 Continue with the existing attended reconciliation workflow until the utility
