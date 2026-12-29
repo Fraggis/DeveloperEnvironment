@@ -502,7 +502,28 @@ accepted evidence below; this design update did not rerun checks.
 
 The shared ProjectVerification repository now provides the extracted Pester
 module and a cross-language launcher for Node native tests and Python
-unittest. Static-analysis extraction and automatic provisioning remain
+unittest.
+
+**P1 consumer migration (next scoped verification workstream).** Prepare on
+`feature/projectverification-migration` from the active user-scoped-configurations feature
+baseline; keep that ongoing branch and main unchanged. Use the reviewed
+[unified ProjectVerification candidate](https://github.com/Fraggis/ProjectVerification/commit/e741b3b8a20dedf30cf71868c902c25ef4312939)
+and its consumer migration guide. Replace use of the repository-local focused
+Pester launcher with `Invoke-ProjectVerification` through an isolated,
+version-pinned module install. Reuse the prior 6/6 isolated equivalence
+evidence for the same scopes; check the current affected launcher callers and
+result mapping, including exit/status, skip details and failed/missing results.
+Preserve the repository-owned static launcher and separate parsing/analyzer,
+package/release checks and CI semantics; do not start static extraction,
+automatic provisioning, Stage 5 or unrelated user-scope work. Record exact
+candidate/install, selected tests and actual outcomes; prepare the reviewed
+migration and rollback route for explicit promotion/activation. Remove the
+repository-local duplicate Pester implementation only once all its callers
+are migrated and the focused contract is verified. No system or live package
+changes as part of this candidate. This can run independently of other
+consumer migrations.
+
+Static-analysis extraction and automatic provisioning remain
 separate follow-ups. A reported Windows rollout found the Pester module
 installed, but DeveloperEnvironment itself was not discoverable on
 PSModulePath; a checkout import provided DeveloperEnvironment 1.0.0 under
