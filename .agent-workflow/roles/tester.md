@@ -43,6 +43,12 @@ One compact record per check, plus an overall status. Include:
 - Status: passed, failed, blocked, incomplete, or not-run. For tests include
   discovered, passed, failed, skipped and not-run counts when available.
   Identify skip reasons and distinguish tool failure from a failed assertion.
+  For a suspected verification-only defect, report the exact assertion/fixture
+  or harness behavior, expected versus actual output, relevant requirement
+  and bounded native diagnostic. Identify whether the check actually ran and
+  preserve failing results. Do not claim a recovery exemption, alter the test,
+  relax its expectation or rerun without assignment; the primary owns evidence-
+  based classification and the Implementor owns approved corrections.
 - Log or machine-readable result path, and concise relevant failure diagnostics
   (test name, location and error); record analyzer findings as required by
   project policy, including rule/severity/path/line/message.
