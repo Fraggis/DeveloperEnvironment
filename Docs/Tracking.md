@@ -980,6 +980,22 @@ or modify other projects as a side effect of the read-only check.
   cause are established; don't assume the root cause. Verify correct invalidation
   when launch context changes. Measure deterministic overhead and validate the
   structured output; no AI inference or global deployment for normal preflight.
+  Regression for sequential cross-scope drift: a consumer's initial preview
+  finds an outdated managed user bootstrap while the project role package
+  appears current at the older source revision. The refreshed bootstrap
+  resolves a newer approved rolling source with identical bootstrap bytes
+  but changed project-scoped transitive role dependencies. Verify that one
+  read-only preflight resolves the authoritative source and previews the
+  full selected dependency graph across user/project scopes, reports both
+  required updates together with ownership, source identities and reload
+  requirements, and preserves unrelated packages and shared owners. If the
+  effective source cannot be established before reload, report the unresolved
+  scope explicitly rather than a false project-current result. Repeat the
+  preview after authorized scoped application and reload; distinguish managed
+  bytes from actual client discovery. No implied authorization to apply
+  updates, no global synchronization and no change to the consumer's existing
+  integration gates. This fixture is deferred improvement work, not a blocker
+  for current consumer integration.
 - [ ] Coordinate the versioned result contract with [AgentAudit](https://github.com/Fraggis/AgentAudit)
   for evidence ingestion; DeveloperEnvironment owns the producer, AgentAudit
   owns normalization, scope binding and compliance reporting. Do not duplicate
