@@ -31,11 +31,12 @@ For focused verification, use **ProjectVerification 0.1.0 at
 with Pester **6.2.0**. Follow the
 [pinned consumer installation guide](https://github.com/Fraggis/ProjectVerification/blob/e741b3b8a20dedf30cf71868c902c25ef4312939/Docs/ConsumerMigration.md#common-installation-and-invocation):
 use the reviewed ZIP, or materialize the exact commit from the ProjectVerification
-repository with `git archive --format=zip --output=<scratch-source.zip> e741b3b8a20dedf30cf71868c902c25ef4312939`.
+repository with `git -c core.autocrlf=false archive --format=zip --output=<scratch-source.zip> e741b3b8a20dedf30cf71868c902c25ef4312939`.
 Extract that source archive into scratch and follow the
 [pinned package build instructions](https://github.com/Fraggis/ProjectVerification/blob/e741b3b8a20dedf30cf71868c902c25ef4312939/Development.md#build-and-install-a-candidate)
-from the extracted source. Unlike a checkout that can convert line endings,
-this preserves the source Git blob bytes. Before extracting the module ZIP
+from the extracted source. The command-scoped Git configuration override
+preserves the source Git blob bytes even when the existing Git setting enables
+line-ending conversion; it makes no persistent configuration change. Before extracting the module ZIP
 into a fresh scratch module directory, require the expected checksum:
 
 ```powershell
