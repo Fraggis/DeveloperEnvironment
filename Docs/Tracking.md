@@ -1079,9 +1079,14 @@ The timing breakdown and root cause have not yet been established.
   result where applicable, without coupling Git operations to configuration
   installation or introducing another verification runner. Keep consuming
   project policy authoritative for semantic decisions and required checks.
-- [ ] Resolve the selected worktree, remote default and active upstream
-  using live refs; record exact pre/post commit and tree identities.
-  Detect unchanged/behind/ahead/diverged refs, dirty worktrees, pending
+- [ ] Resolve the selected worktree, its configured remote default and active
+  upstream automatically; fetch live refs without switching worktrees. A normal
+  resume or integration request must not require manually supplied commit SHAs.
+  Discover the common ancestor and record exact pre/post commit and tree
+  identities; pin the actual integration candidate for verification and review,
+  not a stale default-branch SHA from the request. Honor explicit artifact or
+  reproducibility pins separately. Detect unchanged/behind/ahead/diverged refs,
+  dirty worktrees, pending
   Git operations, sibling worktrees and concurrent ref changes. Provide a
   cheap no-op path, safe fast-forward or ordinary merge where authorized,
   and an actionable stop when ownership or semantic conflicts need judgment.
@@ -1113,8 +1118,15 @@ The timing breakdown and root cause have not yet been established.
   consumer policy until its change is separately approved and deployed.
   Verify ancestry and explicitly protected artifact hashes, and bind
   verification reuse to unchanged relevant inputs and execution context under
-  the existing incremental verification policy. Escalate unresolved conflicts
-  and mandatory verification failures, not ordinary unrelated Git operations.
+  the existing incremental verification policy. Produce an explicit per-check
+  reuse/rerun/blocked decision from verified evidence identity, direct and
+  transitive input changes, command/configuration and toolchain/environment
+  compatibility. A documentation-only unrelated delta must not invalidate an
+  independent check; missing, incompatible or incomplete evidence is not a pass.
+  Re-fetch and compare both remote tips immediately before authorized publication;
+  if moved, recompute affected decisions and review only the invalidated scope.
+  Escalate unresolved conflicts and mandatory verification failures, not ordinary
+  unrelated Git operations.
 - [ ] Produce a compact machine-readable receipt with ref/ancestry,
   diff scope, artifact identity, reused/invalidated evidence, blockers and
   operation timings. Differentiate deterministic execution from observed
@@ -1129,8 +1141,13 @@ The timing breakdown and root cause have not yet been established.
   establish no restart or re-verification is needed, then integrate normally.
   Contrast a change to the assigned target, source evidence, policy, renderer,
   dependency or verification input, plus unknown schema and concurrent ref
-  movement. Confirm only affected work is invalidated and unknown scope
-  cannot be treated as unrelated. Benchmark the common paths and compare
+  movement. Include a plain resume/integration request without supplied SHAs,
+  stale optional ref hints, changed remote default/upstream, exact candidate
+  review binding, unrelated documentation-only changes, transitive dependency
+  changes, incompatible command/toolchain evidence and a ref move after review.
+  Confirm only affected work is invalidated and unknown scope cannot be treated
+  as unrelated; never publish against an unreviewed candidate or stale lease.
+  Benchmark the common paths and compare
   against an observed manual run.
   Require no model for ordinary deterministic cases; uncertain semantic
   decisions remain with the authorized project's coordinator.
