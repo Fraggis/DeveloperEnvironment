@@ -1002,7 +1002,10 @@ or modify other projects as a side effect of the read-only check.
   installer inspection in AgentAudit.
 
 Prioritize the minimum read-only producer for the acceptance-critical
-[AgentAudit P0 evidence recovery](https://github.com/Fraggis/AgentAudit/blob/feature/p0-auditor-integration/Docs/Tracking.md#p0-audit-evidence-recovery).
+[AgentAudit P0 evidence recovery](https://github.com/Fraggis/AgentAudit/blob/main/Docs/Tracking.md#p0-audit-evidence-recovery). The prospective
+MVP is now released on `main` at [`ae473829`](https://github.com/Fraggis/AgentAudit/commit/ae473829b9574410c7046934944ff42782a84196) via PR #1. Comprehensive
+operation provenance and retrospective evaluation are deferred; neither is an
+adoption prerequisite.
 Agree the versioned contract before implementation: approved source/ref or pin,
 scope/worktree, receipt and managed-state identities, per-check status and
 freshness/provenance. Supply the record for AgentAudit to bind to its actual
@@ -1029,8 +1032,18 @@ findings; the test fixture has five lifecycle-variable warnings and the
 root module retains its existing completer warnings. Independent re-review
 accepted the producer corrections for stale ownership, combined dependency
 conflicts, receipt conflict classification and targeted claim-release evidence.
-Reconcile the contract with AgentAudit's host-feasibility findings before
-implementing ingestion or treating the record as acceptance evidence.
+The released AgentAudit prospective MVP permits independently supported
+candidate acceptance without complete audit-only host telemetry. Reconcile the
+existing v1 producer contract with the released AgentAudit consumer interface
+and shared source selector handoff; check actual consumers/old pins or hard
+process-audit gates and change only demonstrated integration gaps. Use the exact
+released revision for isolated checks and shared rolling main discovery for
+final invocation binding. No new resolver or producer redesign merely to add
+optional operation assurance. Reuse the seven producer and thirteen packaging
+results where inputs/assumptions remain valid. Isolated checks may overlap the
+selector and other consumer work; serialize shared production installer,
+receipt, user-scoped configuration, deployment and pin changes. No Stage 5,
+branch reconciliation expansion or consumer rollout is implied.
 
 ### Authorized configuration provisioning for new Git worktrees (deferred; non-blocking)
 
