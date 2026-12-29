@@ -525,8 +525,13 @@ failures, empty selection and missing worker results with native exits 0 and
 and analyzed the modified fixture script without findings (PSScriptAnalyzer
 1.25.0). No full suite was rerun. The retained test evidence is documented against migration revision
 [`d3f0475`](https://github.com/Fraggis/DeveloperEnvironment/commit/d3f04756b1d992a06ad4adaaef993197e9c73e9a);
-the fixture script, guide and production test inputs are unchanged in the
-focused integration candidate. The original branch also contains a separate
+the fixture script and production test inputs are unchanged in the focused
+integration candidate. The development guide now specifies the exact Git
+archive build recipe and required SHA-256 above, because a Windows checkout
+can convert line endings and produce a different ZIP checksum. This is a
+documentation-only correction; the selected verification commands, rollback,
+runtime pin and underlying verification inputs remain unchanged. No new CI
+package or release is claimed. The original branch also contains a separate
 engineering-workflow refresh (`a1d43b8`), which introduces references to role
 documents not present in the repository. Keep that commit and original
 branch intact, but exclude the workflow refresh from this Pester migration.

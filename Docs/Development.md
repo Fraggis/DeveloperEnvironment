@@ -30,9 +30,23 @@ For focused verification, use **ProjectVerification 0.1.0 at
 [`e741b3b`](https://github.com/Fraggis/ProjectVerification/commit/e741b3b8a20dedf30cf71868c902c25ef4312939)**
 with Pester **6.2.0**. Follow the
 [pinned consumer installation guide](https://github.com/Fraggis/ProjectVerification/blob/e741b3b8a20dedf30cf71868c902c25ef4312939/Docs/ConsumerMigration.md#common-installation-and-invocation):
-verify the reviewed archive's SHA-256 before extraction into a fresh scratch
-module directory, or build the package from a clean checkout of that exact
-commit using the upstream build procedure. Do not install over a live module.
+use the reviewed ZIP, or materialize the exact commit from the ProjectVerification
+repository with `git archive --format=zip --output=<scratch-source.zip> e741b3b8a20dedf30cf71868c902c25ef4312939`.
+Extract that source archive into scratch and follow the
+[pinned package build instructions](https://github.com/Fraggis/ProjectVerification/blob/e741b3b8a20dedf30cf71868c902c25ef4312939/Development.md#build-and-install-a-candidate)
+from the extracted source. Unlike a checkout that can convert line endings,
+this preserves the source Git blob bytes. Before extracting the module ZIP
+into a fresh scratch module directory, require the expected checksum:
+
+```powershell
+$zip = (Resolve-Path -LiteralPath '<scratch>/ProjectVerification-0.1.0.zip').Path
+$expected = 'BE2C94BF1D0A6AEE43A7C5F927C084F1D7D31FE1ED1FECD29373FAE9DFC33A86'
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'ProjectVerification package checksum mismatch.'
+}
+```
+
+Do not install over a live module.
 
 The following example uses the verified PowerShell 7 executable and the
 absolute path to the manifest in that isolated installation (`$manifest`).
