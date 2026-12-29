@@ -480,7 +480,7 @@ remain out of scope.
 
 ### Reuse deterministic verification across projects (design)
 
-Extract the focused [Pester launcher](../Build/Invoke-PesterVerification.ps1)
+Extract the original focused Pester launcher
 and [static launcher](../Build/Invoke-PowerShellStaticVerification.ps1) into
 the independently maintained ProjectVerification repository (the Pester
 module retains its name, `PowerShellVerification`). DeveloperEnvironment and AgentAudit are intended
@@ -502,7 +502,49 @@ accepted evidence below; this design update did not rerun checks.
 
 The shared ProjectVerification repository now provides the extracted Pester
 module and a cross-language launcher for Node native tests and Python
-unittest. Static-analysis extraction and automatic provisioning remain
+unittest.
+
+**P1 consumer migration (feature-branch candidate).** The focused Pester
+workflow on `feature/projectverification-migration` now calls the
+[pinned ProjectVerification 0.1.0 candidate](https://github.com/Fraggis/ProjectVerification/commit/e741b3b8a20dedf30cf71868c902c25ef4312939)
+from an isolated module install. The [development guide](Development.md#run-tests)
+documents the unified result, normalized and native exits, retained skip
+details and rollback. The repository-local launcher was retired after its
+callers and regression fixtures moved. Static, package, release and CI
+entry points are unchanged; no live ProjectVerification install changed.
+
+The Tester built the exact pinned revision and verified the locally built ZIP
+before extraction (SHA-256
+`be2c94bf1d0a6aee43a7c5f927c084f1d7d31fe1ed1fecd29373fae9dfc33a86`).
+On PowerShell 7.7.1 and Pester 6.2.0 the mapped fixture harness passed all
+11 scenarios, including literal brackets, skip details, assertion and setup
+failures, empty selection and missing worker results with native exits 0 and
+17. The documented invocation selected only
+`Tests/ConfigurationManifest.Tests.ps1`: 98 discovered, 96 passed, 2 skipped,
+0 failed or not run, wrapper and native exit 0. The static launcher parsed
+and analyzed the modified fixture script without findings (PSScriptAnalyzer
+1.25.0). No full suite was rerun. The retained test evidence is documented against migration revision
+[`d3f0475`](https://github.com/Fraggis/DeveloperEnvironment/commit/d3f04756b1d992a06ad4adaaef993197e9c73e9a);
+the fixture script, guide and production test inputs are unchanged in the
+focused integration candidate. The original branch also contains a separate
+engineering-workflow refresh (`a1d43b8`), which introduces references to role
+documents not present in the repository. Keep that commit and original
+branch intact, but exclude the workflow refresh from this Pester migration.
+The scoped `feature/projectverification-integration` candidate starts from
+the active `feature/user-scoped-configurations` baseline `02d7086`; it changes
+only the four migration files, not main or live user tooling.
+
+The existing test/static evidence is retained, not rerun or independently
+re-executed in this continuation. No independent review verdict for the
+migration was found in the candidate's published handover. This is a
+provisional integration checkpoint pending required independent review of
+the exact scoped candidate. Existing CI targets main, not this active-feature
+PR; it is not evidence that the scoped migration passed. Preserve the legacy
+rollback from the pre-migration revision and keep the live installation
+unchanged. Merge the focused PR to the active feature only after the
+remaining review and applicable module-distribution gates are established.
+
+Static-analysis extraction and automatic provisioning remain
 separate follow-ups. A reported Windows rollout found the Pester module
 installed, but DeveloperEnvironment itself was not discoverable on
 PSModulePath; a checkout import provided DeveloperEnvironment 1.0.0 under
@@ -590,15 +632,14 @@ change: PowerShell 7.7.1 launched, deliberate exit code 7 propagated,
 and Git whitespace checks passed in each run. These four reports were
 not independently inspected for this integration and were not rerun.
 
-The [focused Pester launcher](../Build/Invoke-PesterVerification.ps1) is
-part of the accepted workflow. It takes explicit test files, runs Pester sequentially
-in a fresh PowerShell process, and returns JSON built from the Pester result.
+The original repository-local focused Pester launcher took explicit test
+files, ran Pester sequentially in a fresh PowerShell process and returned
+JSON built from the Pester result.
 Detailed logs remain in the system temporary directory outside the checkout.
 The JSON accounts for each selected file and groups identical skip reasons
 with their counts. An empty selected file blocks a pass even when another
-file passes. The Tester uses the
-[canonical invocation](Development.md#run-tests), consumes the JSON and reads
-log excerpts only when needed.
+file passes. See the [current invocation](Development.md#run-tests) for the
+unified result mapping.
 Approvals remain with the client, and the incremental verification policy is
 unchanged. No CI, release or production execution code changed.
 

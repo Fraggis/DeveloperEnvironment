@@ -18,7 +18,7 @@ verification. Apply the incremental policy in [Contributing](../CONTRIBUTING.md)
 Select only affected checks and reuse successful evidence when its inputs and
 environment are unchanged. Keep CI and release procedures for those checkpoints.
 
-For focused Pester checks assign explicit test files to the launcher below.
+For focused Pester checks assign explicit test files to ProjectVerification.
 For PowerShell static verification assign explicit paths and select parsing,
 analysis, or both. Preserve the launcher exit codes, structured outcomes,
 and finding severities; an unstarted launcher, missing result, incomplete
@@ -26,37 +26,52 @@ file coverage, or exit/result mismatch is not passing evidence.
 
 ## Run tests
 
-For focused verification, pass explicit test file paths to the launcher. The
-following PowerShell example uses the verified PowerShell 7 executable
-(`$verifiedPwsh` is its absolute path). Use the same array with one or more
-elements. Paths are passed as arguments, not interpolated into command text,
-so spaces, brackets and other wildcard characters remain literal:
+For focused verification, use **ProjectVerification 0.1.0 at
+[`e741b3b`](https://github.com/Fraggis/ProjectVerification/commit/e741b3b8a20dedf30cf71868c902c25ef4312939)**
+with Pester **6.2.0**. Follow the
+[pinned consumer installation guide](https://github.com/Fraggis/ProjectVerification/blob/e741b3b8a20dedf30cf71868c902c25ef4312939/Docs/ConsumerMigration.md#common-installation-and-invocation):
+verify the reviewed archive's SHA-256 before extraction into a fresh scratch
+module directory, or build the package from a clean checkout of that exact
+commit using the upstream build procedure. Do not install over a live module.
+
+The following example uses the verified PowerShell 7 executable and the
+absolute path to the manifest in that isolated installation (`$manifest`).
+Pass test paths as literal arguments, including paths with spaces or brackets:
 
 ```powershell
-$launcher = Join-Path (Get-Location).Path 'Build/Invoke-PesterVerification.ps1'
+$projectRoot = (Get-Location).Path
 $testPaths = @(
     '.\Tests\ExampleConfigurations.Tests.ps1'
     '.\Tests\ConfigurationManifest.Tests.ps1'
 )
 & $verifiedPwsh -NoLogo -NoProfile -NonInteractive -CommandWithArgs '
-    & $args[0] -TestPath @($args | Select-Object -Skip 1)
+    $ErrorActionPreference = ''Stop''
+    $module = Import-Module $args[0] -RequiredVersion 0.1.0 -PassThru
+    & $module.ExportedCommands[''Invoke-ProjectVerification''] -ProjectRoot $args[1] `
+        -Framework Pester -TestPath @($args | Select-Object -Skip 2) -TimeoutSeconds 3600
     exit $LASTEXITCODE
-' $launcher @testPaths
+' $manifest $projectRoot @testPaths
 $verificationExit = $LASTEXITCODE
 ```
 
-In an existing PowerShell 7.7.1+ session, invoke the launcher directly with
-`& $launcher -TestPath $testPaths` and capture `$LASTEXITCODE` immediately.
-Use `exit $verificationExit` if an outer script needs to forward the code.
-Do not pass an array through the native `pwsh -File` interface.
+The one-hour deadline accommodates the existing longer integration suites.
+Capture exactly one schema-v1 JSON result and the subprocess exit. A pass
+requires framework `Pester`, the exact selected paths in `details.files`,
+positive discovery for each file, reconciled counts (including zero failures
+and not-run tests), and `outcome: passed` with both exit codes zero. A missing
+or partial result is not passing evidence.
 
-The JSON reports counts per run, discovery per selected file, aggregated
-skip reasons (null if unavailable), failures, execution errors and the detailed
-log location. A selected file with no tests blocks an otherwise passing run.
-A worker exiting without a result is an execution error even if it exits 0.
+Use `counts.skipped` for the skip count and consult `logPath` for skip details
+when Pester emits them; the unified result does not group skip reasons.
+Use `diagnostics` for failure locations and messages and the retained logs for
+full output. Normalized exits are 0 (passed), 1 (failed), 2 (execution error)
+and 3 (blocked). A worker that emits no result is an execution error even if
+its `nativeExitCode` is zero. Keep the native code as evidence, not the shell exit.
 The [isolated launcher regressions](../Build/Tests/Test-PesterVerification.ps1)
-can be run with `.\Build\Tests\Test-PesterVerification.ps1`; they do not run
-production tests.
+can be run with `.\Build\Tests\Test-PesterVerification.ps1 -ModuleManifest $manifest`;
+they do not run production tests. To roll back the candidate, use the
+repository-local launcher from pre-migration revision `a148ded` in a separate
+checkout, without changing CI, release verification or live module installs.
 
 From the repository root, run the full suite sequentially:
 
@@ -90,7 +105,7 @@ checkpoints. Run `git diff --check` separately.
 
 ```powershell
 $launcher = Join-Path (Get-Location).Path 'Build/Invoke-PowerShellStaticVerification.ps1'
-$paths = @('.\Build\Invoke-PesterVerification.ps1', '.\DeveloperEnvironment.psd1')
+$paths = @('.\Build\Tests\Test-PesterVerification.ps1', '.\DeveloperEnvironment.psd1')
 & $verifiedPwsh -NoLogo -NoProfile -NonInteractive -CommandWithArgs '
     & $args[0] -Check $args[1] -Path @($args | Select-Object -Skip 2)
     exit $LASTEXITCODE
