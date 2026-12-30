@@ -535,19 +535,23 @@ package or release is claimed. The original branch also contains a separate
 engineering-workflow refresh (`a1d43b8`), which introduces references to role
 documents not present in the repository. Keep that commit and original
 branch intact, but exclude the workflow refresh from this Pester migration.
-The scoped `feature/projectverification-integration` candidate starts from
-the active `feature/user-scoped-configurations` baseline `02d7086`; it changes
-only the four migration files, not main or live user tooling.
+[PR #6](https://github.com/Fraggis/DeveloperEnvironment/pull/6) records the
+independent Reviewer acceptance of the four-file integration candidate
+(`36e3345`) and merged it into `feature/user-scoped-configurations` at
+`19d7cb9`. The isolated migration evidence was retained, not rerun;
+main-only CI is not evidence for the integration PR. The upstream
+[ProjectVerification CI artifact](https://github.com/Fraggis/ProjectVerification/actions/runs/52639420042/artifacts/18195151165)
+was downloaded and its inner ZIP matched the approved checksum above.
+No live install or stable release is claimed.
 
-The existing test/static evidence is retained, not rerun or independently
-re-executed in this continuation. No independent review verdict for the
-migration was found in the candidate's published handover. This is a
-provisional integration checkpoint pending required independent review of
-the exact scoped candidate. Existing CI targets main, not this active-feature
-PR; it is not evidence that the scoped migration passed. Preserve the legacy
-rollback from the pre-migration revision and keep the live installation
-unchanged. Merge the focused PR to the active feature only after the
-remaining review and applicable module-distribution gates are established.
+**Approved P1 sequencing exception (30 December 2026).** DeveloperEnvironment
+may promote this migration from `feature/user-scoped-configurations` to
+`main` as a P1 prerequisite, so adoption can be verified before legacy
+retirement. Complete the applicable cloud-pair gates first. Verify the exact
+combined candidate, obtain independent review and explicit merge approval,
+then verify mainline adoption. This exception is not merge approval. Keep the
+original migration branch and legacy rollback intact; all other promotion
+and activation gates remain unchanged.
 
 Static-analysis extraction and automatic provisioning remain
 separate follow-ups. A reported Windows rollout found the Pester module
