@@ -56,7 +56,7 @@ try {
     $manifestPath = Join-Path $moduleDirectory 'DeveloperEnvironment.psd1'
     Test-ModuleManifest -Path $manifestPath -ErrorAction Stop | Out-Null
     Import-Module $manifestPath -Force -ErrorAction Stop
-    $expectedCommands = @('Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration')
+    $expectedCommands = @('Get-DEEngineeringPreflight', 'Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration')
     $actualCommands = @(Get-Command -Module DeveloperEnvironment).Name | Sort-Object
     if (Compare-Object ($expectedCommands | Sort-Object) $actualCommands) {
         throw "Unexpected package exports: $($actualCommands -join ', ')"

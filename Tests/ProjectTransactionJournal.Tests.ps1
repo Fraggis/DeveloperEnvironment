@@ -159,7 +159,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
                 Assert-ConfigurationReceiptState -Receipt $published -ProjectRoot $root
                 [Convert]::ToHexString([IO.File]::ReadAllBytes($stablePath)) |
                     Should -BeExactly ([Convert]::ToHexString($published.OriginalBytes))
-                (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+                @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
                 return
             }
             # Recover, then stop the new attempt before it can modify the restored state.
@@ -173,7 +173,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
             Should -BeExactly ([Convert]::ToHexString($legacy.OriginalBytes))
         (Get-ReceiptObjectIdentity -Path $legacy.Path) | Should -BeExactly $legacyIdentity
         $stablePath | Should -Not -Exist
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'previews, declines, and removes only the recorded section and installer-owned files' {
@@ -210,7 +210,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [Convert]::ToHexString([IO.File]::ReadAllBytes($guide)) | Should -BeExactly ([Convert]::ToHexString($bytes))
         $receipt.Path | Should -Not -Exist
         (Join-Path $root 'nested') | Should -Not -Exist
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'rejects <Damage> managed-section evidence without relinquishing ownership' -ForEach @(
@@ -245,7 +245,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [Convert]::ToHexString([IO.File]::ReadAllBytes($receipt.Path)) |
             Should -BeExactly ([Convert]::ToHexString($receipt.OriginalBytes))
         [IO.File]::ReadAllText($replace) | Should -BeExactly 'new'
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'recovers mixed payload and receipt state after uninstall interruption at <Phase>' -ForEach @(
@@ -307,7 +307,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
             (Get-ReceiptObjectIdentity -Path $receipt.Path) | Should -BeExactly $receiptIdentity
             Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path $receipt.Path) -ProjectRoot $root
         }
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'removes <Selection> from a mixed v4/v5 catalog without touching unselected installations' -ForEach @(
@@ -406,7 +406,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $retry.Code | Should -Not -Be 0
         $retry.Text | Should -Match 'Incomplete journal bootstrap'
         (Get-FileHash -LiteralPath $evidence[0].FullName).Hash | Should -BeExactly $hashBefore
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 1
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 1
         Get-Snapshot -Repository $root | Should -BeExactly $stateBefore
         (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $script:original
     }
@@ -435,7 +435,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $preview = Invoke-ProjectJournalChild -Project $root -Preview
         $preview.Code | Should -Be 0 -Because $preview.Text
         $preview.Text | Should -Match 'Pending recovery'
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -BeGreaterThan 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -BeGreaterThan 0
 
         # No Force: after rollback the old unmanaged file conflicts, so the
         # subsequent install does not republish anything.
@@ -447,7 +447,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [IO.File]::ReadAllText($exclude) | Should -BeExactly $script:originalExclude
         (Join-Path $root 'nested') | Should -Not -Exist
         (Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example) | Should -Not -Exist
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'refuses rollback without partial changes when a published directory contains an unrelated file' {
@@ -484,7 +484,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $rollbackPhase) -Phase $rollbackPhase
         $receiptPath | Should -Not -Exist
         $nestedCopy | Should -Exist
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -BeGreaterThan 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -BeGreaterThan 0
 
         $retry = Invoke-ProjectJournalChild -Project $root
         $retry.Text | Should -Match 'Pending installation recovery: RolledBack'
@@ -494,7 +494,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [IO.File]::ReadAllText($exclude) | Should -BeExactly $script:originalExclude
         (Join-Path $root 'nested') | Should -Not -Exist
         $receiptPath | Should -Not -Exist
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'keeps committed receipts and finishes cleanup on retry' {
@@ -508,7 +508,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [IO.File]::ReadAllText($path) | Should -BeExactly $receiptBytes
         (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $identity
         Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path $path) -ProjectRoot $root
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
         $repeat = Invoke-ProjectJournalChild -Project $root
         $repeat.Code | Should -Be 0 -Because $repeat.Text
         [IO.File]::ReadAllText($path) | Should -BeExactly $receiptBytes
@@ -562,7 +562,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $retry.Code | Should -Be 0 -Because $retry.Text
         $retry.Text | Should -Match 'Pending installation recovery: Committed'
         (Get-ReceiptObjectIdentity -Path $receiptPath) | Should -BeExactly $identity
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'leaves a pending transaction untouched when confirmation is declined' {
@@ -590,7 +590,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $installed.Code | Should -Be 0 -Because $installed.Text
         $installed.Text | Should -Not -Match 'Automatic interruption recovery is unavailable'
         (Join-Path $root '.git\developer-environment\transactions') | Should -Not -Exist
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
         Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path (Get-ConfigurationReceiptPath $root Example)) -ProjectRoot $root
     }
 
@@ -703,7 +703,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         (Get-ReceiptObjectIdentity -Path $receiptPath) | Should -BeExactly $receiptIdentity
         (Get-FileHash -LiteralPath $receiptPath).Hash | Should -BeExactly $receiptHash
         [IO.File]::ReadAllText($source) | Should -BeExactly 'provider content'
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'publishes shared pending evidence for a receipt-only claim release' {
@@ -726,7 +726,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $retry.Text | Should -Match 'Pending installation recovery: RolledBack'
         [IO.File]::ReadAllText($exclude) | Should -BeExactly $sharedExclude
         (Read-ConfigurationReceipt -Path (Get-ConfigurationReceiptPath $root Example)).ExcludePatterns.Count | Should -Be 0
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'recovers from a sibling before planning and leaves later shared changes alone' {
@@ -749,7 +749,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $retry.Code | Should -Be 0 -Because $retry.Text
         $retry.Text | Should -Match 'Pending installation recovery: Committed'
         [IO.File]::ReadAllText($exclude) | Should -BeExactly $later
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'does not restore exclude bytes when interrupted before acquiring shared ownership' {
@@ -761,7 +761,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $retry.Text | Should -Match 'Pending installation recovery: RolledBack'
         $retry.Code | Should -Not -Be 0
         [IO.File]::ReadAllText($exclude) | Should -BeExactly $later
-        (Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
+        @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
     It 'preserves shared evidence when the authoritative linked worktree is removed' {
