@@ -503,6 +503,47 @@ claim that all 107.114 s were planner time. No full-suite rerun or suite-wide
 speedup claim. Next, measure shared operation costs in the remaining
 GlobalSync and packaged journal hotspots before changing those fixtures.
 
+#### Packaged journal profiling follow-up
+
+The clean single-worker packaged journal run at a2a278d used the pinned
+ProjectVerification 0.1.0, Pester 6.2.0, PowerShell 7.7.1 and Git Trace2.
+It hit its 750 s timeout (751.018 s wrapper; exit 2). The retained console
+contains 47 pass lines and three symlink privilege skip lines, but Pester
+did not emit final counts or a native exit. The earlier completed run
+(555.999 s wrapper; 51 passed, three skipped) used unchanged journal and
+product inputs but did not collect the same trace, and the later run was
+already substantially slower. It is not a matched baseline.
+
+Ranked opportunities from the retained data (case wall time and cumulative
+Git-internal time measure different things and are not additive):
+
+1. GlobalSync reporting: 26 cases accounted for 146.776 s in the retained
+   completed run. Separate presentation assertions from repeated install and
+   discovery setup where the formatter alone can protect the contract. Keep
+   actual prompt/decline and scoped mutation tests. The larger safety and
+   transactions group (246.24 s in 17 cases) is not redundant.
+2. Packaged journal: the partial trace records 2,389 completed rev-parse
+   calls (140.436 cumulative Git seconds), including 830 in the worker's
+   PowerShell ancestry (49.729 s) and 1,558 one PowerShell level deeper
+   (90.660 s). Worker-side time includes assertions, not just fixture setup.
+   Replanning an ordinary fresh fixture is a better candidate than cutting
+   crash cases. Historical receipt-migration, fresh-process rollback and
+   uninstall-interruption cases accounted for 108.33, 88.40 and 61.31 s
+   respectively; those phase differences protect distinct guarantees.
+3. ConfigurationExecution: the retained post-change trace has 2,486
+   rev-parse calls (125.514 Git seconds); 1,042 calls for the absolute Git
+   directory accounted for 52.843 s. Consider eliminating repeated lookups
+   within one planning phase, not caching metadata across mutations or
+   linked worktrees. Real Git init is a lower priority: the partial journal
+   trace spent 5.063 Git seconds on 51 init calls.
+
+The pinned verifier selects complete files, and another whole-file pair
+did not fit the remaining window after the timeout. No fixture, test
+coverage or product change was made; no new speedup is claimed. Next, bind
+a supported bounded journal-fixture selection and measure fresh setup
+before and after removing only fixture replanning, with separate affected
+integration verification. Keep the under-ten-minute suite target open.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
