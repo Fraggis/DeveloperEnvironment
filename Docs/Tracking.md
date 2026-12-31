@@ -516,7 +516,24 @@ is the intended default for eligible groups after representative safety and
 performance checks; preserve explicit serial restrictions. For probable
 concurrency interference retain the failed run, perform a bounded focused
 serial diagnostic, and fix isolation or justify a narrow serial exception.
-A serial pass cannot erase failure or discharge a required failed check. Record explicit workload/revision/environment and comparable
+A serial pass cannot erase failure or discharge a required failed check.
+
+Maintain an incremental concurrency-safety backlog here (or link existing
+project test configuration), not a new tracking system. Inventory existing
+file/groups and their mutable resources; classify eligible, unassessed,
+process-isolated or necessarily exclusive/serial, with rationale. Prioritize
+high-runtime/high-frequency groups using existing timings and observed
+interference. Start with safe unit groups; turn repeated shared-state patterns
+into reusable isolated fixtures, then migrate integration groups while
+retaining actual transaction/recovery semantics. For each slice, compare
+serial and concurrent outcomes and timings; exercise relevant collision,
+failure and cleanup behavior, and widen eligibility only with evidence.
+Keep unresolved constraints visible with owner/next action; every touched
+fixture/test should remove avoidable dependencies where proportionate.
+Track eligible/exclusive/unassessed counts and measured iteration time at
+meaningful checkpoints; the goal is all practicable tests independent,
+with only evidenced necessary serial exceptions. No mandatory all-at-once
+retrofit, repeated full suite or artificial deadline. Record explicit workload/revision/environment and comparable
 before/after time, counts, retained coverage and limitations for every
 effort. No new optimization dispatch, implementation or test run is implied
 by this planning update.
