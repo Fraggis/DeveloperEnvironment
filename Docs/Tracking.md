@@ -480,7 +480,15 @@ PowerShell startup/import, discovery, planning, installation/receipt,
 filesystem setup, assertion and cleanup costs on representative selected
 cases before changes. Rank by measured cumulative impact; use the cheapest
 suitable comparable baseline and after-run for every bounded optimization.
-Retain existing meaningful crash-recovery, rollback and transaction invariants.
+Measure test/fixture/runtime optimizations serially (one test worker) on
+equivalent workload, revision/toolchain/environment and selection, with
+comparable machine load; do not run competing measurements concurrently.
+Record actual execution mode and use repeated focused samples if variance
+materially obscures the result. Optimize aggregate work and meaningful
+coverage first; evaluate parallel worker scaling as a separate final
+iteration-time lever, not as evidence of reduced per-test cost. Normal
+eligible verification may use approved concurrency, but its timings are
+not a serial optimization baseline. Retain existing meaningful crash-recovery, rollback and transaction invariants.
 Review the distinct requirement or credible regression each test protects:
 simplify fixtures, move pure presentation/logic to unit tests, consolidate
 overlapping coverage and remove only genuinely redundant cases with evidence.
