@@ -404,7 +404,9 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
 
         $retry = Invoke-ProjectJournalChild -Project $root -Force
         $retry.Code | Should -Not -Be 0
-        $retry.Text | Should -Match 'Incomplete journal bootstrap'
+        # ConciseView can color the diagnostic and wrap it onto a new gutter line.
+        $diagnostic = $retry.Text -replace '\x1b\[[0-9;]*m', '' -replace '\r?\n[ \t]*\|[ \t]*', ' '
+        $diagnostic | Should -Match 'Incomplete journal bootstrap'
         (Get-FileHash -LiteralPath $evidence[0].FullName).Hash | Should -BeExactly $hashBefore
         @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 1
         Get-Snapshot -Repository $root | Should -BeExactly $stateBefore
