@@ -471,6 +471,40 @@ This is a structural fixture reduction and candidate timing, not a measured
 same-host speedup: no matched baseline or full-suite run was performed.
 The comparable under-ten-minute full-suite target remains open.
 
+#### Next priority — telemetry-led optimization and test value
+
+Use the existing Windows baseline, not a new full-suite run solely for
+discovery. Its 751 case durations identify eight files accounting for
+approximately 90% of the total. Profile common repeated Git initialization,
+PowerShell startup/import, discovery, planning, installation/receipt,
+filesystem setup, assertion and cleanup costs on representative selected
+cases before changes. Rank by measured cumulative impact; use the cheapest
+suitable comparable baseline and after-run for every bounded optimization.
+Retain existing meaningful crash-recovery, rollback and transaction invariants.
+Review the distinct requirement or credible regression each test protects:
+simplify fixtures, move pure presentation/logic to unit tests, consolidate
+overlapping coverage and remove only genuinely redundant cases with evidence.
+Do not infer low value from infrequent historical failures.
+
+DeveloperEnvironment owns its test history and project-specific grouping,
+selection, criticality, prerequisites and retention policies. Reuse
+ProjectVerification's versioned native per-case telemetry and selection
+capability (planned separately); retain project-specific historic timings,
+actual outcomes and environment/revision evidence in persistent
+project-owned ignored storage, shared safely across its branches/worktrees,
+not in the verifier repository. CI should emit the same artifact contract;
+no new central service, checked-in raw logs or separate collection layer.
+AgentAudit references the verification runs for cost attribution only.
+Use historical failures, measured execution cost, affected code, criticality
+and last-run coverage to inform selection, never as the sole deletion or
+exclusion rule. Separate unit, integration and integrity/acceptance groups
+through existing selection mechanisms; investigate non-overlapping isolated
+worker processes separately, preserve current acceptance gates until
+reviewed. Record explicit workload/revision/environment and comparable
+before/after time, counts, retained coverage and limitations for every
+effort. No new optimization dispatch, implementation or test run is implied
+by this planning update.
+
 ### Publish shared configurations to repositories
 
 **Stage 4D — milestone approved and committed locally.** The milestone
