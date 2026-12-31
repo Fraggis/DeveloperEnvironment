@@ -84,7 +84,7 @@ Describe 'Configuration execution' {
         @(Get-Content -LiteralPath (Get-TestExclude $repo) | Where-Object { $_ -eq '/existing.txt' }).Count | Should -Be 1
         @(Get-Content -LiteralPath (Get-TestExclude $repo) | Where-Object { $_ -eq '/nested/deep/two.txt' }).Count | Should -Be 1
         $before = Get-Snapshot $repo
-        $secondOutput = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
+        $secondOutput = Install-DEConfiguration $repo $packageRoot Example `
             -Confirm:$false *>&1 | Out-String
         $secondOutput | Should -Match 'Already present:\s+2'
         $secondOutput | Should -Not -Match 'To add:\s+[1-9]'
@@ -191,7 +191,7 @@ Describe 'Configuration execution' {
         )
         $exclude = Get-TestExclude $repo
         [IO.File]::AppendAllText($exclude, "`n*.tmp`n!new.tmp`n")
-        $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
+        $output = Install-DEConfiguration $repo $packageRoot Example `
             -Confirm:$false *>&1 | Out-String
         $output | Should -Match 'Already covered:\s+2'
         $output | Should -Match 'To add:\s+1'
@@ -207,7 +207,7 @@ Describe 'Configuration execution' {
         [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "*.txt`n")
         $exclude = Get-TestExclude $repo
         $before = [IO.File]::ReadAllBytes($exclude)
-        $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
+        $output = Install-DEConfiguration $repo $packageRoot Example `
             -Confirm:$false *>&1 | Out-String
         $output | Should -Match 'Already covered:\s+1'
         $output | Should -Not -Match '/covered\.txt'
@@ -235,10 +235,10 @@ Describe 'Configuration execution' {
     It 'installs an empty source and recognizes it on a second run' {
         [IO.File]::WriteAllBytes((Join-Path $package 'empty.txt'), [byte[]]@())
         Write-ExecutionManifest @(@{ source = 'empty.txt'; destination = 'empty.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         (Get-Item -LiteralPath (Join-Path $repo 'empty.txt')).Length | Should -Be 0
         $before = Get-Snapshot $repo
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
@@ -250,7 +250,7 @@ Describe 'Configuration execution' {
             throw 'injected empty copy failure'
         } -ParameterFilter { $Phase -eq 'DuringCopy' }
         $before = Get-Snapshot $repo
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Confirm:$false } |
             Should -Throw '*injected empty copy failure*'
         Get-Snapshot $repo | Should -BeExactly $before
     }
@@ -417,7 +417,7 @@ Describe 'Configuration execution' {
     }
 
     It 'checks effective Git ignore rules even when the plan has no changes' {
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false
         [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "!nested/deep/two.txt`n")
         $plan = New-ConfigurationPlan $repo $packageRoot Example
         $before = Get-Snapshot $repo
@@ -517,7 +517,7 @@ Describe 'Configuration execution' {
             throw 'injected execution failure'
         } -ParameterFilter { $Phase -eq 'AfterCopy' -and $Path.EndsWith('two.txt') }
         $before = Get-Snapshot $repo
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false } |
             Should -Throw '*injected execution failure*'
         Get-Snapshot $repo | Should -BeExactly $before
         [IO.Directory]::GetLastWriteTimeUtc((Join-Path $repo 'nested')) | Should -Be $timestamp
@@ -531,7 +531,7 @@ Describe 'Configuration execution' {
             throw 'injected cleanup failure'
         } -ParameterFilter { $Phase -eq 'BeforeBackupCleanup' }
         $warnings = @()
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) `
+        Install-DEConfiguration $repo $packageRoot Example -Force `
             -Confirm:$false -WarningVariable warnings
         ($warnings -join ' ') | Should -Match 'committed.*backup cleanup failed'
         $backups = @(Get-ChildItem -LiteralPath $repo -Filter '.developer-environment-*.backup')
@@ -723,7 +723,7 @@ Describe 'Configuration execution' {
             throw 'injected execution failure'
         } -ParameterFilter { $Phase -eq 'AfterCopy' }
         $before = Get-Snapshot $repo
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Confirm:$false } |
             Should -Throw '*injected execution failure*'
         Get-Snapshot $repo | Should -BeExactly $before
         (Get-Item -LiteralPath $link -Force).LinkType | Should -Be 'SymbolicLink'
@@ -740,7 +740,7 @@ Describe 'Configuration execution' {
             throw 'injected execution failure'
         } -ParameterFilter { $Phase -eq 'AfterCopy' }
         $before = Get-Snapshot $repo
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Confirm:$false } |
             Should -Throw '*injected execution failure*'
         Get-Snapshot $repo | Should -BeExactly $before
     }
@@ -751,7 +751,7 @@ Describe 'Configuration execution' {
             @{ source = 'one.txt'; destination = 'existing.txt' }
             @{ source = 'two.txt'; destination = 'nested/two.txt'; installMode = 'SymbolicLink' }
         )
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false
         (Get-Item -LiteralPath (Join-Path $repo 'nested\two.txt') -Force).LinkType | Should -Be 'SymbolicLink'
         [IO.File]::ReadAllText((Join-Path $repo 'existing.txt')) | Should -BeExactly 'new one'
     }
@@ -770,7 +770,7 @@ Describe 'Configuration execution' {
     It 'installs, receipts, and updates both glob deployment types' {
         if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
         Initialize-ExecutionGlobPackage
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $receipt = Read-ConfigurationReceipt $receiptPath Example
         $receipt.Files.Count | Should -Be 2
@@ -779,11 +779,11 @@ Describe 'Configuration execution' {
         (Get-Item -LiteralPath (Join-Path $repo 'nested\link.txt') -Force).Target |
             Should -BeExactly (Join-Path $package 'Files\nested\link.txt')
         $before = Get-Snapshot $repo
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         Get-Snapshot $repo | Should -BeExactly $before
         [IO.File]::WriteAllText((Join-Path $package 'Files\copy.txt'), 'updated copy')
         [IO.File]::WriteAllText((Join-Path $package 'Files\nested\link.txt'), 'updated link')
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         [IO.File]::ReadAllText((Join-Path $repo 'copy.txt')) | Should -BeExactly 'updated copy'
         [IO.File]::ReadAllText((Join-Path $repo 'nested\link.txt')) | Should -BeExactly 'updated link'
         $updated = Read-ConfigurationReceipt $receiptPath Example
@@ -799,7 +799,7 @@ Describe 'Configuration execution' {
             throw 'injected mixed failure'
         } -ParameterFilter { $Phase -eq 'AfterLink' }
         $before = Get-Snapshot $repo
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Confirm:$false } |
             Should -Throw '*injected mixed failure*'
         Get-Snapshot $repo | Should -BeExactly $before
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
@@ -808,7 +808,7 @@ Describe 'Configuration execution' {
     It 'retains ownership and symlink protection for glob-selected destinations' {
         if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
         Initialize-ExecutionGlobPackage
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         [IO.File]::WriteAllText((Join-Path $repo 'copy.txt'), 'modified')
         { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*Receipt conflict*'
         [IO.File]::WriteAllText((Join-Path $repo 'copy.txt'), 'copy source')
@@ -821,12 +821,12 @@ Describe 'Configuration execution' {
         Initialize-ExecutionGlobPackage
         [IO.File]::WriteAllText((Join-Path $package 'configuration.json'),
             '{"schemaVersion":1,"name":"Example","description":"Example","include":["copy.txt"]}')
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $other = Join-Path $packageRoot 'other'
         New-Item -ItemType Directory -Path (Join-Path $other 'Files') -Force | Out-Null
         [IO.File]::WriteAllText((Join-Path $other 'Files\copy.txt'), 'copy source')
         [IO.File]::WriteAllText((Join-Path $other 'manifest.json'), '{"name":"Other","description":"Other"}')
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Other -Force) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Other -Force -Confirm:$false
         @(Get-ConfigurationReceiptCatalog $repo | ForEach-Object {
             $_.Files | Where-Object Destination -eq 'copy.txt'
         }).Count | Should -Be 2
@@ -864,7 +864,7 @@ Describe 'Configuration execution' {
     It 'creates a receipt, repeats unchanged and updates a managed copy' {
         New-Item -ItemType Directory -Path (Join-Path $repo 'nested') | Out-Null
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/deep/one.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $receipt = Read-ConfigurationReceipt $receiptPath Example
         $receipt.SchemaVersion | Should -Be 4
@@ -874,10 +874,10 @@ Describe 'Configuration execution' {
         $receipt.Directories[0].Destination | Should -BeExactly 'nested\deep'
         { Assert-ConfigurationReceiptState $receipt $repo } | Should -Not -Throw
         $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $before
         [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         [IO.File]::ReadAllText((Join-Path $repo 'nested\deep\one.txt')) | Should -BeExactly 'updated source'
         $updated = Read-ConfigurationReceipt $receiptPath Example
         $updated.InstallationId | Should -BeExactly $receipt.InstallationId
@@ -889,7 +889,7 @@ Describe 'Configuration execution' {
         New-Item -ItemType Directory -Path (Join-Path $repo 'nested') | Out-Null
         [IO.File]::WriteAllText((Join-Path $repo 'nested\one.txt'), 'new one')
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/one.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example
         $receipt.Files.Count | Should -Be 0
         $receipt.Directories.Count | Should -Be 0
@@ -902,7 +902,7 @@ Describe 'Configuration execution' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
         $identity = Get-ReceiptObjectIdentity $file
         $before = Get-Item -LiteralPath $file
-        $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
+        $output = Install-DEConfiguration $repo $packageRoot Example `
             -Confirm:$false *>&1 | Out-String
         $output | Should -Match 'Unchanged \[Copy, unmanaged\]'
         $output | Should -Match 'Unmanaged:\s+1'
@@ -933,7 +933,7 @@ Describe 'Configuration execution' {
         $output | Should -Match 'Unchanged \[Copy\]'
         $output | Should -Not -Match 'Unchanged \[Copy, unmanaged\]'
         [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         [IO.File]::ReadAllText($file) | Should -BeExactly 'updated source'
         { Assert-ConfigurationReceiptState (Read-ConfigurationReceipt $receiptPath Example) $repo } | Should -Not -Throw
     }
@@ -945,7 +945,7 @@ Describe 'Configuration execution' {
         $file = Join-Path $repo 'identical.txt'
         [IO.File]::WriteAllText($file, 'new one')
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false
         if ($Change -eq 'modification') { [IO.File]::WriteAllText($file, 'external edit') }
         else {
             $replacement = Join-Path $repo 'replacement.txt'
@@ -961,19 +961,19 @@ Describe 'Configuration execution' {
         $file = Join-Path $repo 'identical.txt'
         [IO.File]::WriteAllText($file, 'new one')
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $receiptBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $snapshot = Get-Snapshot $repo
         $identity = Get-ReceiptObjectIdentity $file
-        $preview = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) -WhatIf *>&1 | Out-String
+        $preview = Install-DEConfiguration $repo $packageRoot Example -Force -WhatIf *>&1 | Out-String
         $preview | Should -Match 'Adopt \[Copy\]'
         $preview | Should -Match 'Summary \(planned; not executed\)'
         $preview | Should -Match 'Adopted:\s+1'
         $preview | Should -Match 'Managed:\s+1'
         $preview | Should -Match 'Already present:\s+1'
         $preview | Should -Not -Match '/identical\.txt'
-        $plain = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -WhatIf *>&1 | Out-String
+        $plain = Install-DEConfiguration $repo $packageRoot Example -WhatIf *>&1 | Out-String
         $plain | Should -Match 'Unchanged \[Copy, unmanaged\]'
         $plain | Should -Match 'Summary \(planned; not executed\)'
         $plain | Should -Match 'Unmanaged:\s+1'
@@ -987,7 +987,7 @@ Describe 'Configuration execution' {
             @{ source = 'one.txt'; destination = 'managed.txt' }
             @{ source = 'two.txt'; destination = 'steady.txt' }
         )
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         [IO.File]::WriteAllText((Join-Path $repo 'identical.txt'), 'new two')
         [IO.File]::WriteAllText((Join-Path $repo 'unmanaged.txt'), 'new two')
         [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
@@ -1016,7 +1016,7 @@ Describe 'Configuration execution' {
             $text | Should -Match 'To add:\s+[1-9]'
         }
         $output | Should -Not -Match 'Summary \(planned'
-        $repeat = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false *>&1 | Out-String
+        $repeat = Install-DEConfiguration $repo $packageRoot Example -Confirm:$false *>&1 | Out-String
         $repeat | Should -Match 'Unchanged:\s+6'
         $repeat | Should -Match 'Managed:\s+6'
     }
@@ -1042,7 +1042,7 @@ Describe 'Configuration execution' {
         $file = Join-Path $repo 'identical.txt'
         [IO.File]::WriteAllText($file, 'new one')
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'identical.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $receiptBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         $identity = Get-ReceiptObjectIdentity $file
@@ -1056,7 +1056,7 @@ Describe 'Configuration execution' {
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
             throw 'injected mixed adoption failure'
         } -ParameterFilter { $Phase -eq $script:receiptFailurePhase }
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false } |
             Should -Throw '*injected mixed adoption failure*'
         Get-Snapshot $repo | Should -BeExactly $snapshot
         (Get-ReceiptObjectIdentity $file) | Should -BeExactly $identity
@@ -1074,7 +1074,7 @@ Describe 'Configuration execution' {
             [IO.File]::Delete($script:adoptionFile)
             [IO.File]::Move($script:replacementFile, $script:adoptionFile)
         } -ParameterFilter { $Phase -eq 'BeforeReceiptReplace' }
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Force -Confirm:$false } |
             Should -Throw '*identity has changed*'
         Test-Path -LiteralPath (Get-ConfigurationReceiptPath $repo Example) | Should -BeFalse
         [IO.File]::ReadAllText($script:adoptionFile) | Should -BeExactly 'new one'
@@ -1085,7 +1085,7 @@ Describe 'Configuration execution' {
         $file = Join-Path $repo 'link.txt'
         Initialize-TestSymbolicLinkFixture -Path $file -Target (Join-Path $package 'one.txt')
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'link.txt'; installMode = 'SymbolicLink' })
-        $output = Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example -Force) `
+        $output = Install-DEConfiguration $repo $packageRoot Example -Force `
             -Confirm:$false *>&1 | Out-String
         $output | Should -Match 'Unchanged \[SymbolicLink, unmanaged\]'
         (Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example).Files.Count | Should -Be 0
@@ -1094,7 +1094,7 @@ Describe 'Configuration execution' {
 
     It 'preserves a modified managed file even with Force' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $file = Join-Path $repo 'managed.txt'
         [IO.File]::WriteAllText($file, 'user edit')
         { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*has changed*'
@@ -1103,7 +1103,7 @@ Describe 'Configuration execution' {
 
     It 'prevents another configuration from claiming an owned file' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/owned.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $other = Join-Path $packageRoot 'other'
         New-Item -ItemType Directory -Path $other | Out-Null
         [IO.File]::WriteAllText((Join-Path $other 'source.txt'), 'other')
@@ -1125,7 +1125,7 @@ Describe 'Configuration execution' {
 
     It 'allows nested installations beneath another configuration owned directory' {
         Write-ExecutionManifest -Name 'Example' -Files @(@{ source = 'one.txt'; destination = 'shared/root.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
 
         $other = Join-Path $packageRoot 'other'
         New-Item -ItemType Directory -Path $other | Out-Null
@@ -1147,7 +1147,7 @@ Describe 'Configuration execution' {
     It 'allows multiple configurations to share pre-existing directories without claiming them' {
         New-Item -ItemType Directory -Path (Join-Path $repo 'shared') | Out-Null
         Write-ExecutionManifest -Name 'Example' -Files @(@{ source = 'one.txt'; destination = 'shared/one.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
 
         $other = Join-Path $packageRoot 'other'
         New-Item -ItemType Directory -Path $other | Out-Null
@@ -1156,7 +1156,7 @@ Describe 'Configuration execution' {
             schemaVersion = 1; name = 'Other'; description = 'Other'
             files = @(@{ source = 'source.txt'; destination = 'shared/two.txt' })
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $other 'configuration.json') -Encoding utf8
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Other) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Other -Confirm:$false
         foreach ($receipt in Get-ConfigurationReceiptCatalog -ProjectRoot $repo) {
             $receipt.Directories.Count | Should -Be 0
         }
@@ -1176,7 +1176,7 @@ Describe 'Configuration execution' {
         } -ParameterFilter { $Phase -eq $script:receiptFailurePhase }
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $before = Get-Snapshot $repo
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Confirm:$false } |
             Should -Throw '*injected receipt failure*'
         Get-Snapshot $repo | Should -BeExactly $before
         Test-Path -LiteralPath $receiptPath | Should -BeFalse
@@ -1184,7 +1184,7 @@ Describe 'Configuration execution' {
 
     It 'restores the previous receipt and managed file after receipt replacement fails' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $beforeReceipt = [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath))
         [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
@@ -1192,7 +1192,7 @@ Describe 'Configuration execution' {
         Mock -ModuleName ConfigurationExecution Invoke-TransactionCheckpoint {
             throw 'injected receipt failure'
         } -ParameterFilter { $Phase -eq 'AfterReceiptReplace' }
-        { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false } |
+        { Install-DEConfiguration $repo $packageRoot Example -Confirm:$false } |
             Should -Throw '*injected receipt failure*'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($receiptPath)) | Should -BeExactly $beforeReceipt
         [IO.File]::ReadAllText((Join-Path $repo 'managed.txt')) | Should -BeExactly 'new one'
@@ -1201,7 +1201,7 @@ Describe 'Configuration execution' {
 
     It 'refuses a replaced object even if the contents are identical' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $file = Join-Path $repo 'managed.txt'
         $replacement = Join-Path $repo 'replacement.txt'
         [IO.File]::WriteAllText($replacement, 'new one')
@@ -1229,9 +1229,9 @@ Describe 'Configuration execution' {
 
     It 'keeps ownership of previously installed files removed from the manifest' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'one.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         Write-ExecutionManifest @(@{ source = 'two.txt'; destination = 'two.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example
         $receipt.Files.Destination | Should -Contain 'one.txt'
         $receipt.Files.Destination | Should -Contain 'two.txt'
@@ -1254,7 +1254,7 @@ Describe 'Configuration execution' {
     It 'preserves a committed receipt backup and documents safe manual cleanup on the legacy path' {
         Mock -ModuleName ConfigurationExecution Test-JournalVolume { $false }
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         $script:receiptDirectory = Split-Path -Parent $receiptPath
         [IO.File]::WriteAllText((Join-Path $package 'one.txt'), 'updated source')
@@ -1263,7 +1263,7 @@ Describe 'Configuration execution' {
             throw 'injected receipt backup cleanup failure'
         } -ParameterFilter { $Phase -eq 'BeforeBackupCleanup' -and (Split-Path -Parent $Path) -eq $script:receiptDirectory }
         $warnings = @()
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) `
+        Install-DEConfiguration $repo $packageRoot Example `
             -Confirm:$false -WarningVariable warnings
         $backup = @(Get-ChildItem -LiteralPath $script:receiptDirectory -Filter '*.backup')
         $backup.Count | Should -Be 1
@@ -1297,7 +1297,7 @@ Describe 'Configuration execution' {
             throw 'injected replacement before rollback'
         } -ParameterFilter { $Phase -eq 'AfterReceiptReplace' }
         $caught = $null
-        try { Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false }
+        try { Install-DEConfiguration $repo $packageRoot Example -Confirm:$false }
         catch { $caught = $_ }
         $caught.Exception.Message | Should -Match 'Recovery incomplete.*Cannot safely roll back'
         [IO.File]::ReadAllText($script:managedFile) | Should -BeExactly 'new one'
@@ -1306,7 +1306,7 @@ Describe 'Configuration execution' {
 
     It 'rejects a stale receipt plan and treats an absent receipt as unowned' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $plan = New-ConfigurationPlan $repo $packageRoot Example
         $receiptPath = Get-ConfigurationReceiptPath $repo Example
         [IO.File]::WriteAllText($receiptPath, '{')
@@ -1321,7 +1321,7 @@ Describe 'Configuration execution' {
 
     It 'detects a deleted managed object when its receipt is still present' {
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         [IO.File]::Delete((Join-Path $repo 'managed.txt'))
         { New-ConfigurationPlan $repo $packageRoot Example -Force } | Should -Throw '*missing*'
     }
@@ -1329,7 +1329,7 @@ Describe 'Configuration execution' {
     It 'refuses to replace an installed symbolic link when its manifest changes' {
         if (-not $script:suite.LinkAvailable) { Set-ItResult -Skipped -Because $script:suite.LinkUnavailableReason; return }
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'managed.txt'; installMode = 'SymbolicLink' })
-        Invoke-TestInstallFromPlanContext (New-ConfigurationPlan $repo $packageRoot Example) -Confirm:$false
+        Install-DEConfiguration $repo $packageRoot Example -Confirm:$false
         $receipt = Read-ConfigurationReceipt (Get-ConfigurationReceiptPath $repo Example) Example
         $receipt.Files[0].Type | Should -BeExactly 'SymbolicLink'
         { Assert-ConfigurationReceiptState $receipt $repo } | Should -Not -Throw

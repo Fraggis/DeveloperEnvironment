@@ -471,6 +471,38 @@ This is a structural fixture reduction and candidate timing, not a measured
 same-host speedup: no matched baseline or full-suite run was performed.
 The comparable under-ten-minute full-suite target remains open.
 
+#### ConfigurationExecution discarded-plan checkpoint
+
+The retained Windows CI baseline ranks GlobalSync (869.59 s), packaged
+project journal (715.51 s) and ConfigurationExecution (299.63 s) first.
+ConfigurationSync, Publication, Uninstall, destination-local journal and
+Dependency bring these eight files to about 90% of the original 751-case,
+47m29s suite. These CI times identify hotspots, not a local comparison.
+
+In the focused ConfigurationExecution baseline, Git Trace2 attributed
+180.281 s across 2,774 rev-parse calls, versus 7.313 s across 88 git init
+calls. The planner makes repeated repository and Git metadata lookups.
+The test now calls the same public installer directly at 52 call sites
+that previously built an inline plan solely to extract call arguments.
+The public install's own plan and replan, explicit planner assertions,
+mocks, real rollback and transaction checks, and linked worktrees remain.
+
+One matched Windows serial pair used the same file selection, one worker,
+PowerShell 7.7.1, Pester 6.2.0, ProjectVerification 0.1.0, and Git Trace2.
+Wrapper time fell from 517.928 s to 410.814 s (107.114 s, 20.68%); outer
+wall was 517.942 s to 410.832 s. Each run discovered 88 cases: 80 passed,
+eight symbolic-link cases skipped for missing host privilege, none failed
+or not run, and wrapper/native exits were zero. Parse and PSScriptAnalyzer
+1.25.0 reported no findings for the changed file; whitespace check passed.
+
+Rev-parse calls dropped from 2,774 to 2,486 (180.281 to 125.514 cumulative
+Git seconds), ls-files from 454 to 392, and check-ignore from 428 to 385.
+Git init stayed at 88 calls. Git durations are summed, not wall time, and
+per-call times also varied; the wall delta is the observed pair, not a
+claim that all 107.114 s were planner time. No full-suite rerun or suite-wide
+speedup claim. Next, measure shared operation costs in the remaining
+GlobalSync and packaged journal hotspots before changing those fixtures.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
