@@ -484,7 +484,18 @@ Retain existing meaningful crash-recovery, rollback and transaction invariants.
 Review the distinct requirement or credible regression each test protects:
 simplify fixtures, move pure presentation/logic to unit tests, consolidate
 overlapping coverage and remove only genuinely redundant cases with evidence.
-Do not infer low value from infrequent historical failures.
+Do not infer low value from infrequent historical failures. Separate test
+effectiveness (confirmed product defects detected, including genuine product
+concurrency defects), reliability (test-side interference, flaky tests,
+fixture faults), and execution cost including retries/diagnostics. Retain all
+outcomes; confirmed test-side concurrency failures count against reliability,
+not effectiveness. Attribute runner/infrastructure faults separately and
+unknowns as unclassified; do not infer cause from serial success alone.
+Use ProjectVerification's shared analysis and project-owned history; report
+actual executed counts, classification coverage, distinct versus repeated
+defect detections where known, and prioritize reliability remediation by
+observed impact and risk. Never remove a critical test merely for low observed
+defect detections or an unresolved reliability issue.
 
 DeveloperEnvironment owns its test history and project-specific grouping,
 selection, criticality, prerequisites and retention policies. Reuse
