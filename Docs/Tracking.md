@@ -498,9 +498,20 @@ AgentAudit references the verification runs for cost attribution only.
 Use historical failures, measured execution cost, affected code, criticality
 and last-run coverage to inform selection, never as the sole deletion or
 exclusion rule. Separate unit, integration and integrity/acceptance groups
-through existing selection mechanisms; investigate non-overlapping isolated
-worker processes separately, preserve current acceptance gates until
-reviewed. Record explicit workload/revision/environment and comparable
+through existing selection mechanisms. P0: design new and modified tests
+for independent, repeatable, order-independent, concurrency-safe execution;
+profile shared mutable state and isolate fixtures, repositories, temp roots,
+module/process environment and cleanup. Document legitimate exclusive
+resources and serial groups; address legacy constraints in measured impact
+order, not by blanket rewriting. Preserve genuine integration and recovery
+invariants. P1: trial non-overlapping isolated PowerShell worker processes
+via ProjectVerification, initially on safe unit groups; retain the prohibition
+on unsafe in-process Pester parallelism. Benchmark against a representative
+serial baseline, then 2, 4 and 8 workers where capacity and budget justify it;
+record wall time, CPU/memory where measurable, counts/outcomes, isolation,
+cleanup/failure behavior and attributable cost. Prioritize local iteration;
+measure CI and other executors separately before changing defaults. Keep
+existing acceptance gates until reviewed and authorized. Record explicit workload/revision/environment and comparable
 before/after time, counts, retained coverage and limitations for every
 effort. No new optimization dispatch, implementation or test run is implied
 by this planning update.
