@@ -511,7 +511,12 @@ serial baseline, then 2, 4 and 8 workers where capacity and budget justify it;
 record wall time, CPU/memory where measurable, counts/outcomes, isolation,
 cleanup/failure behavior and attributable cost. Prioritize local iteration;
 measure CI and other executors separately before changing defaults. Keep
-existing acceptance gates until reviewed and authorized. Record explicit workload/revision/environment and comparable
+existing acceptance gates until reviewed and authorized. Concurrent execution
+is the intended default for eligible groups after representative safety and
+performance checks; preserve explicit serial restrictions. For probable
+concurrency interference retain the failed run, perform a bounded focused
+serial diagnostic, and fix isolation or justify a narrow serial exception.
+A serial pass cannot erase failure or discharge a required failed check. Record explicit workload/revision/environment and comparable
 before/after time, counts, retained coverage and limitations for every
 effort. No new optimization dispatch, implementation or test run is implied
 by this planning update.
