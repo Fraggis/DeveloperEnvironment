@@ -11,6 +11,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             -OutputDirectory $script:stageParent
         $script:manifestPath = Join-Path $script:stagedModuleRoot 'DeveloperEnvironment.psd1'
         $script:expectedCommands = @(
+            'Get-DEEngineeringPreflight'
             'Install-DEConfiguration'
             'Sync-DEConfiguration'
             'Uninstall-DEConfiguration'
@@ -75,11 +76,16 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             'Modules\ConfigurationPlan.psm1'
             'Modules\ConfigurationReceipt.psm1'
             'Modules\ConfigurationSync.psm1'
+            'Modules\ConfigurationUserScope.psm1'
+            'Public\Get-DEEngineeringPreflight.ps1'
             'Public\Install-DEConfiguration.ps1'
             'Public\Sync-DEConfiguration.ps1'
             'Public\Uninstall-DEConfiguration.ps1'
             'Scripts\InstallerSafety.ps1'
             'Scripts\ConfigurationPresentation.ps1'
+            'Scripts\ConfigurationTransactionJournal.ps1'
+            'Scripts\ProjectTransactionJournal.ps1'
+            'Resources\Defaults.json'
             'Docs\CommandReference.md'
             'Docs\ConfigurationManifest.md'
             'Docs\DependenciesAndSharedOwnership.md'
@@ -102,6 +108,20 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Scripts\Sync-AllConfigurations.ps1') |
             Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Docs\Development.md') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stagedModuleRoot 'Resources\Defaults.json') | Should -BeTrue
+        $packagedManifestModule = Import-Module `
+            (Join-Path $script:stagedModuleRoot 'Modules\ConfigurationManifest.psm1') -Force -PassThru
+        $v2Root = Join-Path $TestDrive 'packaged-defaults-fixture'
+        $v2Package = Join-Path $v2Root 'Example'
+        $null = New-Item -ItemType Directory -Path $v2Package -Force
+        [IO.File]::WriteAllText((Join-Path $v2Package 'payload.md'), 'payload')
+        [IO.File]::WriteAllText((Join-Path $v2Package 'manifest.json'),
+            '{"schemaVersion":2,"id":"example.packaged","name":"Example","description":"Fixture","files":[{"source":"payload.md","destination":"docs/guide.md","strategy":"merge"}]}')
+        try {
+            $packagedManifest = Get-ConfigurationManifest -ConfigurationRoot $v2Root -Configuration Example
+            $packagedManifest.Files[0].BeginMarker | Should -BeExactly '<!-- BEGIN DeveloperEnvironment: example.packaged -->'
+        }
+        finally { Remove-Module $packagedManifestModule -Force }
         { & (Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1') -OutputDirectory $script:stageParent } |
             Should -Throw '*Package destination already exists*'
         { & (Join-Path $script:sourceRoot 'Build\Build-ModulePackage.ps1') `
@@ -156,7 +176,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
             ForEach-Object Name) | Should -Be @('ProjectPath', 'ConfigurationRoot', 'Configuration')
         @($globalSet.Parameters | Where-Object Position -ge 0 | Sort-Object Position |
             ForEach-Object Name) | Should -Be @('ProjectSearchPath', 'ConfigurationRoot')
-        $projectSet.Parameters.Name | Should -Not -Contain 'Direction'
+        $projectSet.Parameters.Name | Should -Contain 'Direction'
         $globalSet.Parameters.Name | Should -Not -Contain 'ProjectPath'
         { Sync-DEConfiguration -ProjectPath '<project>' -ConfigurationRoot '<root>' `
                 -Configuration Example -ProjectSearchPath '<search>' } |
@@ -169,7 +189,7 @@ Describe 'DeveloperEnvironment module packaging and public interface' {
 `$ErrorActionPreference = 'Stop'
 Import-Module '$quotedManifest' -ErrorAction Stop
 `$PSModuleAutoLoadingPreference = 'None'
-foreach (`$name in @('Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration')) {
+foreach (`$name in @('Get-DEEngineeringPreflight', 'Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration')) {
     `$resolved = Get-Command -Name `$name -ErrorAction SilentlyContinue
     if (`$null -eq `$resolved -or `$resolved.ModuleName -ne 'DeveloperEnvironment') {
         throw "Public command not available from DeveloperEnvironment: `$name"
@@ -200,6 +220,7 @@ foreach (`$name in @(
 
     It 'provides help and examples for every exported command' {
         $requiredParameters = @{
+            'Get-DEEngineeringPreflight' = @{ SourceRevision = 'explicit pin'; Portable = 'allowlisted' }
             'Install-DEConfiguration' = @{
                 ProjectPath = 'worktree root'
                 ConfigurationRoot = 'configuration packages'
@@ -218,11 +239,15 @@ foreach (`$name in @(
             'Uninstall-DEConfiguration' = @{
                 ProjectPath = 'worktree root'
                 Configuration = 'Omit this parameter'
+                OrphanedProjectPath = 'former checkout root'
+                ConfirmDeletedProject = 'deleted and not relocated'
+                RecoverUserDependencyTransaction = 'recover the interrupted receipt replacement'
             }
         }
         $expectedHelpDetails = @{
+            'Get-DEEngineeringPreflight' = @('receipt discovery', 'installer planning')
             'Install-DEConfiguration' = @(
-                'dependency graph', 'destination', 'transaction', 'symbolic links', 'schema version 4'
+                'dependency graph', 'destination', 'transaction', 'symbolic links', 'v5 receipts', 'v4-only worktrees'
             )
             'Sync-DEConfiguration' = @(
                 'Project parameter set', 'Global parameter set', 'bidirectionally',

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "defaultsVersion": 1,
+  "formats": {
+    "markdown": {
+      "extensions": [".md", ".markdown"],
+      "mergeSupported": true,
+      "markers": {
+        "start": "<!-- BEGIN DeveloperEnvironment: {PackageId} -->",
+        "end": "<!-- END DeveloperEnvironment: {PackageId} -->"
+      }
+    },
+    "powershell": {
+      "extensions": [".ps1", ".psm1", ".psd1"],
+      "mergeSupported": true,
+      "markers": {
+        "start": "# BEGIN DeveloperEnvironment: {PackageId}",
+        "end": "# END DeveloperEnvironment: {PackageId}"
+      }
+    },
+    "json": {
+      "extensions": [".json"],
+      "mergeSupported": false
+    },
+    "custom": {
+      "extensions": [],
+      "mergeSupported": true
+    }
+  }
+}

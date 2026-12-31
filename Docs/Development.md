@@ -10,7 +10,83 @@ The module manifest and root module are at the repository root. Public commands 
 - Git available on `PATH`.
 - Windows for installer integration tests that require filesystem identities. Symbolic-link tests may be skipped when link creation is not permitted.
 
+## Select checks for this repository
+
+Use the [shared engineering workflow](../.agent-workflow/verification.md)
+and [Tester contract](../.agent-workflow/roles/tester.md) for delegated
+verification. Apply the incremental policy in [Contributing](../CONTRIBUTING.md).
+Select only affected checks and reuse successful evidence when its inputs and
+environment are unchanged. Keep CI and release procedures for those checkpoints.
+
+For focused Pester checks assign explicit test files to ProjectVerification.
+For PowerShell static verification assign explicit paths and select parsing,
+analysis, or both. Preserve the launcher exit codes, structured outcomes,
+and finding severities; an unstarted launcher, missing result, incomplete
+file coverage, or exit/result mismatch is not passing evidence.
+
 ## Run tests
+
+For focused verification, use **ProjectVerification 0.1.0 at
+[`e741b3b`](https://github.com/Fraggis/ProjectVerification/commit/e741b3b8a20dedf30cf71868c902c25ef4312939)**
+with Pester **6.2.0**. Follow the
+[pinned consumer installation guide](https://github.com/Fraggis/ProjectVerification/blob/e741b3b8a20dedf30cf71868c902c25ef4312939/Docs/ConsumerMigration.md#common-installation-and-invocation):
+use the reviewed ZIP, or materialize the exact commit from the ProjectVerification
+repository with `git -c core.autocrlf=false archive --format=zip --output=<scratch-source.zip> e741b3b8a20dedf30cf71868c902c25ef4312939`.
+Extract that source archive into scratch and follow the
+[pinned package build instructions](https://github.com/Fraggis/ProjectVerification/blob/e741b3b8a20dedf30cf71868c902c25ef4312939/Development.md#build-and-install-a-candidate)
+from the extracted source. The command-scoped Git configuration override
+preserves the source Git blob bytes even when the existing Git setting enables
+line-ending conversion; it makes no persistent configuration change. Before extracting the module ZIP
+into a fresh scratch module directory, require the expected checksum:
+
+```powershell
+$zip = (Resolve-Path -LiteralPath '<scratch>/ProjectVerification-0.1.0.zip').Path
+$expected = 'BE2C94BF1D0A6AEE43A7C5F927C084F1D7D31FE1ED1FECD29373FAE9DFC33A86'
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'ProjectVerification package checksum mismatch.'
+}
+```
+
+Do not install over a live module.
+
+The following example uses the verified PowerShell 7 executable and the
+absolute path to the manifest in that isolated installation (`$manifest`).
+Pass test paths as literal arguments, including paths with spaces or brackets:
+
+```powershell
+$projectRoot = (Get-Location).Path
+$testPaths = @(
+    '.\Tests\ExampleConfigurations.Tests.ps1'
+    '.\Tests\ConfigurationManifest.Tests.ps1'
+)
+& $verifiedPwsh -NoLogo -NoProfile -NonInteractive -CommandWithArgs '
+    $ErrorActionPreference = ''Stop''
+    $module = Import-Module $args[0] -RequiredVersion 0.1.0 -PassThru
+    & $module.ExportedCommands[''Invoke-ProjectVerification''] -ProjectRoot $args[1] `
+        -Framework Pester -TestPath @($args | Select-Object -Skip 2) -TimeoutSeconds 3600
+    exit $LASTEXITCODE
+' $manifest $projectRoot @testPaths
+$verificationExit = $LASTEXITCODE
+```
+
+The one-hour deadline accommodates the existing longer integration suites.
+Capture exactly one schema-v1 JSON result and the subprocess exit. A pass
+requires framework `Pester`, the exact selected paths in `details.files`,
+positive discovery for each file, reconciled counts (including zero failures
+and not-run tests), and `outcome: passed` with both exit codes zero. A missing
+or partial result is not passing evidence.
+
+Use `counts.skipped` for the skip count and consult `logPath` for skip details
+when Pester emits them; the unified result does not group skip reasons.
+Use `diagnostics` for failure locations and messages and the retained logs for
+full output. Normalized exits are 0 (passed), 1 (failed), 2 (execution error)
+and 3 (blocked). A worker that emits no result is an execution error even if
+its `nativeExitCode` is zero. Keep the native code as evidence, not the shell exit.
+The [isolated launcher regressions](../Build/Tests/Test-PesterVerification.ps1)
+can be run with `.\Build\Tests\Test-PesterVerification.ps1 -ModuleManifest $manifest`;
+they do not run production tests. To roll back the candidate, use the
+repository-local launcher from pre-migration revision `a148ded` in a separate
+checkout, without changing CI, release verification or live module installs.
 
 From the repository root, run the full suite sequentially:
 
@@ -37,26 +113,44 @@ The stage includes the manifest, root module, public command files, required imp
 
 ## Static validation
 
-Parse all PowerShell files, run PSScriptAnalyzer, and check whitespace/errors before submitting changes:
+Use the [static verification launcher](../Build/Invoke-PowerShellStaticVerification.ps1)
+for an explicit set of modified PowerShell files. Select `Parse`, `Analyze`
+or `Both` (default). Use a broader explicit file set at the established
+checkpoints. Run `git diff --check` separately.
 
 ```powershell
-$files = Get-ChildItem -Path . -Recurse -File -Include *.ps1,*.psm1,*.psd1
-foreach ($file in $files) {
-    $tokens = $null
-    $parseErrors = $null
-    [System.Management.Automation.Language.Parser]::ParseFile(
-        $file.FullName, [ref]$tokens, [ref]$parseErrors
-    ) | Out-Null
-    if ($parseErrors) { throw "$($file.FullName): $($parseErrors -join '; ')" }
-}
-Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
-Invoke-ScriptAnalyzer -Path . -Recurse
-git diff --check
+$launcher = Join-Path (Get-Location).Path 'Build/Invoke-PowerShellStaticVerification.ps1'
+$paths = @('.\Build\Tests\Test-PesterVerification.ps1', '.\DeveloperEnvironment.psd1')
+& $verifiedPwsh -NoLogo -NoProfile -NonInteractive -CommandWithArgs '
+    & $args[0] -Check $args[1] -Path @($args | Select-Object -Skip 2)
+    exit $LASTEXITCODE
+' $launcher Both @paths
+$verificationExit = $LASTEXITCODE
 ```
+
+In an existing PowerShell 7.7.1+ session, use
+`& $launcher -Check Both -Path $paths` and capture `$LASTEXITCODE` immediately.
+Analysis requires PSScriptAnalyzer 1.25.0; parsing alone does not load it.
+Paths are literal. The analyzer runs once per file with no severity filter.
+The JSON includes versions, selected and completed file counts, per-check
+counts, and finding locations and messages. Detailed diagnostics are inline
+(`logPath` is null). A file counts as checked only when every requested check
+completed, even if it reported findings.
+
+| Exit | Outcome | Meaning |
+| --- | --- | --- |
+| 0 | `passed` | All selected checks completed with no findings. |
+| 1 | `findings` | All selected checks completed, with syntax or analyzer findings. |
+| 2 | `execution-error` | At least one selected check could not complete. |
+| 3 | `blocked` | Input or tool prerequisites prevented execution. |
+
+Run the [isolated fixtures](../Build/Tests/Test-PowerShellStaticVerification.ps1)
+with `.\Build\Tests\Test-PowerShellStaticVerification.ps1`. They do not run
+production tests.
 
 ### Analyzer warning policy
 
-Run the unfiltered recursive scan above when reviewing hygiene; CI's separate
+Run the launcher on the full PowerShell file selection when reviewing hygiene; CI's separate
 `-Severity Error -EnableExit` check is not a warning baseline. Use PowerShell
 7.7.1 and PSScriptAnalyzer 1.25.0 for reproducible comparisons. Capture rule,
 severity, relative file path, line, and message, rather than just totals.
@@ -228,7 +322,7 @@ $manifest = Join-Path $destination 'DeveloperEnvironment\DeveloperEnvironment.ps
 $module = Test-ModuleManifest -Path $manifest -ErrorAction Stop
 if ($module.Version -ne [version]$version) { throw 'Unexpected package version.' }
 Import-Module $manifest -Force -ErrorAction Stop
-$expected = 'Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration'
+$expected = 'Get-DEEngineeringPreflight', 'Install-DEConfiguration', 'Sync-DEConfiguration', 'Uninstall-DEConfiguration'
 if (Compare-Object ($expected | Sort-Object) (
     Get-Command -Module DeveloperEnvironment | Select-Object -ExpandProperty Name | Sort-Object
 )) { throw 'Unexpected package exports.' }

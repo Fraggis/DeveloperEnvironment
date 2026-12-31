@@ -238,7 +238,19 @@ Describe 'Manifest-declared configuration dependencies' {
         $plan = New-ConfigurationPlan $repo $packageRoot LLVM
         $plan.DependencyReleases.Count | Should -Be 1
         $plan.DependencyReleases[0].RemoveDestination | Should -BeTrue
-        Invoke-TestInstallFromPlanContext $plan -Confirm:$false
+        $before = Get-Snapshot $repo
+        $receiptBefore = (Get-FileHash -LiteralPath $consumerReceipt).Hash
+        $preview = (Invoke-TestInstallFromPlanContext $plan -WhatIf -Confirm:$false 6>&1) -join "`n"
+        $preview | Should -Match 'Remove \[Copy\]: policy\.md'
+        $preview | Should -Match 'Summary \(planned; not executed\)'
+        $preview | Should -Match 'Removed:\s+1'
+        Get-Snapshot $repo | Should -BeExactly $before
+        (Get-FileHash -LiteralPath $consumerReceipt).Hash | Should -BeExactly $receiptBefore
+
+        $completed = (Invoke-TestInstallFromPlanContext $plan -Confirm:$false 6>&1) -join "`n"
+        $completed | Should -Match '(?m)^Summary:$'
+        $completed | Should -Match 'Removed:\s+1'
+        $completed | Should -Match 'Managed:\s+1'
 
         Test-Path -LiteralPath $sharedPath | Should -BeFalse
         @((Read-ConfigurationReceipt $consumerReceipt LLVM).Files.Destination) |
@@ -266,7 +278,12 @@ Describe 'Manifest-declared configuration dependencies' {
         $plan = New-ConfigurationPlan $repo $packageRoot LLVM
         $plan.DependencyReleases[0].RemoveDestination | Should -BeFalse
         @($plan.DependencyReleases[0].RemainingClaims.Configuration) | Should -Contain 'Clang'
-        Invoke-TestInstallFromPlanContext $plan -Confirm:$false
+        $arguments = @{ ProjectPath = $repo; ConfigurationRoot = $packageRoot; Configuration = 'LLVM' }
+        $output = @(Install-DEConfiguration @arguments -Confirm:$false -Verbose 6>&1 4>&1)
+        $information = ($output | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }) -join "`n"
+        $information | Should -Not -Match 'Remove \[|Removed:|preserve file required by'
+        $verbose = ($output | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] }) -join "`n"
+        $verbose | Should -Match 'preserve file required by: Clang'
 
         Test-Path -LiteralPath $sharedPath | Should -BeTrue
         $catalog = @(Get-ConfigurationReceiptCatalog $repo)

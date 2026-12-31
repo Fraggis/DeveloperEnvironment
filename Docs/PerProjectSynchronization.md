@@ -1,6 +1,40 @@
 # Per-project synchronization
 
-`Sync-DEConfiguration` synchronizes files owned by one installed configuration between the project and their package sources. It is bidirectional; it has no direction or force parameter. It does not install new files, remove files, stage changes, or commit Git history.
+`Sync-DEConfiguration` synchronizes files owned by one installed configuration.
+Personal copies synchronize bidirectionally; published files refresh only
+from their package sources to the project. Neither mode installs new files,
+removes files, stages changes, commits, or pushes.
+
+## Published repository files
+
+Mark portable files with `"publishable": true` in explicit project manifest
+mappings. Authorize the exact destination paths for the target worktree with
+`Install-DEConfiguration -Publish`. Preview first with `-WhatIf`.
+Adoption does not rewrite a byte-identical tracked copy. For personal
+conversions, only installer-owned exclusions no other installation needs
+are released. Uninstall leaves published files in the worktree.
+
+```powershell
+Sync-DEConfiguration -ProjectPath '<project>' -Configuration Example -Direction ToDestinations -WhatIf
+```
+
+Omitting `-Direction` also refreshes published files. `ToSource` and `All`
+are rejected for a published installation. Personal mappings in a published
+installation are not refreshed by this command. Staged changes, unexpected
+identities and divergence from the recorded baseline block publication.
+Unrelated unstaged text outside an owned managed section is preserved.
+Inspect and commit a tracked-file update yourself before the next refresh.
+
+Explicit `ToDestinations` can recover a pending refresh attributed to this
+configuration and worktree. Recovery is subject to confirmation and
+`-WhatIf`. If recovery completes an already-committed refresh, the command
+reports that result and stops. Unrelated or unattributed pending transactions
+block sync and must be handled through the indicated recovery entry point.
+Global sync does not process published installations.
+
+## Personal copies
+
+Omit `-Direction` for personal synchronization. No force option is available.
 
 ```powershell
 Sync-DEConfiguration `
@@ -33,18 +67,20 @@ The receipt's per-file SHA-256 state is the common baseline. For baseline `B`, s
 
 No timestamps or automatic merge are used. Dependency files resolve to their recorded provider package and source-relative path. A shared source is processed once; all affected receipt baselines are updated transactionally.
 
-The command supports version 4 receipts only. Version 2, version 3, and other unsupported receipt versions are rejected before files or receipts are changed. Synchronization preserves v4 provider provenance, configuration-root identity, and receipt ownership metadata.
+Personal synchronization supports version 4 receipts. Published project
+refresh supports version 4 and 5 receipts. Unsupported receipt versions are
+rejected before changes.
 
 ## Safety and errors
 
 `-WhatIf` reports proposed changes and conflicts without changing files or receipts; it does not
-imply that an update is needed. The report counts destination entries, one per selected or
-previously claimed destination path, rather than distinct source files. It separately counts
-entries proposing destination updates, entries proposing source updates, entries whose destination
-matches its source, conflicted entries, and unsupported entries. A matching entry may still need a
-receipt baseline update. Conflicts and unsupported entries do not prevent independent eligible
-entries from being synchronized. The default report summarizes matching entries; use `-Verbose`
-to list them individually. `-Confirm` controls execution. Replacements are staged beside their
+imply that an update is needed. The report lists source and destination updates separately,
+alongside conflicts and unsupported paths. It counts updates per destination entry rather than
+per distinct source file and distinguishes proposals from committed changes. Conflicts and
+unsupported entries do not prevent independent eligible entries from being synchronized.
+Use `-Verbose` for unchanged entries and receipt details; a matching entry may still need a
+receipt baseline update. The command shows the proposal before any PowerShell confirmation
+prompt and reports the outcome without repeating the file list. Replacements are staged beside their
 targets and backed up; the receipt baseline is written only after file operations succeed.
 Handled failures roll back project, source, and receipt changes together.
 

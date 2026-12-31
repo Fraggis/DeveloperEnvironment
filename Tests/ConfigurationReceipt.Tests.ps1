@@ -107,14 +107,14 @@ Describe 'Configuration receipt validation' {
     It 'clearly rejects unsupported receipt versions without modifying them' -ForEach @(
         @{ Version = 2 }
         @{ Version = 3 }
-        @{ Version = 5 }
+        @{ Version = 6 }
         @{ Version = 99 }
     ) {
         $receipt.schemaVersion = $Version
         $json = $receipt | ConvertTo-Json -Depth 6
         [IO.File]::WriteAllText($receiptPath, $json)
         { Read-ConfigurationReceipt -Path $receiptPath -Configuration Example } |
-            Should -Throw "*Unsupported receipt schemaVersion '$Version'*version 4 is required*"
+            Should -Throw "*Unsupported receipt schemaVersion '$Version'*expected 4 or 5*"
         [IO.File]::ReadAllText($receiptPath) | Should -BeExactly $json
     }
 
@@ -156,6 +156,28 @@ Describe 'Configuration receipt validation' {
         }
     }
 
+    It 'reads filesystem identity beyond Win32 MAX_PATH' -Skip:(-not $IsWindows) {
+        $directory = $TestDrive
+        while ($directory.Length -lt 260) {
+            $directory = Join-Path $directory ('segment-' + ('x' * 40))
+        }
+        $null = [IO.Directory]::CreateDirectory($directory)
+        $path = Join-Path $directory 'receipt.json'
+        $path.Length | Should -BeGreaterThan 260
+        $aliasPath = Join-Path $directory 'renamed.json'
+        [IO.File]::WriteAllText($path, '{}')
+        try {
+            $identity = Get-ReceiptObjectIdentity -Path $path
+            $identity | Should -Match '^[0-9a-f]{40}$'
+            [IO.File]::Move($path, $aliasPath)
+            Get-ReceiptObjectIdentity -Path $aliasPath | Should -BeExactly $identity
+        }
+        finally {
+            [IO.File]::Delete($path)
+            [IO.File]::Delete($aliasPath)
+        }
+    }
+
     It 'discovers valid receipts by configuration identity' {
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $repo)
@@ -173,6 +195,7 @@ Describe 'Configuration receipt validation' {
     It 'rejects overlapping ownership already present in the catalog' {
         [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Depth 6))
         $receipt.configuration = 'Other'
+        $receipt.installationId = [guid]::NewGuid().ToString('D')
         $otherPath = Get-ConfigurationReceiptPath -ProjectRoot $repo -Configuration 'Other'
         [IO.File]::WriteAllText($otherPath, ($receipt | ConvertTo-Json -Depth 6))
         { Get-ConfigurationReceiptCatalog -ProjectRoot $repo } | Should -Throw '*ownership conflict*'

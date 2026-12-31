@@ -1,0 +1,1580 @@
+<!-- TrackingOwnerId: d7d0672e-f7d1-46a3-be09-59b0b950c86f -->
+
+# DeveloperEnvironment tracking and session handoff
+
+This public handover records project development and shareable design
+context. Keep personal information, private repository details and
+machine-specific paths out of it.
+
+## What are we trying to solve?
+
+Imagine you work on three projects that each have their own VS Code instruction files. You want Codex to read the right instructions for whichever file you're editing. You shouldn't have to remember a second installation step every time you set up a project.
+
+That's why a project package can depend on the user-scoped Codex package. The project keeps its own rules. The Codex package adds the instructions for discovering those rules to a shared `~/.codex/AGENTS.md`. If you've already written personal guidance there, it needs to survive installation, updates and removal.
+
+**Where we are now** — User-scoped packages work with legacy receipts. Stage 4
+connects project managed-section installation, update and removal to the
+durable journal. Stage 4D (managed repository configurations) passed
+milestone verification and independent review and is committed on the
+feature branch. DeveloperEnvironment has adopted all six canonical workflow
+files as tracked, managed publications.
+
+If you're picking up the work, start with the [current checkpoint](#current-checkpoint) and the [session instructions](#resuming-work). If you're looking for ideas we've set aside, see [future improvements](#future-improvements).
+
+## Current checkpoint
+
+- **Active feature** — User-scoped configurations and per-file managed sections
+- **Branch** — `feature/user-scoped-configurations`.
+- **Baseline** — Stage 4B is committed as `32cefcc` and Stage 4A as `9d84943`. Stage 3A (`5ba57b1`)
+  and Stage 3B (`447170a`) established the existing journal and production
+  project install/update recovery. The related configuration collection was
+  not modified.
+
+**Immediate maintenance blocker (2026-12-25): orphaned user dependency
+registration.** A real configuration rollout reproduced the failure described
+in [automatic dependency reconciliation](#automatic-dependency-reconciliation-stages-57).
+Destination-only sync updated two files and verified their bytes, but the shared user
+configuration update and all five affected project reinstall previews were
+blocked by one stale holder. The old checkout and referenced receipt were
+reported absent; two other holders' paths and receipts were reported present.
+These are reported Windows-session observations, not a local rerun here.
+
+**Committed repair (`6de8d8c`).**
+Uninstall has an [explicit retirement and recovery mode](UserScopedConfigurations.md#retire-a-deleted-project-registration).
+It retires one legacy registration from one named user receipt,
+using the existing single-receipt journal and leaving the installed content
+and other owners intact. Retirement requires independent confirmation of
+deletion; linked worktrees and final dependency-only ownership remain out of
+scope. This is the underlying repair mechanism, not the intended everyday
+workflow. Automatic reconciliation remains planned for Stages 5–7.
+
+The deterministic focused run passed 22 tests with no failures or skips
+on PowerShell 7.7.1 and Pester 6.2.0. It covers authorization, preservation
+of other ownership and bytes, ambiguous and pending states, rollback and
+committed journal recovery. The initial focused run failed two fault-mock
+tests; the corrected run supersedes it. The dependency, uninstall,
+transaction journal and packaging batch discovered 95 tests: 90 passed,
+4 symbolic-link cases were skipped because Windows required administrator
+privileges, and one packaging assertion expected obsolete install-help
+wording. After updating the help assertions, the packaging suite passed
+all 13 cases on its own; its counts replace the packaging portion of the
+batch. No full repository suite ran.
+
+The static wrapper parsed and analyzed the edited PowerShell files on
+PowerShell 7.7.1 with PSScriptAnalyzer 1.25.0, with no parse or analyzer
+errors. The user-scope module retained two existing ShouldProcess warnings;
+the user-scope test reported one existing automatic-variable warning and
+five unused-variable findings for values passed between Pester lifecycle
+blocks. The packaging test had no findings. The independent Reviewer
+accepted the corrected implementation and test evidence.
+
+No live receipt has changed. Next, preview and apply the specific repair
+on the affected machine with user authorization. Then update the shared user
+configuration once and reinstall the five existing consumers. Verify actual
+deployed bytes and receipts, not
+only success status. Do not edit the live receipt manually. Broader global
+synchronization and tool provisioning remain separate; this is not Stage 5
+or coordinated cross-scope recovery.
+
+**Committed checkpoint** — Stage 1 (`c788a56`) added manifest v2 validation
+and kept v2 execution disabled. The sync follow-ups (`921ece6`, `deaf2a7`)
+keep global sync project-only, separate preserved edits from conflicts,
+and report configured worktrees, proposals and outcomes without repeating
+the same files. No synchronization failure boundary changed.
+
+**Stage 2 checkpoint (`d771a50`)** — The receipt infrastructure reads project v4/v5 and user v1/v2
+receipts and distinguishes package IDs, installation UUIDs and filesystem
+identities. Stable addresses use the configuration-root identity and package
+ID. Discovery accepts the same configuration root after a move without
+rewriting receipts, but destination roots, dependency locators and link
+targets must still validate. Aliases are discovery hints, not ownership
+proof. Stage 5 must retain conservative source mapping and payload checks
+for user v1 receipts because they lack recorded source provenance.
+
+Legacy manifests still write project v4 and user v1. Legacy user operations
+reject relevant v2 claims, stable dependency references and duplicate
+v1/v2 installation UUIDs before mutation. Unrelated valid v1 installations
+remain usable. See [receipt compatibility](ReceiptCompatibility.md).
+
+**Stage 3A checkpoint** — The internal journal handles regular file creation,
+replacement and removal, including receipt writes. Project journals use
+individual worktree Git metadata; user journals use local app data. Verified
+sibling stages and backups allow same-parent renames. The checksummed log
+persists the plan before mutation, makes the commit decision explicit, and
+remains until verified rollback or committed cleanup is complete. See the
+[journal format and recovery contract](TransactionJournal.md).
+
+Preflight rejects destinations that share an original file identity before
+creating transaction state. The journal reader independently rejects the
+same conflict during recovery.
+
+Stage 3A is limited to serialized, local NTFS activity with existing
+destination parents. It preserves ambiguous bootstrap, partial writes and
+externally changed objects. Tests exercise process termination, not arbitrary
+power loss. Directory, link, exclusion and coordinated operations are not
+implemented by this prototype.
+
+**Stage 3B project installation** — Eligible project-only install/update
+transactions now journal directories, copies, file links, dependency
+releases, Git excludes and all updated v4 receipts. The authoritative
+journal stays in individual worktree metadata. Shared Git exclude edits
+and receipt-only claim changes publish a temporary pending record in the
+common Git directory. Siblings discover it before using shared state.
+The journal must record finalization before removing the pending record
+that releases shared ownership. Late cleanup does not undo later sibling
+changes.
+
+Install and uninstall can recover before replanning with ShouldProcess
+approval. Synchronization still blocks overlapping pending recovery.
+Cross-scope dependency
+registration/release and otherwise supported layouts outside the
+verified recovery envelope explicitly use the complete legacy path.
+Missing or corrupt evidence never permits fallback.
+
+**Verification checkpoints** — Stage 2's broad compatibility run recorded
+362 passes, 16 native-link skips and three stale-module example failures.
+All three passed in a fresh example/dependency/packaging run (37 passed).
+The later receipt/user-scope review passed 77 with 2 skips and the separate
+installation/uninstall/examples run passed 110 with 12 skips.
+
+On Windows with PowerShell 7.7.1 and Pester 6.2.0, the retained Stage 3A
+journal suite passed 32 with no failures or skips. The packaged Stage 3B
+suite passed 19 with one native-link skip. Actual process interruption
+tests cover rollback, committed cleanup, exact file and v4 receipt identity
+restoration, recovery from a sibling, owner removal, and cleanup after
+the release of shared state. They also cover read-only WhatIf, declined
+recovery, corrupt and inconsistent evidence, and a simulated unsupported
+filesystem capability result.
+
+Planning, receipts and stable receipts, dependencies, packaging, examples,
+uninstall, and both synchronization suites passed 323 with 10 skips and
+no failures. The execution suite first passed 69 with 8 failures and 8
+skips. Six cases were explicitly routed to the legacy path to retain their
+handled-failure expectations; two were corrected for durable recovery.
+All eight passed the focused rerun. Final spot checks passed for exact
+v4 receipt identity restoration after interrupted update and rejection of
+an inconsistent pending record. AST parsing covered all 37 PowerShell
+files; PSScriptAnalyzer 1.25.0 reported no errors, 18 existing warnings
+and 176 informational findings. Git whitespace checks passed. No full
+repository suite was run.
+
+The complete corrected ConfigurationExecution.Tests.ps1 suite was subsequently
+reported as run once, sequentially in a fresh PowerShell 7.7.1 process with
+Pester 6.2.0: 77 passed, 0 failed, 8 skipped in 4 min 49.1 s. All skips
+were symbolic-link tests for which Windows reported that creating symbolic
+links required administrator privileges. Detailed log basename:
+ConfigurationExecution-Stage3B.log (local log, not independently inspected).
+No other suites or source/test/configuration changes were reported. These
+counts replace the earlier execution-suite result for the corrected code;
+do not add overlapping focused rerun counts.
+
+**Stage 3B integration review** — Production now
+validates overlapping journal paths and duplicate original identities
+before creating the transaction store. It binds the receipt directory
+parent after bootstrap when necessary, taking its rollback inventory
+after the intentional infrastructure change.
+
+Replacing a claiming receipt moves the original out of the catalog before
+publishing its replacement. Unchanged claims must remain protected across
+that gap, including claims on related receipts rewritten by the plan.
+The existing common pending record now covers these cases; the journal
+format, worktree authority and finalization order are unchanged.
+
+The legacy fault tests retain their existing contract. Durable regressions
+cover preflight rejection without infrastructure, an unrecorded directory
+stage preserved for inspection, execution plus rollback errors, an
+externally changed exclude preserved without partial rollback, committed
+payload and receipt backup cleanup on retry, and sibling discovery plus
+exact receipt/file restoration around receipt replacement.
+
+**Local Stage 3B verification before the final review correction** — The configured Tester ran the two suites
+sequentially through the deterministic launcher on PowerShell 7.7.1 with
+Pester 6.2.0. These results apply to the uncommitted changes above; the earlier
+execution-suite result is historical.
+
+| Suite | Discovered | Passed | Failed | Skipped | Duration |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ProjectTransactionJournal.Tests.ps1` | 24 | 23 | 0 | 1 | 243.372 s |
+| `ConfigurationExecution.Tests.ps1` | 88 | 80 | 0 | 8 | 293.737 s |
+
+All nine skipped tests required symbolic-link creation, which Windows denied
+because administrator privileges were required. AST parsing passed on
+`Modules/ConfigurationExecution.psm1`, `Scripts/ProjectTransactionJournal.ps1`,
+`Tests/ConfigurationExecution.Tests.ps1`, and
+`Tests/ProjectTransactionJournal.Tests.ps1`. A separate `git diff --check` exited 0 with
+no whitespace errors and an LF-to-CRLF warning for
+`Scripts/ProjectTransactionJournal.ps1`.
+
+The authorized analyzer-only follow-up used PowerShell 7.7.1 and
+PSScriptAnalyzer 1.25.0, passing one path per invocation for both the working
+tree and the `d7b3b46` baseline. It exited 0 with no analyzer execution errors.
+Both scans found 10 informational `PSProvideCommentHelp` findings in
+`Modules/ConfigurationExecution.psm1` and no findings in the other three
+files. No errors or warnings were reported, and no findings were new, changed
+or resolved. Two existing findings moved five lines with the edits:
+`Invoke-ConfigurationTransaction` to line 658 and `Assert-UninstallObject` to
+line 1006. Pester, AST parsing and `git diff --check` were not repeated.
+
+**Final review correction** — Version 2 rollback now validates each
+transaction-created directory before the first rollback mutation. It permits
+only immediate children that passed journal validation as targets, stages or
+backups. It checks nested transaction directories separately and permits
+entries already removed by a prior rollback attempt to remain absent. An
+unexpected entry prevents all rollback mutations and leaves recovery evidence
+intact. Non-recursive deletion and the serialized-writer boundary are unchanged.
+Approved install recovery now forwards the existing transaction checkpoint so
+the packaged tests can interrupt rollback itself and verify a successful retry.
+
+The configured Tester used PowerShell 7.7.1 and Pester 6.2.0. The final packaged
+v2 run verified refusal without partial changes, preservation of an incomplete
+header, cleanup of a verified empty stage, and resumption of interrupted
+rollback. The v1 journal suite was run because it shares the changed recovery
+function. Both launcher runs exited 0 with no execution errors.
+
+| Suite | Discovered | Passed | Failed | Skipped | Duration |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ProjectTransactionJournal.Tests.ps1` | 29 | 27 | 0 | 2 | 275.083 s |
+| `ConfigurationTransactionJournal.Tests.ps1` | 32 | 32 | 0 | 0 | 122.879 s |
+
+Both packaged link tests were skipped because Windows required administrator
+privileges for symbolic-link creation. The new dependency-release test checks
+restoration of the original link object and target and the original receipt.
+Before the final runs, two packaged assertions failed: the diagnostic match
+was sensitive to line wrapping, and the public recovery path did not forward
+the interruption hook. Both were corrected. The same earlier launcher run
+also selected the execution suite instead of the intended v1 journal suite;
+its 80 passes and 8 link skips preceded the final corrections and are not
+included in the table.
+
+All four PowerShell files changed for this correction parsed successfully.
+Unfiltered PSScriptAnalyzer 1.25.0 reported no findings in the journal script,
+public install script or v2 tests. The execution module reported 11
+informational `PSProvideCommentHelp` findings: 10 existing and one for the
+new internal `Repair-ProjectInstallation` entry point. There were no warnings
+or error-severity findings. The first analyzer attempt on that module emitted
+a null-reference error and stalled; a fresh per-file process completed with
+exit 0 and no execution errors. `git diff --check` exited 0 with no whitespace
+errors; Git warned about future LF-to-CRLF conversion for the two journal scripts.
+
+**Targeted native-link verification** — The two cases skipped in the packaged
+v2 run were manually verified on a link-capable Windows host with Pester 6.2.0.
+Interrupted symbolic-link recovery passed in 8.19 s; restoration of the original
+symbolic link and receipt passed in 13.39 s. The targeted run took 22.3 s:
+2 passed, 0 failed, 0 skipped, and 27 intentionally not run. This closes the
+native-link gap; it was not a repeat of the complete packaged v2 or repository suite.
+
+**Post-3B installation reporting (local)** — Project and user installations
+share a proposed file tree and a file-count summary. Mixed installs show
+Project and User branches. User file actions come from the same validated
+plan used for execution; receipt and holder writes do not affect counts.
+Routine legacy rollback details are verbose; recovery warnings and failures
+remain visible. This does not change receipt formats or transaction ownership.
+
+The configured Tester used PowerShell 7.7.1 and Pester 6.2.0. The execution
+suite passed 80 (8 link skips), the packaged project journal suite passed 28
+(2 link skips), and the user-scope suite passed 12 with no skips or failures.
+The link skips were due to Windows symbolic-link creation privileges; the
+earlier Stage 3B native-link evidence remains recorded above. After naming and
+test-encoding adjustments, all 12 user-scope tests passed again and the focused
+project confirmation test passed (29 intentionally not run). No full
+repository suite was run.
+All five changed PowerShell files parsed successfully. PSScriptAnalyzer
+1.25.0 reported no errors. Remaining warnings concern existing user-scope
+helpers, the test fixture's `$profile` variable, and Unicode encoding in
+the existing presentation script. An isolated mixed installation showed one
+new project copy and one unchanged user merge: Installed 1, Unchanged 1,
+Managed 2, Unmanaged 0.
+
+The reporting review restored planned project-dependency file deletions to
+the proposed tree as `Remove`, with a nonzero `Removed` count separate from
+remaining managed files. Ownership-only releases remain verbose.
+The focused dependency suite passed 18/18 with no skips on PowerShell 7.7.1
+and Pester 6.2.0. It verified the non-mutating removal preview, completed
+counts and preservation of shared files. Both edited PowerShell files parsed;
+PSScriptAnalyzer 1.25.0 reported only existing informational positioning
+findings in the dependency tests. No unrelated suites were rerun.
+
+**Stage 4A (`9d84943`)** — The internal planner proposes managed-section
+creation, insertion, update and removal. Project planning and legacy user
+operations share the [managed-section processor](TransactionJournal.md#project-managed-section-plans).
+
+On PowerShell 7.7.1 with Pester 6.2.0, the corrected managed-section,
+user-scope and project-planning cases had 44 passes, no failures and one
+Windows symbolic-link privilege skip. The stable-receipt and manifest v2
+cases passed in the initial run and were not repeated. The focused review
+correction covered case-insensitive tracked paths, shared copy/link source
+mappings, and legacy user payload BOM and newline behavior. Independent
+re-review accepted all three corrections. Static
+verification found no parse or analyzer errors. Three warnings remained on
+unchanged user-scope code and test setup. Git whitespace checks passed.
+No full suite was run.
+
+**Stage 4B** — A selected project v2 manifest can install and update project
+copy, link and merge entries in the same journal. The executor verifies the
+planned original and source separately, stages complete destination bytes,
+and validates installed state before the decision. Stable v5 receipts record
+installed identities, resolved merge metadata and provenance. Relevant v4
+migration preserves the installation UUID and retires the legacy address
+within that decision. A receipt-only change does not rewrite a managed file.
+
+The independent review found gaps involving legacy holders after a worktree
+move, shared claims from another configuration root, stale secondary
+providers and paths that become tracked during a dependency release.
+The corrections use project-root identity and installation UUID to refuse
+cross-scope migration, require a common collection identity for stable
+sharing, recheck every contributing source, and recheck tracked releases
+before the commit decision.
+
+The configured Tester used PowerShell 7.7.1 and Pester 6.2.0. The final
+focused run had 40 passes and one skip. The three affected compatibility
+suites passed all 61 cases after the corrections. The earlier six-suite
+compatibility run had 185 passes and 11 skips, including those three suites;
+the counts are not additive. Manifest v2 validation and execution guards had
+20 passes. The packaged journal run had 36 passes and two skips among the
+retained cases, covering exact rollback and committed recovery across file
+publication, legacy receipt retirement, v5 staging and publication, and the
+commit decision. The separate filesystem-envelope assertion was moved to
+the public-command suite after console wrapping made its original assertion
+unreliable; the replacement passed. All skips were due to Windows
+symbolic-link creation privileges, so native mixed-link execution was not
+verified on this host. No full repository suite was run.
+
+Static verification found no parse or analyzer errors. The last scoped
+analysis reported two existing `PSUseShouldProcessForStateChangingFunctions`
+warnings in the unchanged user removal functions and 30 informational
+findings. Diff whitespace checks passed. The independent Reviewer accepted
+the corrected snapshot and its evidence.
+
+**Stage 4C** — Project uninstall uses receipt markers and the shared planner
+to remove owned bytes without consulting the manifest. Mixed v4/v5
+selections use one project journal; v4-only selections retain legacy
+behavior. Verified payload and receipt backups are cleared after the decision,
+then restartable directory cleanup removes only recorded empty directories.
+V5 has no fallback outside the durable envelope. Legacy user dependency
+release is supported for v4-only selections, not mixed durable selections.
+Synchronization of mixed catalogs remains deferred to Stage 7: it needs to
+protect both shared v5 destinations and collection sources.
+
+The delegated Tester used PowerShell 7.7.1 and Pester 6.2.0. The final packaged
+journal run passed 51 tests with three skips, including the review corrections
+for post-commit verification during directory cleanup and retrying a named
+uninstall without touching other installations. The uninstall, v1 journal,
+managed-section planning and stable receipt suites passed 28, 32, 40 and 31
+tests respectively, with five further skips. All eight skips were due to
+Windows symbolic-link privileges; no tests failed in the retained runs.
+The static launcher checked the changed PowerShell files without errors or
+warnings, and Git whitespace validation passed. No full repository suite ran.
+
+**Previous priority: AgentAudit (resume after the immediate configuration blocker).** Its usage diagnostic and credit-estimation
+baseline is committed. Incremental credit monitoring comes first, followed by
+timestamp-based consumption reporting. Shared verification adoption is useful
+but does not gate either task or replace the longer-term normalized audit
+engine roadmap. This work is separate from the
+[DeveloperEnvironment publication preparation checkpoint](#developer-environment-publication-preparation).
+
+For the longer-term AgentAudit handoff, centralize reusable agent workflow
+definitions and adapters in DeveloperEnvironment.Configurations and configure
+AgentAudit through existing installation capabilities. Deterministic auditing and delegation-efficiency measurement remain separate follow-ups; neither blocks Stage 4D.
+
+### Publish shared configurations to repositories
+
+**Stage 4D — milestone approved and committed locally.** The milestone
+commit is on `feature/user-scoped-configurations`, based on `27fc988`.
+Per-file manifest eligibility and explicit worktree authorization
+extend the existing install plan, receipt and durable project transaction.
+Sync refreshes published files from the authoritative collection; uninstall
+leaves them in the worktree. Global sync blocks on published installations.
+See [the publication workflow](InstallationAndReceipts.md#publish-selected-files-as-repository-content).
+No live installation, canonical collection or remote was changed.
+
+**Confirmation diagnosis.** On the same temporary module path and with the
+same PowerShell/Pester versions, redirected host, and unchanged assertions,
+the baseline passed all 12 confirmation cases. The pre-stabilization code
+failed project-sync approval and uninstall approval/decline inside
+PowerShell ConsoleHost's `PromptForChoice`; launching through a script file
+did not fix it. Disabling only the four new publication-enumeration pipelines
+made the three failing rows pass. Direct iteration and in-memory array
+filtering preserve their results without those pipelines. The final replay
+passed all 12 original cases; no confirmation calls or expectations changed.
+The exact individual pipeline and ConsoleHost input mechanism were not
+isolated. Pester generated fresh fixture directories for each replay.
+
+**Recovery correction.** A new refresh journal records validated attribution
+to the selected configuration, collection and worktree. Sync cannot recover
+another installation or a journal without that attribution. When a committed
+refresh needs cleanup, sync reports recovery and stops without replanning the
+now-unstaged update. Before-commit rollback still permits a fresh refresh
+under normal checks; older journals retain their existing recovery paths.
+
+**Full-suite milestone verification (before review corrections).** All 18 suites ran sequentially
+through the deterministic launcher on PowerShell 7.7.1 and Pester 6.2.0:
+741 discovered, 717 passed, 0 failed, 24 skipped and 0 not run. Every launcher
+exited 0. All skips were Windows symbolic-link cases requiring administrator
+privileges. Full global sync passed 117 with one skip; uninstall passed 28
+with four skips; the previously failing confirmation cases all passed.
+No failures in the milestone run required further baseline comparison.
+
+The independent full-diff review found two gaps. Shared personal updates
+could strip publication ownership from another installation's receipt or
+attempt a legacy rewrite of a shared v5 receipt. Both v4 shared writers
+now preserve publication metadata, and personal sync blocks shared v5
+updates, including baseline-only updates. The install report now calls
+byte-identical managed-section adoption an adoption without rewriting
+the file. The receipt and global-sync references reflect these limits.
+
+**Focused re-verification of the corrected tree.** All five runs exited 0:
+130 discovered, 128 passed, 0 failed, 2 skipped and 0 not run. Publication passed 20/20,
+dependencies 18/18, project sync 67/69 (two privilege-related symlink
+skips), packaged module 13/13, and the original global-suite confirmation
+selection 10/10. Unaffected full-suite evidence was retained. Parse and
+PSScriptAnalyzer 1.25.0 coverage for all 13 changed PowerShell files had
+no parse or analyzer errors. The last four-file scan reported eight test
+warnings (seven Pester lifecycle-variable findings and one naming
+finding) and 46 informational findings. Tracked and untracked whitespace
+checks found no diagnostics. Temporary diagnostics were removed; logs
+were retained.
+
+The independent Reviewer accepted the corrections with no remaining
+material findings or verification gaps. The milestone used zero of three
+unsuccessful verification cycles. The approved milestone was committed
+using that evidence; tests and review were not repeated. The commit was
+not pushed or merged into `main`.
+
+#### DeveloperEnvironment publication preparation
+
+DeveloperEnvironment now uses the canonical layout: the workflow and roles
+under `.agent-workflow/`, both Codex adapters under `.codex/agents/`, and
+the Codex verification instruction under `.github/instructions/`. Repository
+launcher selection stays in [Development and testing](Development.md).
+The original shared packages declare explicit publication-eligible copy
+mappings with their existing personal exclusions and dependency selection.
+No separate source package is needed.
+
+The reconciliation is committed as `47aef74`. On PowerShell 7.7.1, the
+Stage 4D preview using the committed canonical packages proposed six
+adoptions and no file writes. Live installation reported six adoptions and
+zero installs or updates. Post-verification found six tracked,
+unignored files matching their canonical sources and receipt baselines,
+the expected provider provenance, and no pending worktree or shared
+transaction record. The existing personal installation retained its
+ownership and exclusions.
+
+Five existing consumers were checked with targeted installation previews,
+not global synchronization. Four needed four personal file updates each;
+the fifth was already current. The post-check verified source and receipt
+hashes, ownership, Git exclusions and shared dependency registrations for
+all five. No consumer production suites were rerun. The earlier Stage 4D
+publication suite passed 20/20 on the unchanged engine.
+
+A fresh Codex chat launched both named roles with history disabled and
+without routing overrides. The client did not expose per-role configuration
+provenance, so that probe alone does not establish project-local discovery.
+A separate read-only CLI session acknowledged both roles. Local telemetry
+linked the two spawn requests, confirmed that both requested no inherited
+history and no overrides, and observed GPT-6 Luna / low for Tester and
+GPT-6.2 Sol / medium for Reviewer. It did not identify the loaded role
+definitions or independently establish the child history boundary.
+
+User receipt migration, cross-scope coordination and global sync redesign
+remain out of scope.
+
+### Reuse deterministic verification across projects (design)
+
+Extract the original focused Pester launcher
+and [static launcher](../Build/Invoke-PowerShellStaticVerification.ps1) into
+the independently maintained ProjectVerification repository (the Pester
+module retains its name, `PowerShellVerification`). DeveloperEnvironment and AgentAudit are intended
+consumers. Install the module once per user using normal PowerShell module
+installation and discovery. It is a development dependency, not a product
+runtime dependency, and invoking it must not require DeveloperEnvironment.
+This supersedes the project-scoped copy-package proposal. Automatic
+provisioning is deferred until the
+[external tool provisioning capability](#provision-external-development-tools)
+exists; it does not gate module extraction or manual adoption.
+
+Preserve the established literal file selection and static check modes,
+isolated sequential Pester execution, compact structured counts and grouped
+skips, actionable failure locations and messages, detailed logs on demand,
+and outcome and exit-code handling. Keep one analyzer call per file. Define
+the consuming project root separately from the module location and keep
+temporary work outside the project. Reuse the isolated launcher fixtures and
+accepted evidence below; this design update did not rerun checks.
+
+The shared ProjectVerification repository now provides the extracted Pester
+module and a cross-language launcher for Node native tests and Python
+unittest.
+
+**P1 consumer migration (feature-branch candidate).** The focused Pester
+workflow on `feature/projectverification-migration` now calls the
+[pinned ProjectVerification 0.1.0 candidate](https://github.com/Fraggis/ProjectVerification/commit/e741b3b8a20dedf30cf71868c902c25ef4312939)
+from an isolated module install. The [development guide](Development.md#run-tests)
+documents the unified result, normalized and native exits, retained skip
+details and rollback. The repository-local launcher was retired after its
+callers and regression fixtures moved. Static, package, release and CI
+entry points are unchanged; no live ProjectVerification install changed.
+
+The Tester built the exact pinned revision and verified the locally built ZIP
+before extraction (SHA-256
+`be2c94bf1d0a6aee43a7c5f927c084f1d7d31fe1ed1fecd29373fae9dfc33a86`).
+On PowerShell 7.7.1 and Pester 6.2.0 the mapped fixture harness passed all
+11 scenarios, including literal brackets, skip details, assertion and setup
+failures, empty selection and missing worker results with native exits 0 and
+17. The documented invocation selected only
+`Tests/ConfigurationManifest.Tests.ps1`: 98 discovered, 96 passed, 2 skipped,
+0 failed or not run, wrapper and native exit 0. The static launcher parsed
+and analyzed the modified fixture script without findings (PSScriptAnalyzer
+1.25.0). No full suite was rerun. The retained test evidence is documented against migration revision
+[`d3f0475`](https://github.com/Fraggis/DeveloperEnvironment/commit/d3f04756b1d992a06ad4adaaef993197e9c73e9a);
+the fixture script and production test inputs are unchanged in the focused
+integration candidate. The development guide now specifies the exact Git
+archive build recipe and required SHA-256 above, because a Windows checkout
+can convert line endings and produce a different ZIP checksum. This is a
+documentation-only correction; the selected verification commands, rollback,
+runtime pin and underlying verification inputs remain unchanged. No new CI
+package or release is claimed. The original branch also contains a separate
+engineering-workflow refresh (`a1d43b8`), which introduces references to role
+documents not present in the repository. Keep that commit and original
+branch intact, but exclude the workflow refresh from this Pester migration.
+[PR #6](https://github.com/Fraggis/DeveloperEnvironment/pull/6) records the
+independent Reviewer acceptance of the four-file integration candidate
+(`36e3345`) and merged it into `feature/user-scoped-configurations` at
+`19d7cb9`. The isolated migration evidence was retained, not rerun;
+main-only CI is not evidence for the integration PR. The upstream
+[ProjectVerification CI artifact](https://github.com/Fraggis/ProjectVerification/actions/runs/52639420042/artifacts/18195151165)
+was downloaded and its inner ZIP matched the approved checksum above.
+No live install or stable release is claimed.
+
+**Approved P1 sequencing exception (30 December 2026).** DeveloperEnvironment
+may promote this migration from `feature/user-scoped-configurations` to
+`main` as a P1 prerequisite, so adoption can be verified before legacy
+retirement. Complete the applicable cloud-pair gates first. Verify the exact
+combined candidate, obtain independent review and explicit merge approval,
+then verify mainline adoption. This exception is not merge approval. Keep the
+original migration branch and legacy rollback intact; all other promotion
+and activation gates remain unchanged.
+
+Static-analysis extraction and automatic provisioning remain
+separate follow-ups. A reported Windows rollout found the Pester module
+installed, but DeveloperEnvironment itself was not discoverable on
+PSModulePath; a checkout import provided DeveloperEnvironment 1.0.0 under
+PowerShell 7.7.1. Investigate normal module discovery/provisioning separately
+rather than changing the supported import path opportunistically. [Release verification](../Build/Test-Release.ps1) remains
+repository-specific: it selects the full suite, gates analyzer errors only,
+and stages and checks the product package. Agent role routing and sandbox
+approvals remain separate from executable verification.
+
+### Deterministic PowerShell static verification
+
+The [static launcher](../Build/Invoke-PowerShellStaticVerification.ps1) is
+the counterpart to the focused Pester launcher. The primary assigns explicit
+files and the configured Tester uses the
+[canonical invocation](Development.md#static-validation). In PowerShell
+7.7.1 or later:
+
+```powershell
+& .\Build\Invoke-PowerShellStaticVerification.ps1 -Check Both -Path $paths
+$verificationExit = $LASTEXITCODE
+```
+
+Use `Parse` or `Analyze` to run a single check. Analysis uses
+PSScriptAnalyzer 1.25.0 and invokes it once per file, avoiding the earlier
+single-string path binding failure. The JSON preserves all severities and
+contains the diagnostics inline. Exit codes distinguish clean results (0),
+findings (1), incomplete execution (2), and blocked prerequisites or input (3).
+CI and release checks are unchanged.
+
+The configured Tester passed all 12 isolated scenarios and verified both
+changed PowerShell files on PowerShell 7.7.1 with PSScriptAnalyzer 1.25.0.
+Each file parsed and analyzed with zero findings or execution errors on its
+final version. No production Pester suites or delegation acceptance tests ran.
+
+### Delegated verification workflow checkpoint
+
+The experimental `feature/multi-agent-verification` branch is based on
+the committed `feature/user-scoped-configurations` checkpoint (`0079e1b`).
+It tracks the project-local agent configuration directly for iteration,
+without changing production code or existing verification requirements.
+
+**Initial Windows smoke acceptance passed.** The first run confirmed automatic
+custom agent selection and model routing but the primary executed
+PowerShell prerequisites itself. The delegation boundary was corrected
+in `29931d4`. In a fresh session with the same unassisted verification
+prompt, the user inspected the local session records and confirmed:
+
+- The primary used GPT-6.2 Sol with medium reasoning; the custom
+  `tester` role used GPT-6 Luna with low reasoning.
+- The Tester issued PowerShell discovery and launch probes, requested
+  the required outside-sandbox approvals, launched PowerShell 7.7.1,
+  ran the deliberate exit-7 command and executed git diff --check.
+- The isolated command reported exit 7 as expected; git diff --check
+  reported exit 0. The primary returned the concise Tester report.
+- No production files were changed, Pester was not run and no full
+  suite was executed. Auto-review guardian activity was separate from
+  execution delegation.
+
+Do not repeat the synthetic acceptance test unless the relevant agent
+configuration or execution environment changes. The subsequent real
+verification request automatically selected the custom Tester with GPT-6 Luna
+and low reasoning. Initially it performed discovery but did not attempt the
+known executable launch or outside-sandbox approval; no tests ran. After a
+targeted continuation request, the complete corrected execution suite was
+reported to have run once, with the results above. Inspection of the local
+session records confirmed that the same custom Tester (GPT-6 Luna, low
+reasoning) performed the actual PowerShell launch attempts, requested the
+required outside-sandbox approvals, executed the single Pester suite and
+extracted its compact report from the retained log. The primary performed
+instruction and project-state reads, not Pester execution. Approval-review
+agents were separate from the Tester.
+
+The initial blocked report was not evidence that the approval interface
+was unavailable: the Tester used it on continuation. The records establish
+inconsistent execution behavior requiring intervention, but do not
+establish whether the runtime's available capabilities changed between
+turns. No additional run of the unchanged execution suite is needed.
+
+The global PowerShell discovery guidance and the final Codex Tester
+adapter (`2469949`) address the escalation issue. The adapter requires
+an actual narrow escalation request when inherited policy permits one,
+and concrete evidence before reporting that escalation is unavailable.
+The user reported four consecutive successful smoke runs after that
+change: PowerShell 7.7.1 launched, deliberate exit code 7 propagated,
+and Git whitespace checks passed in each run. These four reports were
+not independently inspected for this integration and were not rerun.
+
+The original repository-local focused Pester launcher took explicit test
+files, ran Pester sequentially in a fresh PowerShell process and returned
+JSON built from the Pester result.
+Detailed logs remain in the system temporary directory outside the checkout.
+The JSON accounts for each selected file and groups identical skip reasons
+with their counts. An empty selected file blocks a pass even when another
+file passes. See the [current invocation](Development.md#run-tests) for the
+unified result mapping.
+Approvals remain with the client, and the incremental verification policy is
+unchanged. No CI, release or production execution code changed.
+
+The delegated Tester verified the launcher with
+[reusable isolated fixtures](../Build/Tests/Test-PesterVerification.ps1).
+All 11 scenarios matched expectations under PowerShell 7.7.1 using the
+canonical argument-array invocation. The original fixture pass established
+Pester 6.2.0 on this host.
+Counts below are passed/failed/skipped/not run:
+
+| Fixture | Outcome (exit) | Counts | Evidence |
+| --- | --- | --- | --- |
+| Single selected file | Passed (0) | 1/0/0/0 | Exact exit propagated |
+| Two selected files with spaces and brackets | Passed (0) | 1/0/3/0 | The repeated runtime reason has count 2; the unspecified reason has count 1 |
+| Passing file plus empty file | Blocked (3) | 1/0/0/0 | Both files reported; empty file identified |
+| Assertion failure | Failed (1) | 0/1/0/0 | Test identity, fixture source location, assertion message and stack |
+| Discovery throw | Execution error (2) | 0/0/0/0 | Discovery error and fixture source |
+| BeforeAll throw | Execution error (2) | 0/1/0/0 | Setup error and fixture source |
+| Empty selection | Blocked (3) | 0/0/0/0 | Rejected before launch; no log needed |
+| Selected file without tests | Blocked (3) | 0/0/0/0 | Zero executed tests; external log retained |
+| All tests statically skipped | Blocked (3) | 0/0/1/0 | Pester supplied no reason for the static skip |
+| Worker exits 0 before reporting | Execution error (2) | Unavailable | No structured worker result; cannot pass |
+| Worker exits 17 before reporting | Execution error (17) | Unavailable | No structured worker result; nonzero exit preserved |
+
+Both scripts parsed without errors, and PSScriptAnalyzer 1.25.0 reported
+no findings. The sandbox could not launch the user PowerShell alias, so
+the Tester used the existing narrow outside-sandbox approval procedure.
+No production tests ran during launcher acceptance.
+
+The [engineering workflow](../.agent-workflow/verification.md) and
+[Tester role](../.agent-workflow/roles/tester.md) are accepted for
+production verification in this repository. The primary owns design,
+implementation and verification planning; the GPT-6 Luna low-reasoning
+Tester owns execution under the existing incremental verification policy.
+At that checkpoint, the workflow remained repository-local. The later
+canonical reconciliation replaces those repository-specific copies.
+
+Review the [shared-exclude protocol](TransactionJournal.md#shared-git-exclude-recovery-boundary)
+before converting uninstall, synchronization or user-local execution.
+Do not begin later stages or change global synchronization's failure boundary.
+
+### Independent Reviewer workflow checkpoint
+
+The [engineering workflow](../.agent-workflow/verification.md) now
+separates implementation, deterministic verification and independent review.
+The primary coordinates and implements corrections, the Tester owns
+verification execution, and the [shared Reviewer role](../.agent-workflow/roles/reviewer.md)
+reads the actual changes and evaluates the evidence without editing or
+running checks. The [Codex adapter](../.codex/agents/reviewer.toml) requests
+GPT-6.2 Sol with medium reasoning; the shared role is client-independent.
+
+The Reviewer reports confirmed defects separately from unverified concerns
+and optional improvements. After corrections, rerun only affected checks and
+re-review only affected behavior. Reuse valid evidence and review context.
+The final manual Git refresh before Stage 4D added checkpoint-wide limits
+of three unsuccessful verification cycles and two unsuccessful re-reviews,
+retaining two automatic corrections per unresolved issue. Exhaustion stops
+automatic work and requires a structured handover and user guidance.
+Retry and waiting discipline and explicit clean-context spawns are in the
+tracked workflow. The role definitions, project launchers and review gates
+are unchanged. Existing verification evidence was reused; no suite was run. Routine corrections stay within approved scope; the user handles
+material scope, compatibility, permission and milestone decisions.
+
+**Acceptance passed.** The earlier session rejected the role as unknown.
+In a fresh VS Code Codex session, the host accepted the custom `reviewer`
+selection without a model or effort override. Independently of the adapter
+settings, the local Reviewer session record identified the role as
+`reviewer`; the turn context for both reviews recorded `gpt-6.2-sol` with
+`medium` reasoning.
+
+The Reviewer received the requirements and inspected the actual one-file
+interval-overlap fixture against an empty baseline, without inherited
+conversation or disclosure of the seeded defect. It returned **changes
+required**, identifying that disjoint intervals returned a negative duration
+instead of zero. The primary clamped the result at zero. The same Reviewer
+inspected the corrected file in a focused re-review and returned
+**acceptable**, confirming the finding was resolved without changing valid
+overlaps. The Reviewer tool trace showed only reads and file discovery:
+no file edits, further delegation or verification execution in either turn.
+The temporary fixture was removed. Tester acceptance was not repeated, no
+production tests ran, and Stage 4A was not started.
+
+Stage 4A is the first real implementation pilot; the Architect remains the
+subsequent workflow development item.
+
+## How does it work today?
+
+A **manifest** describes what a package wants to install. A **receipt** records what the installer actually put on a particular machine or in a particular project. A **managed section** is the part of a file between two markers that the installer can update.
+
+Suppose projects A and B both depend on Codex. The user receipt records both projects against one installation. Removing A leaves the instructions in place for B. Removing B can release the managed section, provided you haven't also installed Codex explicitly and the section still matches the receipt. Any personal notes around it stay yours.
+
+### Current implementation limits
+
+- Schema v1 supports project and user packages. The Codex example uses a user-scoped managed section. SampleProject depends on Codex.
+- A selected project v2 package with project-only dependencies can install or update within the verified durable boundary. V1 cannot install a v2 dependency. User v2 and personal v2 synchronization are not supported; Stage 4D adds single-project refresh of published v2 files.
+- Project receipts are v4 or v5 in worktree Git metadata. User writes remain v1. Current project and user transactions are separate. Global sync still has a single failure boundary.
+- The Stage 1 follow-up requires whole-file ownership of each existing copy destination, protects managed sections from silent conversion to whole-file ownership and checks execution eligibility in the direct user installer.
+
+## Implementation plan
+
+| Stage | Status | Deliverable |
+| --- | --- | --- |
+| 1 | Verified in DeveloperEnvironment | Manifest v2, packaged defaults and execution safeguards |
+| 2 | Complete | Receipt readers, validation, stable identity and discovery |
+| 3 | 3A and 3B complete | Destination-local transaction journals and interruption recovery |
+| 4 | Stage 4C and 4D committed | Durable managed sections and opt-in repository publication |
+| 5 | Planned | User receipt migration, stable dependency holders and read-only reconciliation discovery |
+| 6 | Planned | Coordinated project and user transactions, including automatic dependency reconciliation |
+| 7 | Planned | Independent project outcomes and grouped reconciliation reporting during global sync |
+| 8 | Planned | Migrate Codex packages, complete example dependency coverage, update documentation and verify end to end |
+
+### Why receipts come next
+
+Suppose we rename the Codex package and change how its markers look. The old receipt is filed under the original name, and the installed file still contains the original markers. If we search only for the new name and markers, we could miss the existing installation entirely.
+
+A stable package ID lets us follow the package through a rename. A separate installation ID tells us which particular installation we're dealing with. The receipt also needs to remember the exact markers we wrote. That way, we can check the old section before changing anything, even if the defaults have changed since then.
+
+Stage 2 reads both generations of receipts, identifies installations and reports conflicts **without changing anything on disk during discovery**. Rewriting existing receipts comes later, once Stage 3 provides recovery from an interrupted update.
+
+### Stage 2 checklist
+
+Start with `Modules/ConfigurationReceipt.psm1`, `Modules/ConfigurationUserScope.psm1` and `Modules/ConfigurationManifest.psm1`. Trace catalog consumers in planning, sync and uninstall before accepting new receipt types.
+
+- [x] Read project v4/v5 and user v1/v2 receipts side by side. Keep legacy parsing strict. Never rewrite a receipt merely because it was read.
+- [x] Define and test ID-derived receipt paths. Keep the package ID independent of display name and installation UUID. Preserve name-based manifest dependency resolution.
+- [x] Discover legacy candidates by current name or declared previous names. Aliases alone cannot prove ownership. Validate scope, root identity, installation identity, destinations, provenance and file state as applicable. Preserve conflicting candidates and report ambiguity.
+- [x] Validate mixed copy, link and merge records. Whole-file copies retain full content hashes. Merge records retain resolved markers, format, defaults version, exact managed-block hash, file identity, creation and separator metadata.
+- [x] Represent dependency relationships with stable installation identities. Retain explicit user ownership and legacy holder readability. Defer live conversion.
+- [x] Keep unsupported receipt types out of legacy mutation paths, especially whole-file uninstall. Test mixed catalogs, invalid records, ID/name conflicts, aliases, renamed packages and unchanged legacy bytes.
+- [x] Document receipt formats and remaining execution restrictions. Review the diff and run focused receipt, discovery and compatibility tests.
+
+### Compatibility and migration requirements (Stages 2 and 5)
+
+Existing installations must remain usable when the module is upgraded. For
+example, installing the newer module should not rewrite a project receipt just
+because the reader now understands a newer schema. Continue reading project
+v4 and user v1 receipts and retain legacy write formats where the installation
+does not require the new functionality. Receipt versions apply to the entire
+receipt, which can describe a mixture of copy, link and merge file entries in
+the new formats.
+
+The new project v5 and user v2 receipts should persist the stable package ID
+and use ID-derived addressing. A package rename must not change its installed
+identity or lose its dependency relationships. On a relevant migration,
+validate the legacy name-derived receipt, installation UUID, configuration-root
+identity, destination claims, provenance and recorded file identity/content.
+Use a declared previous name only to discover a candidate. It is not proof
+that the current package owns it.
+
+If legacy and ID-derived receipts both exist, preserve them and report a
+conflict unless the validated identity and state establish that they describe
+the same installation and the recovery protocol can resolve them safely. A
+migration should preserve the installation UUID, explicit-install flag,
+dependents and dependency ownership. Stable holder identifiers must survive
+package renames and receipt path changes; paths remain useful for locating and
+validating records. Convert legacy holder records only after validating their
+referenced installations.
+
+- [x] In Stage 2, test new and old readers together, including ambiguous
+  candidates and conflicting root or installation identities. Keep legacy
+  receipts unchanged during read-only discovery and keep new merge receipts
+  out of legacy whole-file execution paths.
+- [ ] In Stage 5, stage migration changes and preserve existing ownership
+  until the transaction commits. Cover interruption, retry, rename, shared
+  dependencies and conflicts. Never replace an unrelated receipt to make
+  migration succeed.
+
+## Design decisions for the remaining stages
+
+These decisions guide the implementation. Some are still ahead of us. For example, today's global sync can roll back all projects when one fails. By Stage 7, a failure in project A should leave project B's successful work intact. If both projects propose different edits to the same source, we still need to detect that conflict before either edit is written.
+
+### Manifest and ownership
+
+- Scope and file strategy are independent. Project packages can depend on user packages. User packages may depend only on user packages.
+- Merge requires a regular copy. Reject merge with symbolic links. Keep marker syntax in `Resources/Defaults.json`. Infer only unambiguous extensions. Custom formats need paired markers. JSON marker merging is unsupported.
+- Locate installed sections using receipt markers. Validate the existing block before replacing it with newly resolved markers. Uninstall uses receipt metadata without consulting current defaults. Preserve surrounding bytes and pre-existing empty files.
+- Keep one merge owner per destination initially. A shared user installation can have multiple dependent holders. Remove it only when no holders or explicit installation remain and ownership still validates.
+- Generate Codex guidance without requiring Codex to be installed. Keep project-local instructions independent of the global managed section.
+- Keep whole-file and managed-section claims distinct in receipts. Validate the installed file identity and exact owned content (whole-file hash or managed-block hash as appropriate). For a merge update, reject missing, duplicate, reversed or modified old markers/blocks before writing a newly resolved block. Retain the resolved format, defaults version, boundary metadata and exact markers so uninstall remains independent of the current manifest and defaults. Reject merge plus symbolic link before execution.
+
+### Transactions and synchronization
+
+- Keep permanent state at each destination. No global installation database or global lock. Assume one sync at a time and revalidate state before writes.
+- Journal locally before mutation. A project coordinates its own project-to-user transaction, with a temporary user-side participant. User-only transactions coordinate locally. Include receipt and holder changes.
+- Before a verified commit decision, recover by rolling back. After the decision, verify committed state and finish cleanup. Reconcile actual identities and bytes on every recovery attempt. Remove temporary state after verified success or rollback. Preserve ambiguous evidence and block only affected work.
+- Resolve shared-source proposals before mutation. Reject divergent proposals. Assign an accepted source update to a deterministic contributing project's transaction. Retry with an equivalent contributor only after verified rollback. Re-plan remaining projects against committed source state.
+- Continue unrelated projects after a failure. Never undo another project's successful transaction. Report per-project results while preserving the public command's aggregate error contract. User-scoped synchronization remains unsupported.
+
+### Interruption recovery and transaction verification (Stages 3–6)
+
+Consider a project installing a user dependency while also changing its own
+files. If the process stops after the user receipt is written but before the
+project receipt is completed, we need enough local evidence to recover both
+parts. The existing in-memory rollback is useful for handled failures, but
+cannot by itself recover after process interruption.
+
+Keep the temporary project coordinator journal in that project's Git metadata
+and the user participant journal under the user-local transaction area. For a
+user-only operation, keep the coordinator in the user-local area. The journals
+should refer to each other when necessary, record original and intended file
+and receipt bytes or verifiable hashes/identities, stage outputs before
+mutation, and keep recoverable backups until a durable decision exists. Write
+the decision using staged, flushed journal data and safe replacement. Reconcile
+actual filesystem state on every retry instead of relying only on a phase label.
+If the coordinator or necessary backup is missing, or an unexpected file has
+appeared, preserve the evidence and fail closed for affected operations.
+Unrelated projects and user packages should still be able to proceed.
+
+A failed cross-scope transaction must roll back only its own holder changes.
+For example, if project B already holds a user package, an interrupted install
+by A must never remove B's registration. A failed uninstall must restore A's
+registration and project state. The final holder may release the user package
+only when there is no explicit installation and the owned state validates.
+Retain separate project failure boundaries throughout this work. Do not promise
+power-loss durability beyond the guarantees of the underlying filesystem.
+
+Use the existing failure-injection/checkpoint conventions where practical.
+Test ordinary handled exceptions and simulated process interruption/recovery;
+these are distinct guarantees.
+
+- [x] Stage 3B — Integrate complete production transactions and test
+  interruption during journal creation, partial staging,
+  original-to-backup moves, replacement creation, receipt replacement,
+  commit-decision writes and cleanup. Repeat recovery to establish idempotence.
+  Verify original bytes and identities after rollback, intended state after
+  commit, and retention of evidence when recovery is ambiguous.
+- [x] After Stage 3B and before Stage 4 — Implement
+  [deterministic PowerShell static verification](#deterministic-powershell-static-verification).
+- [ ] Stage 4 — Test multi-file merges, missing and malformed sections,
+  default/override marker changes and uninstall preserving surrounding
+  content. Inject failures during install and uninstall and verify exact
+  restoration of files and receipts.
+  - Revisit observed managed-section editing conflict: after removing a
+    duplicate unmanaged prefix from a user instruction file, reinstall
+    reported a modified managed block. Normalizing line endings alone did not
+    reproduce the recorded hash; the original collection payload with the
+    original markers and CRLF did. The precise edit that changed the block
+    remains unknown. Reproduce in-place edits outside the section, editor
+    formatting/line-ending conversion, and actual edits inside the section.
+    Ensure diagnostics distinguish boundary, content, and identity conflicts.
+    Design an explicitly authorized recovery path that preserves unmanaged
+    content and receipt ownership; do not make Force silently ignore hashes.
+    See [future conflict-resolution workflow](#resolve-managed-configuration-conflicts-without-manual-receipt-repair).
+- [ ] Stage 5 — Test legacy-to-ID receipt migration failures at each phase,
+  preserving UUIDs, explicit ownership and holder registrations.
+- [ ] Stage 6 — Test cross-scope failure before and after registration,
+  release and final dependency removal. Verify recovery starting from either
+  participant and that other committed holders survive. Test unavailable
+  coordinator/participant handling and user-to-user dependency chains.
+  Include validated user-dependency release effects in install previews and
+  completed summaries. The legacy release currently resolves final holders,
+  follows nested releases and decides whether to delete a file or retain it
+  without its managed section after project execution; no install preflight
+  plan exists for these effects. Reuse the coordinated release plan rather
+  than predicting them independently in the report.
+
+### Automatic dependency reconciliation (Stages 5–7)
+
+Normal configuration operations should discover stale project registrations
+and reconcile them automatically when the evidence is sufficient. Show the
+user the affected projects and shared configurations, what was fixed, and
+what needs attention. Users should not have to inspect receipts, find
+installation UUIDs, or recover transaction journals to resolve ordinary issues.
+
+- [ ] **Stage 5 — Discover and classify before writing.** Recognize a relocated
+  checkout by its original installation and filesystem identity. Treat a
+  recreated checkout, even at the same path, as a distinct installation.
+  Distinguish reliable evidence of deletion from an inaccessible checkout,
+  incomplete discovery, or pending recovery. A missing path alone is not
+  evidence of deletion. Use existing ownership records rather than adding a
+  permanent global inventory.
+- [ ] **Stage 6 — Reconcile within the normal operation.** Rebind a verified
+  relocation or retire a registration whose checkout is reliably known to be
+  deleted, without prompting. If an otherwise safe retirement depends on
+  whether the original checkout was deleted, request confirmation only for
+  that unresolved decision. Defer inaccessible or conflicting cases rather
+  than using confirmation to bypass validation. In unattended runs, apply
+  only verified changes and report deferred decisions without prompting.
+  `-WhatIf` reports both proposed changes and unresolved decisions without
+  writing or prompting for retirement. Reuse the repair and transaction
+  boundaries and revalidate before writing; `Force` must not bypass these
+  checks. Preserve managed and unmanaged content while any other owner
+  remains. A final release may remove an installation only if there is no
+  explicit owner and its owned state still validates.
+- [ ] **Stage 7 — Isolate failures and group results.** Process unrelated
+  projects even if another project or shared configuration is blocked.
+  Group reconciled, proposed, and deferred registrations by affected shared
+  configuration, naming projects and explaining the next action without
+  repeating diagnostics for every consumer. Verify deletion, relocation,
+  recreation, missing receipts, unavailable locations, modified managed
+  content, shared and final ownership, interruption and retry, preview, and
+  unattended execution across mixed project outcomes. Use isolated Windows
+  fixtures and the deterministic verification wrappers.
+
+### Independent global synchronization (Stage 7)
+
+Resolve shared-source proposal consensus before mutation. Suppose three
+projects share one source and project A is selected to commit an agreed source
+update. If A fails before its commit, an equivalent contributor can retry only
+after A's verified rollback. Once a contributor commits, re-plan the remaining
+projects from the updated source. A later project failure must preserve earlier
+successful work. Divergent proposals leave the source unchanged and affect only
+the contributors/dependents involved. Report separate successful, unchanged,
+conflicted, rolled-back or unresolved outcomes and continue unrelated work.
+Test these scenarios, including one project with no changes and another failing.
+
+### Codex compatibility example and dependencies (Stage 8)
+
+The Codex example should demonstrate a complete workflow rather than require
+users to remember a separate installation command. Any example package that
+provides VS Code instruction files and is intended to support this workflow
+should depend on Codex directly or transitively. The Codex package should
+continue to provide the global managed-section payload in `Files/AGENTS.md`;
+project instruction files remain in their normal project-local locations.
+
+As of the Stage 1 checkpoint, the SampleProject example declares a Codex
+dependency, but OpenSource, CMake, Cpp and PowerShell provide instruction files
+without declaring one. This remains an outstanding Stage 8 task.
+
+- [ ] Migrate the Codex example to an explicit v2 merge declaration using the
+  stable package identity and Markdown defaults. Preserve the verified VS Code
+  instruction-discovery text in the payload.
+- [ ] Complete the example dependency graph for all instruction-bearing
+  packages. Resolve direct and transitive dependencies consistently and include
+  a compatible example of a configuration collection consuming the same
+  conventions.
+- [ ] Test independent installs and a shared Codex installation held by multiple
+  projects, including explicit user installation, removing one holder and
+  removing the final holder. Verify operation in an isolated profile without
+  requiring a Codex executable, and demonstrate preservation of local project
+  AGENTS.md and unrelated user instructions.
+- [ ] Update user documentation and run appropriate integrated and full-suite
+  verification before closing the feature.
+
+## Future improvements
+
+Most ideas below are not prerequisites for finishing the current feature.
+The examples illustrate possible designs; they are not supported
+configuration syntax.
+
+<a id="deterministic-engineering-preflight-deferred-not-an-application-package-dependency"></a>
+
+### Deterministic engineering preflight (P0 minimum; broader checks follow)
+
+Provide a reusable read-only preflight command for one explicitly selected
+project/worktree. The shared engineering preflight policy defines when it is
+required; DeveloperEnvironment owns the configuration inspection and result
+contract. Reuse existing discovery, receipt, dependency and preview APIs rather
+than inventing a second synchronization engine. Determine relevant installed
+packages, approved source identity, managed-content drift and conflicts; inspect
+project versus shared-user ownership. Report up-to-date as a cheap no-op, required
+updates as a targeted plan, and unavailable or conflicting evidence as such.
+Keep applying changes separate and subject to existing authorized installer
+operations. Do not fetch, deploy, write receipts, install tooling, invoke a model
+or modify other projects as a side effect of the read-only check.
+
+- [ ] Design the command and versioned, compact structured result: scope and
+  source revision, configuration/receipt identity, expected versus observed
+  state, relevant dependency coverage, per-check status, necessary update plan,
+  timings and evidence references. Distinguish configuration inspection from
+  actual client instruction/role discovery; do not claim the latter from file
+  presence or a successful install. Keep private paths and raw evidence local;
+  expose an allowlisted portable projection for AgentAudit.
+- [ ] Extend the preflight result with execution-capability probes defined by
+  the consuming project's approved verification prerequisites, following the
+  shared execution-capability preflight policy. Run them in the actual assigned
+  execution context; a primary-shell probe cannot certify a specialist.
+  Reuse existing verification adapters and launch paths; do not create a second
+  runner or execute arbitrary unapproved commands. Report expected/observed
+  executable and version, launch/exit status, dependency/wrapper and access
+  checks, diagnostic category, scope/freshness and local evidence references.
+  Distinguish blocked environment from candidate checks not yet run.
+- [ ] Verify quiet no-op, changed/missing mapping, shared user dependency,
+  divergent local content, inaccessible source, stale receipt and multiple-worktree
+  cases. Add execution-capability fixtures for missing executable, incompatible
+  version, denied access, child-process launch failure despite tool discovery,
+  and a passing probe after authorized recovery. Include the observed AgentAudit
+  PowerShell parser launch failure once its native diagnostic and reproducible
+  cause are established; don't assume the root cause. Verify correct invalidation
+  when launch context changes. Measure deterministic overhead and validate the
+  structured output; no AI inference or global deployment for normal preflight.
+  Regression for sequential cross-scope drift: a consumer's initial preview
+  finds an outdated managed user bootstrap while the project role package
+  appears current at the older source revision. The refreshed bootstrap
+  resolves a newer approved rolling source with identical bootstrap bytes
+  but changed project-scoped transitive role dependencies. Verify that one
+  read-only preflight resolves the authoritative source and previews the
+  full selected dependency graph across user/project scopes, reports both
+  required updates together with ownership, source identities and reload
+  requirements, and preserves unrelated packages and shared owners. If the
+  effective source cannot be established before reload, report the unresolved
+  scope explicitly rather than a false project-current result. Repeat the
+  preview after authorized scoped application and reload; distinguish managed
+  bytes from actual client discovery. No implied authorization to apply
+  updates, no global synchronization and no change to the consumer's existing
+  integration gates. This fixture is deferred improvement work, not a blocker
+  for current consumer integration.
+- [ ] Coordinate the versioned result contract with [AgentAudit](https://github.com/Fraggis/AgentAudit)
+  for evidence ingestion; DeveloperEnvironment owns the producer, AgentAudit
+  owns normalization, scope binding and compliance reporting. Do not duplicate
+  installer inspection in AgentAudit.
+
+Prioritize the minimum read-only producer for the acceptance-critical
+[AgentAudit P0 evidence recovery](https://github.com/Fraggis/AgentAudit/blob/main/Docs/Tracking.md#p0-audit-evidence-recovery). The prospective
+MVP is now released on `main` at [`ae473829`](https://github.com/Fraggis/AgentAudit/commit/ae473829b9574410c7046934944ff42782a84196) via PR #1. Comprehensive
+operation provenance and retrospective evaluation are deferred; neither is an
+adoption prerequisite.
+Agree the versioned contract before implementation: approved source/ref or pin,
+scope/worktree, receipt and managed-state identities, per-check status and
+freshness/provenance. Supply the record for AgentAudit to bind to its actual
+native invocation; do not create or infer client thread identities here.
+Effective instruction/role discovery belongs to client integration, and actual
+execution-probe results must come from the assigned context. Distinguish the
+producer's observed configuration state from client discovery and role dispatch.
+Use existing approved source selection and discovery; coordinate the bootstrap
+source-location correction in the configuration collection. Broader probes and
+timing depth follow after the minimal producer is accepted. Existing scoped
+preview supports provisional work, not an accepted final audit. Keep the
+separately tracked deterministic branch reconciliation utility independent;
+no production package migration or unrelated Stage 5 work is required.
+
+The independent checkpoint adds [Get-DEEngineeringPreflight](CommandReference.md#get-deengineeringpreflight)
+with a v1 local record and a portable projection from the same observation.
+It checks a caller-resolved source revision, discovers receipts for the selected
+worktree, and previews project, dependent-user, and explicitly selected shared
+user packages. It does not infer client discovery, native role dispatch,
+invocation boundaries or execution capability from configuration state.
+Focused verification passed seven producer tests and thirteen unchanged
+packaging/interface tests. Static analysis found no errors or producer
+findings; the test fixture has five lifecycle-variable warnings and the
+root module retains its existing completer warnings. Independent re-review
+accepted the producer corrections for stale ownership, combined dependency
+conflicts, receipt conflict classification and targeted claim-release evidence.
+The released AgentAudit prospective MVP permits independently supported
+candidate acceptance without complete audit-only host telemetry. Reconcile the
+existing v1 producer contract with the released AgentAudit consumer interface
+and shared source selector handoff; check actual consumers/old pins or hard
+process-audit gates and change only demonstrated integration gaps. Use the exact
+released revision for isolated checks and shared rolling main discovery for
+final invocation binding. No new resolver or producer redesign merely to add
+optional operation assurance. Reuse the seven producer and thirteen packaging
+results where inputs/assumptions remain valid. Isolated checks may overlap the
+selector and other consumer work; serialize shared production installer,
+receipt, user-scoped configuration, deployment and pin changes. No Stage 5,
+branch reconciliation expansion or consumer rollout is implied.
+
+### Authorized configuration provisioning for new Git worktrees (deferred; non-blocking)
+
+A new isolated worktree created for parallel engineering work had the
+correct tracked baseline but lacked the local, Git-excluded managed Reviewer
+contract. The application-specific work could not begin until the existing
+managed role package was explicitly provisioned. A clean Git checkout is not
+evidence of a fully provisioned development environment.
+
+- [ ] Design a deterministic worktree initialization/preflight plan that
+  identifies the approved project package selection, dependencies and source
+  revision from the authorized parent/project scope and the selected worktree.
+  Use the existing [engineering preflight](#deterministic-engineering-preflight-p0-minimum-broader-checks-follow)
+  result and installer preview/apply operations; do not copy installed files
+  directly, infer new package authorization, or add a second installer.
+  Link source resolution to the [shared bootstrap backlog](https://github.com/Fraggis/DeveloperEnvironment.Configurations/blob/feature/user-scoped-configurations/Docs/MultiAgentEngineeringWorkflow.md#shared-bootstrap-and-copilot-integration).
+- [ ] Provision only authorized worktree-local packages and dependencies;
+  preserve shared user-scope ownership, receipts, Git exclusions, sibling
+  worktrees and existing unmanaged or divergent content. Coordinate any
+  shared Git metadata or receipt mutation safely; only the necessary setup
+  step may serialize, not independent downstream work. Keep planning read-only
+  and require scoped authorization before applying new installations.
+- [ ] Verify exact managed bytes, receipts, exclusions and dependency
+  ownership; expose client reload/discovery prerequisites and actual effective
+  role discovery separately. Test clean and already-provisioned worktrees,
+  concurrent initialization, stale/changed sources, conflicting local files,
+  interrupted setup and repeated no-op initialization in isolated fixtures.
+  Keep this reusable with the planned Git reconciliation utility without
+  requiring it for ordinary worktree setup.
+
+Do not block current application delivery on this enhancement. Use the existing
+explicitly authorized scoped installer workflow until it is implemented and
+verified.
+
+### Deterministic Git branch reconciliation (deferred; non-blocking)
+
+Routine attended branch reconciliation should be a reusable deterministic
+operation, not a bespoke AI-led merge and full verification cycle each time.
+An observed reconciliation took about 15 minutes despite a successful merge
+and retained artifact checks; some execution/audit evidence remained blocked.
+The timing breakdown and root cause have not yet been established.
+
+- [ ] Design a standalone, project-agnostic Git utility with a read-only
+  plan and explicitly authorized apply/publish operations. Reuse the
+  [engineering preflight](#deterministic-engineering-preflight-p0-minimum-broader-checks-follow)
+  result where applicable, without coupling Git operations to configuration
+  installation or introducing another verification runner. Keep consuming
+  project policy authoritative for semantic decisions and required checks.
+- [ ] Resolve the selected worktree, its configured remote default and active
+  upstream automatically; fetch live refs without switching worktrees. A normal
+  resume or integration request must not require manually supplied commit SHAs.
+  Discover the common ancestor and record exact pre/post commit and tree
+  identities; pin the actual integration candidate for verification and review,
+  not a stale default-branch SHA from the request. Honor explicit artifact or
+  reproducibility pins separately. Detect unchanged/behind/ahead/diverged refs,
+  dirty worktrees, pending
+  Git operations, sibling worktrees and concurrent ref changes. Provide a
+  cheap no-op path, safe fast-forward or ordinary merge where authorized,
+  and an actionable stop when ownership or semantic conflicts need judgment.
+  Never implicitly reset, rebase, stash, force-push, switch another worktree
+  or discard user work. Protect approved local and published commits.
+- [ ] Classify the actual incoming changes against the consuming task's
+  declared relevant inputs, not merely whether a remote ref advanced. Resolve
+  direct and transitive source, policy, configuration, implementation, target
+  identity and verification dependencies from the approved task contract.
+  Support deterministic record-level comparison of shared structured data
+  when the consumer defines a reliable identity and dependency contract;
+  a change elsewhere in the same file need not invalidate the target, but
+  an unknown schema, ambiguous dependency or unclassified change may be
+  material. Do not rely on filename allowlists alone or infer irrelevance
+  from an unchanged title.
+- [ ] Distinguish a verified unchanged baseline, a verified unrelated remote
+  delta, an affected task input, and unknown or conflicting scope. Under an
+  explicitly approved consumer policy, let independent work start or continue
+  on its clean pinned baseline when all relevant inputs are proven unchanged;
+  record the observed newer remote tip, exact diff and evidence of irrelevance.
+  Do not force an otherwise unnecessary merge, restart, redeployment or
+  re-review solely to achieve latest-tip ancestry during draft preparation.
+  Never claim the newer tip is an ancestor when it is not. Defer unrelated
+  integration to the coordinator's normal serialized integration/release
+  checkpoint; refresh refs and re-evaluate material changes before acceptance.
+  If a relevant input changes, invalidate and reconcile only affected work;
+  if classification is unknown or conflicts remain, stop the affected work
+  for a focused decision. Preserve existing required gates and any stricter
+  consumer policy until its change is separately approved and deployed.
+  Verify ancestry and explicitly protected artifact hashes, and bind
+  verification reuse to unchanged relevant inputs and execution context under
+  the existing incremental verification policy. Produce an explicit per-check
+  reuse/rerun/blocked decision from verified evidence identity, direct and
+  transitive input changes, command/configuration and toolchain/environment
+  compatibility. A documentation-only unrelated delta must not invalidate an
+  independent check; missing, incompatible or incomplete evidence is not a pass.
+  Re-fetch and compare both remote tips immediately before authorized publication;
+  if moved, recompute affected decisions and review only the invalidated scope.
+  Escalate unresolved conflicts and mandatory verification failures, not ordinary
+  unrelated Git operations.
+- [ ] Produce a compact machine-readable receipt with ref/ancestry,
+  diff scope, artifact identity, reused/invalidated evidence, blockers and
+  operation timings. Differentiate deterministic execution from observed
+  model activity, waiting and troubleshooting using existing AgentAudit
+  interfaces; do not infer missing audit boundaries or duplicate its collector.
+- [ ] Test no-op, fast-forward, divergent merge, conflict, unavailable remote,
+  dirty/index/pending operations, concurrent ref updates, isolated worktrees,
+  preservation of approved commits/artifacts, verification invalidation and
+  safe refusal of unauthorized publication in disposable repositories.
+  Include a pinned parallel task whose default branch receives unrelated
+  candidate/watchlist records (including unrelated rows in a shared file):
+  establish no restart or re-verification is needed, then integrate normally.
+  Contrast a change to the assigned target, source evidence, policy, renderer,
+  dependency or verification input, plus unknown schema and concurrent ref
+  movement. Include a plain resume/integration request without supplied SHAs,
+  stale optional ref hints, changed remote default/upstream, exact candidate
+  review binding, unrelated documentation-only changes, transitive dependency
+  changes, incompatible command/toolchain evidence and a ref move after review.
+  Confirm only affected work is invalidated and unknown scope cannot be treated
+  as unrelated; never publish against an unreviewed candidate or stale lease.
+  Benchmark the common paths and compare
+  against an observed manual run.
+  Require no model for ordinary deterministic cases; uncertain semantic
+  decisions remain with the authorized project's coordinator.
+
+- [ ] Extend the same deterministic Git safety primitives for consumers that
+  coordinate disjoint package writes in one checkout: exclusive resource/path
+  lease and scope validation, canonical paths including symlink/reparse-point
+  escapes, scratch outside tracked paths, preservation of unrelated index and
+  working-tree changes, serialized scoped commit and compare-and-publish
+  with remote tree readback. Test overlapping owners, unexpected paths,
+  interrupted publication, concurrent ref/index changes and independent
+  successful publication despite sibling failure in disposable repositories.
+  Keep package orchestration and domain validation with the consuming project;
+  reuse Git and preflight primitives, not another reconciliation engine.
+  The shared Architect/Coordinator contracts are configuration-source policy,
+  not engine roles. Verify normal explicit manifest mapping, receipt ownership,
+  Git exclusion, preview/no-op, tracked publication and selective upgrades for
+  the expanded Agents package; avoid hard-coded role file counts. Do not add a
+  second installer, orchestration service or automatic global deployment.
+  This is deferred, not a reason to migrate or interrupt current work.
+
+This is deferred improvement work, not a prerequisite for the current
+year-end application packages or a change to any existing release gate.
+Continue with the existing attended reconciliation workflow until the utility
+is implemented and verified. Do not start implementation on the application
+delivery path.
+
+### Provision external development tools
+
+A configuration package should eventually be able to declare external
+development tool requirements for its projects, independently of both its
+configuration-package dependencies and the consuming project's runtime
+dependencies. A project requirement need not imply a project-local install:
+several projects could use the same user-scoped PowerShell module.
+
+Design this as orchestration of established installation mechanisms and
+package managers, not as a general-purpose package manager. Before choosing
+a manifest or command interface, resolve:
+
+- Declarative sources, supported installation providers, version or Git
+  revision pins, and how to reproduce the same resolved tooling.
+- Destination scope and how to detect and distinguish compatible existing
+  installs, incompatible versions, and unmanaged or manually installed tools.
+- Shared ownership and lifecycle rules: how projects acquire and release a
+  claim, who can update an install, and when removal is safe. Removing one
+  configuration must not remove tools still in use or unmanaged installations.
+- Provider and source trust boundaries: what must be trusted or authorized,
+  how provenance is verified, and how conflicts and installation failures
+  are surfaced without presenting a partial install as successful.
+
+This capability is deferred. Do not treat development tool requirements as
+ordinary configuration dependencies or declare them in current manifests.
+
+### Resolve managed configuration conflicts without manual receipt repair
+
+A user removed duplicate instructions outside a managed section and then
+attempted to reinstall an updated configuration. The installer reported a
+managed-section conflict. Reconstructing the original block to match its
+receipt would have required Git history and knowledge of the marker and hash
+format. The user instead removed the existing installation and reinstalled.
+That is an unacceptable recovery experience, even when the ownership
+protection is correctly detecting a conflict. The precise edit responsible
+for the hash mismatch remains unknown.
+
+The tool should explain what is in conflict and offer a supported way to
+resolve it. For example, a user should be able to explicitly authorize
+replacing locally modified managed content with the current configuration,
+without losing unrelated personal content or other installations' ownership
+claims. Users should not need to edit receipts, reconstruct hashes, or
+remove and reinstall configurations to perform a routine repair.
+
+- [ ] Design a documented, explicitly authorized repair or conflict-resolution
+  operation, with a preview of the affected content and a clear outcome.
+  Decide whether this belongs in install, synchronization or a separate
+  repair command; do not silently weaken existing Force or ownership rules.
+- [ ] Preserve unmanaged content, file ownership, explicit installation
+  state, dependency holders and unrelated receipts. Revalidate identities
+  and boundaries before replacing a uniquely identifiable managed section;
+  refuse ambiguous or unsafe repairs with actionable guidance.
+- [ ] Reuse the transaction and receipt infrastructure to update the managed
+  content and its recorded baseline together, with safe rollback and recovery.
+- [ ] Verify ordinary edits outside the managed section, editor-induced
+  formatting changes, intentional edits inside it, missing or malformed
+  markers, multiple holders and interrupted repairs. Verify that repeating
+  a successful repair is a no-op.
+
+Stage 4A distinguishes surrounding text edits, modifications to the owned
+block or its recorded separators, unsupported encodings, and filesystem
+identity changes. A surrounding edit alone does not invalidate a matching
+block in the same file. The original conflict cannot be attributed to one
+of these causes without the original bytes and filesystem evidence.
+Interactive repair remains a future improvement.
+
+### Revisit user-scoped receipt and transaction locations
+
+Project receipts live in the project's Git metadata, close to the files
+they manage. User packages currently install relative to the user profile,
+but their receipts live under `%LOCALAPPDATA%/DeveloperEnvironment/Receipts/`.
+When investigating a managed file such as `~/.codex/AGENTS.md`, it would
+be easier to discover the corresponding ownership and recovery records
+near that file rather than knowing a separate application-data location.
+Consider whether we can apply the same destination-root principle more
+consistently to user installations.
+
+Compare three layouts (illustrative, not supported syntax):
+
+- Current application-data location: a predictable, machine-local home
+  for receipt discovery across all user packages, independent of the
+  applications or directories they configure.
+- User-profile-root location, such as `~/.developerenvironment/receipts/`:
+  one metadata area rooted at the user installation destination, analogous
+  to project metadata, while supporting packages spanning several folders.
+- Destination-adjacent location, such as
+  `~/.codex/.developerenvironment/receipts/`: the ownership record is
+  easy to find alongside the managed file or application's configuration.
+
+Destination-adjacent storage is particularly attractive for a package
+that manages one directory. But a package may manage several unrelated
+directories and file entries, with one installation identity and shared
+dependency holders. Splitting its authoritative receipt by file or folder
+would introduce additional coordination and discovery problems. Choosing
+one destination arbitrarily would make renames or changed mappings
+difficult and other destinations less discoverable. An application might
+also remove, reset, synchronize or otherwise manage its configuration
+directory, inadvertently affecting ownership or recovery records. Check
+whether profile-root or adjacent storage is subject to roaming, backup,
+version control, or filesystem redirection; machine-specific identities
+must not be treated as valid on another machine just because metadata
+was copied there.
+
+Application-data storage avoids some of these issues, but is less
+discoverable from the managed destination. It should not become a global
+registry of project installations. Regardless of layout, provide supported
+inspection and conflict diagnostics that identify the exact receipt and
+transaction location, without requiring the user to know the internal
+directory layout or edit state manually.
+
+- [ ] Compare the layouts using single-directory and multi-directory user
+  packages, multiple holders, renamed or removed mappings, and explicit
+  user installations. Prefer discoverable, predictable placement while
+  retaining one authoritative installation identity and receipt.
+- [ ] Evaluate destination cleanup, directory moves, permissions,
+  profile synchronization, and filesystem boundaries. Keep ownership and
+  durable recovery evidence safe, and avoid requiring unrelated applications
+  to tolerate DeveloperEnvironment metadata.
+- [ ] If relocating existing metadata, integrate the change with the
+  receipt migration and cross-scope transaction protocols. Preserve UUIDs,
+  holder relationships and ownership; validate old and new locations,
+  reject ambiguous duplicates, and cover interrupted relocation and
+  recovery. Do not introduce a central project registry merely to find
+  relocated user receipts.
+
+Review this refinement alongside Stage 5 receipt migration and Stage 6
+cross-scope recovery design. No location change has been approved, and
+the evaluation need not block the current implementation.
+
+### Reconcile installed configurations when their manifests change
+
+Imagine adding a new instruction file to a shared configuration used by four
+projects. Today, synchronization reports the new file as not installed in
+each project. The user must run the installer separately for every affected
+configuration, even though those configurations are already installed. This
+makes maintaining a centralized configuration collection unnecessarily
+cumbersome.
+
+A concrete rollout case (2026-12-25) is the new shared deterministic
+verification instruction. Updating a configuration collection does not
+guarantee that existing projects receive a newly introduced instruction
+file. Global `ToDestinations` sync can report **Configuration updates
+required**, but cannot install the missing mapping; reinstall the existing
+consuming package, not its dependency separately. The shared user-scoped
+Codex instructions currently require an explicit install/update path and
+are not refreshed by global sync.
+
+For a future rollout, inventory all eligible discovered worktrees,
+installed configurations and required-but-missing mappings; distinguish
+projects without a selected configuration from already installed projects
+requiring an update. Preview the intended package selection for uncovered
+projects rather than automatically installing to every discovered Git
+repository. Reconcile already installed packages in place and refresh a
+shared user installation once, preserving its valid holders and unmanaged
+content. Report complete coverage, preserved local edits, blocked or
+unreachable projects and no-op updates. Resolve the
+[automatic dependency reconciliation gap](#automatic-dependency-reconciliation-stages-57)
+before relying on broad rollout results.
+
+Our intended workflow is to install a configuration once, then synchronize it
+as its definition evolves. Installation establishes which configurations a
+project uses; synchronization keeps those installations consistent with their
+current definitions; uninstallation releases their ownership claims.
+
+This means synchronization should eventually reconcile changes to the set of
+installed files and dependencies, not just changes to the contents of files
+already recorded in receipts. For example, adding Codex as a dependency of an
+already installed project package should eventually register that project's
+hold on the shared user installation without requiring a manual reinstall.
+
+The desired behaviour includes adding new mappings, releasing removed
+mappings, reconciling destination changes, adding and releasing dependencies,
+and safely transitioning supported installation strategies. Apply existing
+ownership rules rather than treating a changed manifest as permission to
+overwrite or delete arbitrary files. A new mapping that encounters an
+unmanaged destination must be reported as a conflict. Removing a mapping
+must preserve other owners' claims, unmanaged surrounding content and local
+modifications unless a safe, explicitly authorized resolution applies.
+A final dependency holder may release the user installation only when
+explicit ownership and other holders no longer require it.
+
+Reconciliation should use the existing installer, receipt validation and
+transaction infrastructure rather than a separate ownership mechanism.
+Keep state at the destinations, use project-local transaction boundaries
+and continue unrelated projects after a conflict or failure. Preview must
+describe proposed changes without mutating files or receipts. Report newly
+deployed and removed files as actual or proposed changes instead of asking
+the user to reinstall each configuration.
+
+This is a future feature, not part of Stage 2 or the immediate report cleanup.
+Implement it after stable receipt identities, durable local transactions,
+cross-scope ownership and independent project synchronization are available.
+Reconcile user dependency installation and removal through the supported
+ownership workflow; do not implicitly enable general user-content
+synchronization. The exact reconciliation policy for each synchronization
+direction and any separate opt-in remain to be decided.
+
+- [ ] Define how the planner compares current desired mappings and dependencies
+  with recorded installation claims, including direction and preview semantics.
+- [ ] Reuse validated install, update and removal operations in destination-local
+  transactions. Cover new, removed and renamed mappings and safe strategy
+  transitions without overwriting unmanaged files.
+- [ ] Test shared dependencies, explicit user ownership, multiple project
+  holders, local edits and managed-section preservation.
+- [ ] Verify conflict isolation, rollback, recovery and repeat synchronization
+  across several projects. Ensure the second successful run is a no-op.
+- [ ] Update documentation and synchronization reporting to describe actual
+  additions, removals and outstanding conflicts instead of routine manual
+  reinstalls.
+
+### Separate portable instructions from machine-specific guidance
+
+**Why did this come up?** We spent time diagnosing the same PowerShell problem across several sessions. PowerShell 7 was installed and worked for the signed-in user, but the sandbox couldn't launch the same executable. Recording that discovery saved us from repeating the investigation. Copying the exact paths and account names to another machine, however, could send the next session looking in the wrong place.
+
+The rule about reading VS Code instruction files makes sense everywhere. The details of how to launch PowerShell belong to the machine where we verified them. We'd like to maintain those two kinds of guidance separately while still giving each coding agent the relevant instructions.
+
+The same portable guidance should be reusable with both Codex and GitHub Copilot. Project-wide or path-specific instruction files can use the appropriate shared conventions, but personal/global discovery locations differ between agents. We should compose common and machine-specific source material once and deploy it to each agent's supported location, instead of maintaining separate copies of the instructions. The layout below illustrates one Codex use case; it is not a decision to make machine profiles Codex-specific.
+
+One possible layout in a private configuration collection is:
+
+```text
+Codex/
+├── manifest.json
+└── Files/
+    └── AGENTS.md
+Machines/
+├── Desktop/
+│   └── Codex/
+│       └── AGENTS.md
+└── Laptop/
+    └── Codex/
+        └── AGENTS.md
+```
+
+On the desktop, the installer could combine the portable text with the desktop notes and write one managed section. The Codex package would still own that section. This would fit our current single-owner design and leave any personal text outside the markers untouched. The public example could stay portable.
+
+The interesting case is switching profiles. If we switch from Desktop to Laptop, we'd want the old desktop notes to disappear without duplicating the shared instructions. If the desktop folder is temporarily unavailable, removing those notes automatically might be a mistake.
+
+- [ ] Decide whether to select a profile explicitly, detect it from the machine name, or allow an explicit override. Consider what happens when a computer is renamed.
+- [ ] Define how to distinguish a machine with no profile from a missing profile that was previously installed.
+- [ ] Prototype switching profiles and uninstalling in an isolated user directory. Check for stale notes, duplicated instructions and changes to surrounding personal text.
+- [ ] Verify the supported instruction discovery and user-level destinations for Codex and Copilot. Decide how to reuse the same source content across agents while preserving existing project-owned instructions and unrelated user guidance.
+
+### Update individual JSON settings safely
+
+Imagine a package wants to set `editor.formatOnSave` in a settings file where you've already configured your preferred font and theme. Copying the entire file could discard those preferences. Inserting our usual comment markers would produce invalid strict JSON.
+
+One option is to let a package manage specific keys. The hard part is deciding what to do when a key already exists. If you had set format-on-save to false, the installer would need permission to replace it and a record of the previous value. If you then changed it yourself, uninstalling the package shouldn't silently undo your decision.
+
+- [ ] Start with a small experiment covering an absent key, an existing key and a value edited after installation. Define expected update and uninstall behaviour for each.
+- [ ] Decide how to handle nested objects, arrays and two packages claiming the same key.
+- [ ] Decide whether preserving formatting and comments in JSON with comments (JSONC) is a requirement. Until we have clear rules, keep JSON marker merging disabled.
+
+### Decide what synchronizing user settings should mean
+
+Today, global sync means synchronizing across projects. A user package can be installed as a dependency, but its settings aren't synchronized by that command. We need to decide whether there's a useful workflow beyond reinstalling the user package.
+
+Suppose we improve the shared Codex instructions in the configuration collection. We'd like to apply the improvement once, even when ten projects depend on Codex. Now imagine editing the installed file instead. Personal notes outside the managed section should never be copied into the collection. If we combine portable and machine-specific guidance, even text inside the section could belong to two different sources.
+
+The simplest option to explore is a one-way refresh from the collection to the user profile. We should first check whether the existing update path already meets that need. Collecting local edits back into the configuration collection would require additional rules.
+
+- [ ] Compare an explicit user-package update with including user packages in global sync. Explain when each would run and how often a shared package would be processed.
+- [ ] Define what happens when the managed section has local edits or one of its sources is unavailable.
+- [ ] If we support collecting edits, demonstrate that each change goes back to the correct source and that personal or machine-specific text cannot leak into portable guidance.
+
+### Synchronize a configuration collection with its Git remote
+
+Today, synchronizing installed configurations works with the local configuration
+collection. Keeping that collection up to date with its Git remote is a separate
+manual step. For example, if an instruction is improved on another machine or
+through a remote repository tool, we need to remember to retrieve that change
+before applying it to local projects. Conversely, changes collected from local
+projects may still need to be reviewed, committed and pushed separately.
+
+It would be useful for DeveloperEnvironment to coordinate these steps so the
+configuration collection can stay current across machines. The local
+configuration repository would remain the authoritative source used by the
+installer and synchronization planner. Git integration would be optional,
+because a configuration root can also be an ordinary directory without a
+repository or remote.
+
+One possible workflow is to fetch and safely fast-forward the configured
+branch before planning a synchronization, then apply the resulting configuration
+content to the selected projects. If changes are collected in the other
+direction, an explicitly enabled publication workflow could prepare and
+possibly commit and push those changes to the configuration remote. The exact
+interface, defaults and degree of automation still need to be agreed.
+
+This introduces a separate failure boundary. An unavailable remote should be
+reported clearly. A dirty working tree, divergent branch or unresolved merge
+must not cause existing local changes to be overwritten. We should avoid
+automatic rebases, destructive resets or force-pushes. Remote integration
+should not implicitly pull or push the individual target project repositories.
+A preview must not modify local configuration files, branch state or the
+remote. Once a baseline has been selected, project synchronization should
+continue to respect its own transaction and failure-isolation rules.
+
+- [ ] Define how the configuration repository, remote and tracked branch are
+  selected, including detached HEAD, multiple remotes and non-Git roots.
+- [ ] Decide when to update from the remote, when offline operation may
+  continue with the local collection, and how to report stale or divergent
+  state before changing destinations.
+- [ ] Decide whether collecting configuration changes should support optional
+  automatic commit and push. Require an explicit policy for those operations
+  and prevent accidental publication of personal or unmanaged changes.
+- [ ] Verify clean fast-forward updates, dirty and divergent checkouts,
+  network and authentication failures, and synchronization from a stable
+  configuration baseline. Cover preview behaviour and ensure unrelated
+  target project repositories are left untouched.
+
+### Extend v2 glob-based file selection if needed
+
+Schema v2 initially uses explicit file mappings so that the file's strategy,
+install mode and merge format are unambiguous. Existing schema v1 glob-based
+packages remain supported. If maintaining many explicit v2 entries becomes a
+real problem, consider a glob-based strategy syntax as a later enhancement.
+Do not require this for the current feature or introduce a speculative syntax
+before we have a concrete use case.
+
+## Resuming work
+
+1. Read [repository guidance](../AGENTS.md), applicable project instructions and [Development and testing](Development.md).
+2. Check the branch, HEAD, working tree and staged and unstaged diffs. Check relevant configuration fixtures if needed. Preserve existing work. Do not commit or push without explicit authorization.
+3. Compare the actual code and tests with this checkpoint. If they differ, reconcile the discrepancy before relying on the recorded status. A clean checkout alone does not establish that local fixes landed.
+4. Resume the next action in the current checkpoint. At the end of each work session, update this file using the checklist at the bottom.
+
+A developer may also maintain a separate private handover with personal or
+cross-project context. Follow applicable personal instructions for discovering
+and maintaining such a document if authorized. This public project tracker
+must remain independently useful to contributors and contain only shareable
+project knowledge. Never transfer private context into it without explicit
+authorization. Private tracking conventions can be supplied through local
+configuration instructions without replacing a project's existing AGENTS.md.
+
+## End-of-session checklist
+
+- Update the checkpoint, actual branch and short commit references, pending files and next concrete action. Distinguish committed, local and proposed work.
+- Mark only verified tasks complete. Record unresolved defects, decisions and relevant test names so the next session can reproduce them.
+- Record checks run, pass/fail/skip counts, skip reasons, analyzer findings and environmental limitations. Use focused verification during iteration and broader coverage at meaningful checkpoints.
+- Review the actual diff, remove temporary diagnostics and confirm no unintended changes remain. Keep this file free of personal paths, account names and private repository URLs.

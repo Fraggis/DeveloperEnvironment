@@ -32,10 +32,18 @@ The selected package and all transitive dependencies form one installation plan.
 
 Different destinations install normally. Claims on one destination can be shared when all providers agree on deployed content and deployment method. The physical file is installed or synchronized once, while each owning configuration retains its own receipt claim. There is no package precedence or implicit override.
 
-Different content, incompatible methods, stale ownership data, or mismatched provider provenance cause a conflict rather than selecting a winner. Shared-source synchronization updates the affected baselines transactionally. Uninstall releases only the selected configuration's claim; a shared destination remains until its final claim is removed.
+Different content, incompatible methods, stale ownership data, or mismatched provider provenance cause a conflict rather than selecting a winner. Shared claims involving stable project receipts must refer to the same configuration-root identity. Uninstall releases only the selected receipts' claims, including in mixed v4/v5 worktrees; a shared destination remains until its final claim is removed. Shared-source synchronization updates the affected baselines transactionally and still requires a v4-only worktree catalog.
 
 During reinstall, dependency claims no longer selected by the consumer are released in the same transaction. Their destination is removed only if no other receipt claims it. Ordinary managed files removed from a package manifest retain their existing receipt claim until uninstall.
 
-Only version 4 installation receipts are supported. Each file claim records provider and source provenance; unsupported receipt versions are rejected rather than reconstructed. See [receipt format](ReceiptCompatibility.md).
+Supported project v2 installation writes version 5 receipts; legacy installs still write version 4. Every file claim records provider and source provenance. A managed section cannot share its destination with another receipt. See [receipt format](ReceiptCompatibility.md).
+
+## Cross-scope dependencies
+
+Manifests may set `"scope": "user"`; omitted scope remains `project`. Project packages may depend on user packages, and user packages may depend on other user packages. A user package cannot depend on a project package because it would make a global installation depend on one worktree. User-scoped packages are omitted from project filesystem plans and project synchronization.
+
+Each user installation has a separate receipt under `%LOCALAPPDATA%\DeveloperEnvironment\Receipts`. It records the user-profile root identity, configuration-root identity, installed file identity and content state, explicit-install ownership, dependency registrations, and user-package dependencies. Each project installation that consumes a user package registers a relationship keyed by its project root identity and installation ID. Multiple projects therefore share one user installation. Project uninstall releases only its own registration; an unneeded dependency is removed only when it has no holders and was not explicitly installed.
+
+User receipts use schema version 1 and do not migrate or rewrite project receipt schema version 4. Missing, stale, inconsistent, or orphaned registrations are conflicts; configuration is preserved for safe recovery. User-scoped synchronization is not supported. User installations and their dependency operations validate ownership and managed content before changing the filesystem.
 
 For manifest field definitions and path selection rules, see the [configuration manifest reference](ConfigurationManifest.md). For install and uninstall safety, see [installation and receipts](InstallationAndReceipts.md).
