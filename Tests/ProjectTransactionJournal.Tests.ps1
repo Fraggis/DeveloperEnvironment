@@ -2,6 +2,7 @@
 
 Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $IsWindows) {
     BeforeAll {
+        $script:fixturePowerShell = $null
         . (Join-Path $PSScriptRoot 'TestHelpers\InstallerTestHelpers.ps1')
         $script:suite = Initialize-InstallerTestSuite -TestDrive $TestDrive
         $build = Join-Path $PSScriptRoot '..\Build\Build-ModulePackage.ps1'
@@ -10,6 +11,45 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $scenario = Join-Path $PSScriptRoot 'TestHelpers\ProjectJournalScenario.ps1'
         $childPowerShell = Join-Path $PSHOME 'pwsh.exe'
         Import-Module (Join-Path $moduleRoot 'Modules\ConfigurationReceipt.psm1') -Force
+        # Reuse the staged module for setup without importing it into Pester's runspace.
+        $script:fixturePowerShell = [PowerShell]::Create()
+        $null = $script:fixturePowerShell.AddCommand('Import-Module').AddParameters(@{
+            Name = $manifest
+            ErrorAction = 'Stop'
+        }).Invoke()
+        if ($script:fixturePowerShell.Streams.Error.Count) { throw $script:fixturePowerShell.Streams.Error[0] }
+        $script:fixturePowerShell.Commands.Clear()
+        $script:fixturePowerShell.Streams.ClearStreams()
+
+        function Initialize-ProjectJournalInstallation {
+            param([string]$Project, [string]$Name = 'Example', [switch]$Force)
+
+            # This synchronous setup runs only in the sequential journal suite.
+            # Crash, recovery and observed command behavior still run in a fresh child.
+            $previousProfile = $env:USERPROFILE
+            $previousLocalAppData = $env:LOCALAPPDATA
+            try {
+                $env:USERPROFILE = Join-Path $fixture.CaseDirectory 'profile'
+                $env:LOCALAPPDATA = Join-Path $fixture.CaseDirectory 'local'
+                $null = $script:fixturePowerShell.AddCommand('DeveloperEnvironment\Install-DEConfiguration').AddParameters(@{
+                    ProjectPath = $Project
+                    ConfigurationRoot = $packages
+                    Configuration = $Name
+                    Force = [bool]$Force
+                    Confirm = $false
+                    WhatIf = $false
+                    InformationAction = 'SilentlyContinue'
+                    ErrorAction = 'Stop'
+                }).Invoke()
+                if ($script:fixturePowerShell.Streams.Error.Count) { throw $script:fixturePowerShell.Streams.Error[0] }
+            }
+            finally {
+                $env:USERPROFILE = $previousProfile
+                $env:LOCALAPPDATA = $previousLocalAppData
+                $script:fixturePowerShell.Commands.Clear()
+                $script:fixturePowerShell.Streams.ClearStreams()
+            }
+        }
 
         function Invoke-ProjectJournalChild {
             param([string]$Project, [string]$Phase, [switch]$Force, [switch]$Preview, [switch]$Decline, [switch]$Legacy,
@@ -61,8 +101,11 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
             $guide = Join-Path $root 'guide.md'
             [IO.File]::WriteAllText($guide, "preserve `u{00E5}`r`nnotes", [Text.UTF8Encoding]::new($true))
             $originalBytes = [IO.File]::ReadAllBytes($guide)
-            $installed = Invoke-ProjectJournalChild -Project $root -Force
-            $installed.Code | Should -Be 0 -Because $installed.Text
+            if ($Link) {
+                $installed = Invoke-ProjectJournalChild -Project $root -Force
+                $installed.Code | Should -Be 0 -Because $installed.Text
+            }
+            else { Initialize-ProjectJournalInstallation -Project $root -Force }
             return ,$originalBytes
         }
 
@@ -74,8 +117,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
                 schemaVersion = 1; name = 'Legacy'; description = 'Fixture'
                 files = @(@{ source = 'source.txt'; destination = 'legacy.txt' })
             } | ConvertTo-Json -Depth 5))
-            $result = Invoke-ProjectJournalChild -Project $root -Name Legacy
-            $result.Code | Should -Be 0 -Because $result.Text
+            Initialize-ProjectJournalInstallation -Project $root -Name Legacy
             Get-ConfigurationReceiptCatalog -ProjectRoot $root | Where-Object Configuration -eq Legacy
         }
     }
@@ -102,7 +144,12 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $script:originalExclude = [IO.File]::ReadAllText($exclude)
     }
 
-    AfterAll { Complete-InstallerTestSuite -Suite $script:suite }
+    AfterAll {
+        try {
+            if ($script:fixturePowerShell) { $script:fixturePowerShell.Dispose() }
+        }
+        finally { Complete-InstallerTestSuite -Suite $script:suite }
+    }
 
     It 'preserves or restores managed bytes and v4/v5 receipt addresses at <Phase>' -ForEach @(
         @{ Phase = 'DuringCopy'; Committed = $false; Fail = $false }
@@ -114,8 +161,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         @{ Phase = 'BeforeCommitDecision'; Committed = $false; Fail = $true }
         @{ Phase = 'AfterCommitDecision'; Committed = $true; Fail = $false }
     ) {
-        $initial = Invoke-ProjectJournalChild -Project $root -Force
-        $initial.Code | Should -Be 0 -Because $initial.Text
+        Initialize-ProjectJournalInstallation -Project $root -Force
         $legacy = Get-ConfigurationReceiptCatalog -ProjectRoot $root
         $legacy.SchemaVersion | Should -Be 4
         $managed = Join-Path $root 'guide.md'
@@ -348,8 +394,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [IO.File]::WriteAllText((Join-Path $provider 'source.txt'), 'shared')
         [IO.File]::WriteAllText((Join-Path $provider 'configuration.json'),
             '{"schemaVersion":1,"name":"Provider","description":"Fixture","files":[{"source":"source.txt","destination":"shared.txt"}]}')
-        $installed = Invoke-ProjectJournalChild -Project $root -Name Provider
-        $installed.Code | Should -Be 0 -Because $installed.Text
+        Initialize-ProjectJournalInstallation -Project $root -Name Provider
         $configData.dependencies = @(@{ package = 'Provider' })
         $null = Install-ManagedUninstallFixture
         $shared = Join-Path $root 'shared.txt'
@@ -548,8 +593,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
     }
 
     It 'finishes committed payload and receipt backup cleanup interrupted before deletion' {
-        $installed = Invoke-ProjectJournalChild -Project $root -Force
-        $installed.Code | Should -Be 0 -Because $installed.Text
+        Initialize-ProjectJournalInstallation -Project $root -Force
         [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'updated')
 
         $phase = 'BeforeBackupCleanup'

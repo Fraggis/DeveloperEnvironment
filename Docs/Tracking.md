@@ -402,8 +402,8 @@ formatting case was run at both boundaries. Parsing and analyzer completed
 for all three final test files, with no errors or warnings and 20 existing
 informational diagnostics; the diff check passed. The local and CI
 environments differ, and these elapsed times do not establish an overall
-speedup. No full-suite rerun was done. The packaged project-journal fixture
-and a comparable under-ten-minute acceptance run remain open.
+speedup. No full-suite rerun was done; the comparable under-ten-minute
+acceptance run remains open.
 
 The pinned ProjectVerification wrapper accepts explicit test files, not
 individual Pester cases. A follow-up should expose Pester full-name or exact
@@ -416,6 +416,33 @@ file lists across separate PowerShell processes with independent temp roots,
 separate module/fixture state, and per-shard result reconciliation. Start
 with read-only unit suites; measure equivalent Windows runs before changing
 CI policy, and keep real crash/restore and linked-worktree cases intact.
+
+#### Packaged project-journal setup checkpoint
+
+The packaged journal suite now reuses the staged installer in a private
+PowerShell runspace for 30 ordinary successful fixture installs represented
+by its current cases. Setup still creates real files and receipts through the
+public installer; both fixture environment variables are restored after each
+call. The tests still use fresh child processes for injected interruption,
+first recovery, rollback, handled failures, prompts and link/worktree cases.
+The production module, child scenario and CI configuration are unchanged.
+
+The named Tester ran only the packaged journal file using PowerShell 7.7.1
+on Windows, Pester 6.2.0 and the pinned ProjectVerification wrapper. It discovered
+54 cases: 51 passed, none failed or were not run, and three were skipped
+because the host lacked symbolic-link creation privilege. Native Pester
+reported 552.91 seconds; the wrapper reported 555.999 seconds (556.027
+seconds outer wall). Parse, analyzer and whitespace checks passed.
+No matched baseline run fit the checkpoint, so the 30 avoided setup
+launches are a source-level reduction, not a measured runtime speedup.
+
+The separate destination-local journal comparison was not repeated for this
+work: its previously measured 32/32 ordered pair was 138.790 to 128.606
+seconds (7.34% lower in that pair). The packaged-journal setup change is a
+different slice. Next, target GlobalSync reports that need only a plan/result
+fixture, retaining public-command, discovery and transaction integration
+paths. Compare expensive equivalent selections before broader changes, and
+keep the full-suite target open.
 
 ### Publish shared configurations to repositories
 
