@@ -24,23 +24,32 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         function Initialize-ProjectJournalInstallation {
             param([string]$Project, [string]$Name = 'Example', [switch]$Force)
 
-            # This synchronous setup runs only in the sequential journal suite.
-            # Crash, recovery and observed command behavior still run in a fresh child.
+            # Arrange a fresh installation before any interruption is injected.
+            # Public replanning and recovery still run in the separate child scenarios.
             $previousProfile = $env:USERPROFILE
             $previousLocalAppData = $env:LOCALAPPDATA
             try {
                 $env:USERPROFILE = Join-Path $fixture.CaseDirectory 'profile'
                 $env:LOCALAPPDATA = Join-Path $fixture.CaseDirectory 'local'
-                $null = $script:fixturePowerShell.AddCommand('DeveloperEnvironment\Install-DEConfiguration').AddParameters(@{
-                    ProjectPath = $Project
-                    ConfigurationRoot = $packages
-                    Configuration = $Name
-                    Force = [bool]$Force
-                    Confirm = $false
-                    WhatIf = $false
-                    InformationAction = 'SilentlyContinue'
-                    ErrorAction = 'Stop'
-                }).Invoke()
+                $pipeline = $script:fixturePowerShell.AddScript({
+                    param($Project, $Packages, $Name, [bool]$Force)
+
+                    & (Get-Module DeveloperEnvironment) {
+                        param($Project, $Packages, $Name, [bool]$Force)
+
+                        $plan = New-ConfigurationPlan -ProjectPath $Project -ConfigurationRoot $Packages `
+                            -Configuration $Name -Force:$Force -EnableProjectV2
+                        if ($plan.Receipt -or $plan.UserScopeDependencies.Count -gt 0) {
+                            throw 'Journal fixture setup requires a fresh selected project installation without user dependencies.'
+                        }
+                        if (-not (Test-ProjectInstallationJournalCapability -Plan $plan)) {
+                            throw 'Journal fixture setup requires a repository inside the supported journal boundary.'
+                        }
+                        $plan | Add-Member -NotePropertyName InstallationId -NotePropertyValue ([guid]::NewGuid().ToString('D'))
+                        Invoke-DurableProjectInstallation -Plan $plan
+                    } $Project $Packages $Name $Force
+                }.ToString(), $true)
+                $null = $pipeline.AddArgument($Project).AddArgument($packages).AddArgument($Name).AddArgument([bool]$Force).Invoke()
                 if ($script:fixturePowerShell.Streams.Error.Count) { throw $script:fixturePowerShell.Streams.Error[0] }
             }
             finally {
@@ -388,7 +397,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $result.Text | Should -Match 'Files removed:\s+4'
     }
 
-    It 'preserves a dependency destination and exclusion still owned by a v4 receipt' {
+    It 'preserves a dependency destination and exclusion still owned by a v4 receipt' -Tag 'pv-id:journal.uninstall-preserves-v4-owner' {
         $provider = Join-Path $packages 'Provider'
         $null = [IO.Directory]::CreateDirectory($provider)
         [IO.File]::WriteAllText((Join-Path $provider 'source.txt'), 'shared')
@@ -592,7 +601,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path $path) -ProjectRoot $root
     }
 
-    It 'finishes committed payload and receipt backup cleanup interrupted before deletion' {
+    It 'finishes committed payload and receipt backup cleanup interrupted before deletion' -Tag 'pv-id:journal.committed-backup-cleanup' {
         Initialize-ProjectJournalInstallation -Project $root -Force
         [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'updated')
 
@@ -775,7 +784,7 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
-    It 'recovers from a sibling before planning and leaves later shared changes alone' {
+    It 'recovers from a sibling before planning and leaves later shared changes alone' -Tag 'pv-id:journal.sibling-recovery-preserves-exclude' {
         $linked = Join-Path $fixture.CaseDirectory 'linked'
         & git -C $root worktree add --quiet --orphan -b owner $linked
         if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }

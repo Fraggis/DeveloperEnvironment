@@ -544,6 +544,57 @@ a supported bounded journal-fixture selection and measure fresh setup
 before and after removing only fixture replanning, with separate affected
 integration verification. Keep the under-ten-minute suite target open.
 
+#### Exact-selection journal fixture checkpoint
+
+The examined ProjectVerification candidate was `6fa554f`, whose runtime
+matches independently checked `9f444125`. Its 16 package files matched
+the exact source blobs; package SHA-256 was
+`75aae8d0596f1208c2253f270946ff8017c6f6341067241f73c110be37b11903`.
+It was built and imported by absolute manifest path in private scratch
+with PowerShell 7.7.1 and Pester 6.2.0. The installed verifier and this
+repository's standard verifier pin were not changed.
+
+Git metadata lookup, not repository creation, was the dominant measured
+Git cost in the previous partial journal trace. Fresh test setup now makes
+one real plan and applies it with the staged module's durable writer,
+rather than using the public install's plan/replan just to arrange state.
+The helper checks the journal capability, requires a fresh selected
+installation without user dependencies, and permits unrelated receipts.
+The public installer and separate interruption/recovery children are
+unchanged.
+
+Both sides used the same permanent tags, exact single-case selection,
+one worker, the same private package, and Git Trace2. Each invocation
+discovered 54 cases, selected and passed exactly one and filtered 53;
+no selected case failed, skipped or went unrun.
+
+| Selected case | Baseline wrapper | Candidate wrapper | Reduction |
+| --- | ---: | ---: | ---: |
+| `journal.uninstall-preserves-v4-owner` | 30.350 s | 26.369 s | 3.981 s (13.12%) |
+| `journal.committed-backup-cleanup` | 25.393 s | 24.730 s | 0.663 s (2.61%) |
+| Sum of the two | 55.743 s | 51.099 s | 4.644 s (8.33%) |
+
+Wrapper and native exits were zero. The first baseline's outer shell exit
+was not retained; its wrapper result and native history were complete.
+The other outer exits were zero. Git calls fell from 218 to 179, including
+143 to 119 rev-parse calls. Summed Git time fell from 11.565 to 9.740 s;
+this is not wall time or a full-suite speedup estimate.
+
+The changed journal file was then verified once, separately from the timing
+pair: 54 discovered, 51 passed, three skipped for symbolic-link privilege,
+zero failed or not run, and all exits zero (583.230 s wrapper). It retained
+real v4/v5 migration, uninstall, crash recovery, rollback and linked-worktree
+coverage. No unchanged whole-file baseline or full-suite run was repeated.
+
+Static parsing and analysis found no issues, and whitespace checks passed.
+For GlobalSync, the current-file verbose reporting case historically took
+7.30 s and uses two installs and three real preview plans. A separate
+measured slice can test whether a renderer result fixture carries the
+repeated stream assertions while retaining one real preview and its
+non-mutation check. Actual confirmation, discovery and transaction paths
+remain integration coverage. The project-wide ten-minute target is open.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
