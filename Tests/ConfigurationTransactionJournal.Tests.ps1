@@ -25,6 +25,17 @@ Describe 'Destination-local transaction journal' -Tag 'Windows' -Skip:(-not $IsW
             return @{ Code = $code; Output = $output -join [Environment]::NewLine }
         }
 
+        function Assert-JournalRecoveryAbsent {
+            # Crash and first recovery run in child processes. Once cleanup is
+            # complete, check the idempotent no-journal path in this test process.
+            $outcome = & $script:receiptModule {
+                param($ScriptPath, $Root, $Id)
+                . $ScriptPath
+                Repair-ConfigurationJournal -Scope Project -Root $Root -Id $Id
+            } $script:journalScript $root $id
+            $outcome | Should -BeExactly 'Absent'
+        }
+
         function Assert-JournalResult {
             param($Result, [string]$Outcome)
 
@@ -87,7 +98,7 @@ Describe 'Destination-local transaction journal' -Tag 'Windows' -Skip:(-not $IsW
         Assert-JournalResult -Result (Invoke-JournalChild -Action Recover) -Outcome RolledBack
         Assert-OriginalJournalFixture
         Assert-JournalCleanup
-        Assert-JournalResult -Result (Invoke-JournalChild -Action Recover) -Outcome Absent
+        Assert-JournalRecoveryAbsent
     }
 
     It 'retains incomplete bootstrap without mutating destinations' {
@@ -135,7 +146,7 @@ Describe 'Destination-local transaction journal' -Tag 'Windows' -Skip:(-not $IsW
         [IO.FileInfo]::new($script:created).Length | Should -Be 0
         $remove | Should -Not -Exist
         Assert-JournalCleanup
-        Assert-JournalResult -Result (Invoke-JournalChild -Action Recover) -Outcome Absent
+        Assert-JournalRecoveryAbsent
     }
 
     It 'resumes an interrupted rollback after deleting an installed file' {

@@ -376,6 +376,47 @@ For the longer-term AgentAudit handoff, centralize reusable agent workflow
 definitions and adapters in DeveloperEnvironment.Configurations and configure
 AgentAudit through existing installation capabilities. Deterministic auditing and delegation-efficiency measurement remain separate follow-ups; neither blocks Stage 4D.
 
+### Test-performance checkpoint (31 December 2026)
+
+The test-performance branch starts from merged main `3b6d8af`. The
+[Windows baseline](https://github.com/Fraggis/DeveloperEnvironment/actions/runs/52872413014)
+tested the same tree and reported 751 passed, no skips or failures, in
+47m29s of Pester time. GlobalSync (118 cases) and packaged project journal
+(54 cases) accounted for about 14m29s and 11m55s respectively by CI log
+timestamps. Even removing both files' entire runtimes would leave about
+21 minutes; the under-ten-minute target needs broader work.
+
+GlobalSync no longer initializes an unused repository for each scenario;
+the cases that exercise Git still create real repositories. The aligned
+report-formatting case now calls the renderer with a result fixture instead
+of installing a package. Destination-local journal cases keep real child
+process interruption and first recovery, byte/identity and cleanup checks;
+the nine repeated post-cleanup no-journal probes call the recovery routine
+in the test process. No production code or CI settings changed.
+
+The local Windows named Tester ran the fixture-only GlobalSync snapshot:
+118 discovered, 117 passed, and one skipped for missing symlink privilege
+(872.409s). After the report relocation, the destination-local journal and
+reporting files passed all 33 cases (117.397s). Do not add these counts: the
+formatting case was run at both boundaries. Parsing and analyzer completed
+for all three final test files, with no errors or warnings and 20 existing
+informational diagnostics; the diff check passed. The local and CI
+environments differ, and these elapsed times do not establish an overall
+speedup. No full-suite rerun was done. The packaged project-journal fixture
+and a comparable under-ten-minute acceptance run remain open.
+
+The pinned ProjectVerification wrapper accepts explicit test files, not
+individual Pester cases. A follow-up should expose Pester full-name or exact
+file-and-line filters through that wrapper, with reported selected and
+executed counts and a failing no-match result. Use line selection only
+against the exact file revision. Do not enable Pester's in-process parallel
+mode: suites alter Git and profile environment variables and share temporary
+allocation behavior. A later bounded trial can shard explicit non-overlapping
+file lists across separate PowerShell processes with independent temp roots,
+separate module/fixture state, and per-shard result reconciliation. Start
+with read-only unit suites; measure equivalent Windows runs before changing
+CI policy, and keep real crash/restore and linked-worktree cases intact.
+
 ### Publish shared configurations to repositories
 
 **Stage 4D — milestone approved and committed locally.** The milestone

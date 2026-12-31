@@ -100,8 +100,7 @@ Describe 'Global configuration synchronization' {
     }
 
     BeforeEach {
-        $fixture = Initialize-TestRepositoryFixture -TestDrive $TestDrive
-        $script:caseDirectory = $fixture.CaseDirectory
+        $script:caseDirectory = Join-Path $TestDrive ('scenario-' + [guid]::NewGuid().ToString('N'))
         $script:packageRoot = Join-Path $caseDirectory 'configuration packages'
         $script:projectsRoot = Join-Path $caseDirectory 'projects'
         New-Item -ItemType Directory -Path $packageRoot, $projectsRoot -Force | Out-Null
@@ -1550,36 +1549,6 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
                 & (Get-Module ConfigurationSync) { Remove-Variable Host -Scope Script }
             }
             Get-GlobalState | Should -BeExactly $before
-        }
-
-        It 'formats report sections as aligned trees with final-entry markers' {
-            $project = Initialize-GlobalProject 'project'
-            $otherSearchRoot = Join-Path $caseDirectory 'other projects'
-            New-Item -ItemType Directory -Path $otherSearchRoot -Force | Out-Null
-            Install-GlobalConfiguration $project Example
-
-            $output = & $globalScript -ProjectSearchPath @($projectsRoot, $otherSearchRoot) `
-                -ConfigurationRoot $packageRoot -Direction ToSource -WhatIf -PassThru 6>&1
-            $report = $output | Out-String
-            $lines = @($report -split '\r?\n' | Where-Object { $_ })
-
-            $discoveryIndex = [Array]::FindIndex($lines, [Predicate[string]]{ param($line) $line -like 'Discovery:*' })
-            $summaryIndex = [Array]::IndexOf($lines, 'Summary:')
-            $discoveryRows = @($lines[($discoveryIndex + 1)..($summaryIndex - 1)])
-            $discoveryRows.Count | Should -Be 3
-            $discoveryRows[0] | Should -Match '^  ├─ Search path:'
-            $discoveryRows[1] | Should -Match '^  ├─ Search path:'
-            $discoveryRows[2] | Should -BeExactly '  └─ Configured worktrees: 1/1'
-            @($discoveryRows | ForEach-Object {
-                $match = [regex]::Match($_, ':\s*\S')
-                $match.Index + $match.Length - 1
-            } | Sort-Object -Unique) | Should -HaveCount 1
-            $lines[$discoveryIndex - 1] | Should -Match '^  └─ Execution mode:'
-            $lines[($summaryIndex + 1)..($summaryIndex + 3)] | Should -Be @(
-                '  ├─ Source updates:      0'
-                '  ├─ Destination updates: 0'
-                '  └─ Conflicts:           0'
-            )
         }
 
         It 'counts configured worktrees separately from their installations in a current preview' {
