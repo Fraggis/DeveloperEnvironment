@@ -1503,54 +1503,6 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'keeps global reporting, results, and preferences unchanged when colouring <Direction>' -ForEach @(
-            @{ Direction = 'ToSource'; Colour = 'Cyan' }
-            @{ Direction = 'ToDestinations'; Colour = 'Green' }
-            @{ Direction = 'All'; Colour = 'Magenta' }
-        ) {
-            $project = Initialize-GlobalProject 'project'
-            Install-GlobalConfiguration $project Example
-            $before = Get-GlobalState
-            $rendering = $PSStyle.OutputRendering
-            try {
-                & (Get-Module ConfigurationSync) {
-                    $script:Host = [pscustomobject]@{ UI = [pscustomobject]@{ SupportsVirtualTerminal = $true } }
-                }
-                $PSStyle.OutputRendering = 'PlainText'
-                $plain = @(& $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
-                    -Direction $Direction -WhatIf -Confirm:$false -PassThru -Verbose -Debug `
-                    -InformationAction Ignore *>&1)
-                $PSStyle.OutputRendering = 'ANSI'
-                $coloured = @(& $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
-                    -Direction $Direction -WhatIf -Confirm:$false -PassThru -Verbose -Debug `
-                    -InformationAction SilentlyContinue *>&1)
-                $plainRecords = @($plain | Where-Object { $_ -is [Management.Automation.InformationRecord] })
-                $records = @($coloured | Where-Object { $_ -is [Management.Automation.InformationRecord] })
-                @($records | ForEach-Object { [regex]::Replace($_.MessageData, '\x1b\[[0-9;]*m', '') }) |
-                    Should -BeExactly @($plainRecords | ForEach-Object { $_.MessageData })
-                $records[0].MessageData | Should -BeExactly (
-                    "Global configuration synchronization: $($PSStyle.Foreground.$Colour)$Direction`e[39m")
-                @($records | Select-Object -Skip 1 | Where-Object { $_.MessageData.Contains([char]27) }) |
-                    Should -HaveCount 0
-                foreach ($type in [Management.Automation.VerboseRecord], [Management.Automation.DebugRecord]) {
-                    @($coloured | Where-Object { $_ -is $type } | ForEach-Object { $_.ToString() }) |
-                        Should -BeExactly @($plain | Where-Object { $_ -is $type } | ForEach-Object { $_.ToString() })
-                }
-                $plainResult = @($plain | Where-Object { $_.PSObject.Properties['Discovery'] })
-                $result = @($coloured | Where-Object { $_.PSObject.Properties['Discovery'] })
-                $result | Should -HaveCount 1
-                ($result | ConvertTo-Json -Depth 30) | Should -BeExactly ($plainResult | ConvertTo-Json -Depth 30)
-                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
-                    -Direction $Direction -WhatIf -Confirm:$false -InformationAction Stop 6>$null |
-                    Should -BeNullOrEmpty
-            }
-            finally {
-                $PSStyle.OutputRendering = $rendering
-                & (Get-Module ConfigurationSync) { Remove-Variable Host -Scope Script }
-            }
-            Get-GlobalState | Should -BeExactly $before
-        }
-
         It 'counts configured worktrees separately from their installations in a current preview' {
             $one = Initialize-GlobalProject 'project one'
             $two = Initialize-GlobalProject 'project two'
@@ -1672,30 +1624,6 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $verbose | Should -Match ([regex]::Escape((Join-Path $two 'config\alpha.txt')))
             $verbose | Should -Match '\[AlreadyCurrent\].*local\.txt'
             Get-GlobalState | Should -BeExactly $before
-        }
-
-        It 'distinguishes same-named projects and identifies their full paths in verbose output' {
-            $one = Initialize-GlobalProject 'group one\same'
-            $two = Initialize-GlobalProject 'group two\same'
-            foreach ($project in $one, $two) { Install-GlobalConfiguration $project Example }
-            Write-Text $settingsSource 'source change'
-            $before = @((Get-Snapshot $one), (Get-Snapshot $two),
-                (Get-ReceiptState $one Example $settingsDestination),
-                (Get-ReceiptState $two Example $settingsDestination),
-                (Read-Text $settingsSource))
-
-            $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
-                -Direction ToDestinations -WhatIf -Verbose 4>&1 6>&1
-            $report = @($output | Where-Object { $_ -is [Management.Automation.InformationRecord] }) | Out-String
-            $report | Should -Match 'group one[\\/]same'
-            $report | Should -Match 'group two[\\/]same'
-            $verbose = $output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String
-            $verbose | Should -Match ([regex]::Escape($one))
-            $verbose | Should -Match ([regex]::Escape($two))
-            @((Get-Snapshot $one), (Get-Snapshot $two),
-                (Get-ReceiptState $one Example $settingsDestination),
-                (Get-ReceiptState $two Example $settingsDestination),
-                (Read-Text $settingsSource)) | Should -BeExactly $before
         }
 
         It 'does not describe an unchanged collection outcome as matching destinations' {
@@ -1833,25 +1761,6 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
                 Should -Match 'Baseline update:.*settings\.json'
             ($output | Where-Object { $_ -is [Management.Automation.InformationRecord] } | Out-String) |
                 Should -Not -Match 'Baseline update:|settings\.json'
-            Get-GlobalState | Should -BeExactly $before
-        }
-
-        It 'keeps unchanged collection destinations verbose while retaining contributors by default' {
-            $one = Initialize-GlobalProject 'project one'
-            $two = Initialize-GlobalProject 'project two'
-            Install-GlobalConfiguration $one Example
-            Install-GlobalConfiguration $two Example
-            Write-Text (Join-Path $one $settingsDestination) 'project change'
-            $before = Get-GlobalState
-
-            $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
-                -Direction ToSource -WhatIf 6>&1 | Out-String
-            $report | Should -Match 'Example[\\/]settings\.json'
-            $report | Should -Not -Match 'Unchanged: project'
-            $verbose = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
-                -Direction ToSource -WhatIf -Verbose 4>&1 6>&1
-            ($verbose | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
-                Should -Match 'Unchanged: project'
             Get-GlobalState | Should -BeExactly $before
         }
 

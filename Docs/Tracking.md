@@ -439,10 +439,37 @@ launches are a source-level reduction, not a measured runtime speedup.
 The separate destination-local journal comparison was not repeated for this
 work: its previously measured 32/32 ordered pair was 138.790 to 128.606
 seconds (7.34% lower in that pair). The packaged-journal setup change is a
-different slice. Next, target GlobalSync reports that need only a plan/result
-fixture, retaining public-command, discovery and transaction integration
-paths. Compare expensive equivalent selections before broader changes, and
-keep the full-suite target open.
+different slice. The next GlobalSync fixture work is recorded below.
+
+#### GlobalSync reporting fixture checkpoint
+
+Two cases now exercise the real formatter directly: labels for same-named
+projects and the verbose visibility of unchanged collection destinations.
+The three colour cases still invoke the public command and check its
+information, verbose, debug and success streams and PassThru behavior.
+They substitute only the no-change planner result and verify all three
+calls reach the planner with the requested direction and roots.
+
+This removes seven Git project/install fixtures and twelve real plan
+calls from the five cases. Retained public-command integration tests still
+cover cross-project multi-file planning, receipt-only baseline updates,
+discovery, non-mutation,
+confirmation and rollback, including Git and filesystem behavior. No
+production, CI, or shared configuration changes were needed.
+
+Using the installed unified ProjectVerification 0.1.0, Pester 6.2.0 and
+PowerShell 7.7.1 on Windows, the retained GlobalSync integration file
+discovered 112 cases: 111 passed, no failures or not-run cases, and one
+symlink privilege skip. The wrapper took 897.854 seconds (Pester 895.070).
+The final reporting file passed all six cases in 4.060 seconds through the
+wrapper (Pester 1.53). Final static checks found no errors or warnings and
+16 existing informational findings in the integration file; whitespace
+checks passed. The five relocated cases accounted for 25.83 seconds of case
+time in the historical Windows CI log, on a different run and environment.
+
+This is a structural fixture reduction and candidate timing, not a measured
+same-host speedup: no matched baseline or full-suite run was performed.
+The comparable under-ten-minute full-suite target remains open.
 
 ### Publish shared configurations to repositories
 
