@@ -907,7 +907,7 @@ Describe 'Global configuration synchronization' {
             $script:one = Initialize-GlobalProject 'project one'
             $script:two = Initialize-GlobalProject 'project two'
             foreach ($project in $one, $two) {
-                Install-GlobalConfiguration $project Example
+                Install-GlobalConfiguration -Project $project -Configuration Example -FreshExample
                 Install-GlobalConfiguration $project LLVM
             }
             Write-Text (Join-Path $one $settingsDestination) 'collected settings'
@@ -1025,7 +1025,7 @@ Describe 'Global configuration synchronization' {
             }
         }
 
-        It 'blocks a valid project v5 receipt at the existing global receipt-conflict boundary' {
+        It 'blocks a valid project v5 receipt at the existing global receipt-conflict boundary' -Tag 'pv-id:globalsync.safety-v5-boundary' {
             $receiptPath = Get-ConfigurationReceiptPath $one LLVM
             $stable = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json -AsHashtable -DateKind String
             $stable.schemaVersion = 5
@@ -1113,7 +1113,7 @@ Describe 'Global configuration synchronization' {
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'attaches the rolled-back result to an execution failure with or without PassThru' {
+        It 'attaches the rolled-back result to an execution failure with or without PassThru' -Tag 'pv-id:globalsync.safety-rollback-result' {
             $before = Get-GlobalState
             $failingPath = Join-Path $one $policyDestination
             Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {
@@ -1151,7 +1151,7 @@ Describe 'Global configuration synchronization' {
             }
         }
 
-        It 'reports the exact backup path when rollback cannot restore a participant' {
+        It 'reports the exact backup path when rollback cannot restore a participant' -Tag 'pv-id:globalsync.safety-backup-path' {
             $commitPath = [IO.Path]::GetFullPath($packageRoot)
             $tamperPath = $settingsSource
             Mock -ModuleName ConfigurationSync Invoke-SyncCheckpoint {

@@ -937,6 +937,62 @@ serial target remains open (another 1142.44 s would need to be removed
 from this observation). Use this verified fresh baseline to guide selected
 iterations; do not repeat full suite until a meaningful next milestone.
 
+#### P0 GlobalSync safety setup checkpoint
+
+The latest full-suite reference remains CI 53166867897 at the tested
+`5f1fb84` tree: 751 passed in 1742.44 s (29m02s). GlobalSync and packaged
+Journal consecutive file-start intervals were 480.19 s and 425.97 s
+(52.0% together). This checkpoint did not run another full suite.
+
+The retained CI log placed 16 GlobalSync safety and transaction cases at
+139.18 s of case time, with two fresh Example and two LLVM setup installs
+per case. The three packaged Journal linked exclude/receipt-only cases
+with potentially separable setup totaled 42.27 s (12.47, 12.44 and
+17.36 s). Those are gross costs, not estimates of avoidable time. The
+15.43 s sibling-recovery case actually exercises fresh recovery, and
+its child processes are not redundant arrangement. The four GlobalSync
+fault cases also cover distinct failure points; their assertions and
+fault injection remain real. The GlobalSync setup hook is the smaller
+change with broader reach and already has a verified one-plan fixture.
+Journal child startup/setup remains a candidate for targeted attribution,
+not for removing crash or recovery calls.
+
+Only the Safety and transactions setup's freshly initialized Example
+install now opts into the existing single-plan durable fixture (32 installs
+by source count). LLVM still goes through the public installer; all
+transaction, preview, report and receipt assertions stay unchanged.
+Git setup, real v4 receipts, test isolation and public fallback remain.
+
+Matched Windows runs used the isolated ProjectVerification `6fa554f`
+package, PowerShell 7.7.1, Pester 6.2.0, one serial worker, the same
+exact selectors and fresh Trace2 paths and identical phase probes per
+run. Each selected and passed one case with wrapper and native exits
+zero. Other cases were filtered. The first candidate enclosing shell
+status was not retained; the second enclosing command exited 1 in a
+post-run guard after reporting passing wrapper/native results. Both
+machine results were retained and neither case was repeated.
+
+| Exact case | Before | After | Saved | Git starts |
+| --- | ---: | ---: | ---: | ---: |
+| `globalsync.preview-provenance-nonmutation` | 32.478 s | 27.964 s | 4.514 s (13.90%) | 154 to 138 |
+| `globalsync.completed-real-report` | 27.734 s | 26.694 s | 1.040 s (3.75%) | 126 to 110 |
+| **Total wrapper time** | **60.212 s** | **54.658 s** | **5.554 s (9.22%)** | **280 to 248** |
+
+Four timed Example phases fell from 23.522 s to 20.472 s (3.050 s,
+12.97%); all took the fresh path with no fallbacks. Four public LLVM
+phases were nearly flat, 23.844 s to 23.768 s. Setup consumed 47.365 s
+of the 60.212 s baseline (78.7%). Neither summed wrapper nor phase
+times estimate full-suite savings.
+
+Temporary probes were removed before final verification. The exact
+rollback-result, backup-path and v5 receipt-boundary controls passed in
+wrapper and native results. A separate rollback-result capture command
+failed after the passing test while reading JSON text; the test was not
+rerun. Static checking completed with no errors or warnings and 16
+informational findings matching prior exact-code evidence; whitespace
+checking passed. No product code or test bodies changed.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
