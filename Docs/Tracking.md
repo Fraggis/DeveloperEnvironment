@@ -1169,6 +1169,33 @@ not an implementation or audit pass.
   serial benchmarking, and separate concurrency reliability policy
   remain in force. Implementation is a separate checkpoint.
 
+#### Priority 0 — compatibility retirement assessment before further optimization
+
+Owner decision 2027-01-01: pause incremental fixture and production-path
+optimization until legacy retirement is evaluated. See the [compatibility
+retirement assessment](TestOptimizationAssessment.md#priority-0--legacy-compatibility-retirement-assessment-2027-01-01)
+at `908d492`. Existing CI case evidence identifies 39 nonoverlapping
+compatibility-related cases totaling 168.330 s gross (17 packaged Journal
+cases alone total 150.750 s). Explicit non-durable install/uninstall
+branches expose 522 physical source lines, with another 68 conditional
+receipt-write lines. These are candidate gross exposures, not measured
+savings, actual deletions or net LOC. No retirement is authorized yet.
+
+V4 is currently required for project/global sync, user v1 remains the
+active user execution format, and v5 durable uninstall cannot release
+user dependencies. V2 parsing does not imply execution parity. Do not
+drop active formats, fallback layouts or pending recovery support.
+First reconcile actual project/user/worktree adoption, holder/pending
+state, package versions, fallback consumers and supported contracts
+using read-only existing discovery; then quantify exact affected cases,
+distinct required controls, callers, replacement effort, net LOC and
+expected comparable serial savings. Recommend smallest safe retirement
+or explicitly defer if replacement cost outweighs savings. Preserve
+independent design review, reserved support/deployment decisions and
+all current acceptance gates. No additional full-suite run for discovery.
+The previously selected 44-case Sync fixture slice is deferred pending
+this assessment; existing baseline and later roadmap remain valid.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
