@@ -993,6 +993,75 @@ informational findings matching prior exact-code evidence; whitespace
 checking passed. No product code or test bodies changed.
 
 
+#### Packaged Journal shared setup checkpoint
+
+The retained CI 53166867897 baseline remains 751 passes in 1742.44 s.
+The packaged journal file's 425.97 s consecutive file-start interval
+makes it the second largest remaining bottleneck. Prior partial Git
+Trace2 showed 2389 rev-parse calls (140.436 cumulative Git seconds),
+including 1558 one PowerShell level deeper (90.660 s). Those data
+combine setup with work under test, not a removable cost.
+
+The six managed-section damage cases accounted for 25.28 s in the
+retained CI case log. They already use the staged one-plan setup and
+their child exits test meaningful rejection and ownership retention.
+The linked exclude and receipt-only group accounted for 42.27 s
+across three cases and includes four separate successful setup-child
+installs. Its interruption, preview and recovery children prove real
+fresh-process behavior and are not redundant. The initial comparison
+therefore separated fixture installation from rejection and recovery,
+rather than treating case totals as potential savings.
+
+One tracked-damage sample passed: 17.800 s wrapper, 8.585 s for
+the already optimized setup, 2.450 s for the real rejection child,
+and 44 Git starts. This did not justify replacing the negative
+public child or changing the six-case set. The two linked samples
+spent 26.489 s in three successful initial installs out of 70.100 s
+combined wrapper time. The retained CI source inventory is four
+such installs across the full three-case linked group.
+
+The linked setup now calls the same public packaged installer in the
+existing staged fixture runspace, with the original force and no-prompt
+parameters. It verifies successful invocation and fails on error
+records instead of inventing a process exit code. Per-case Git roots,
+profile state and receipt checks remain real, environment and streams
+are cleaned up, and no new case state is retained. The fault injection,
+pending-recovery preview, recovery, confirmation and error processes
+stay fresh and unchanged. Managed rejection remains unchanged.
+
+Matched Windows runs used the isolated ProjectVerification `6fa554f`,
+PowerShell 7.7.1, Pester 6.2.0, one serial worker, the same exact
+selectors and identical temporary phase probes and Trace2 settings.
+Both sides passed one selected case per run with zero wrapper/native
+exits. The receipt-only baseline outer shell status was not retained;
+its unified and native results were retained and it was not rerun.
+
+| Exact case | Baseline wrapper | Candidate wrapper | Baseline setup | Candidate setup |
+| --- | ---: | ---: | ---: | ---: |
+| `journal.linked-claims-duringreceiptreplacement` | 29.530 s | 30.055 s | 9.039 s | 8.536 s |
+| `journal.linked-receipt-only` | 40.570 s | 35.633 s | 17.450 s | 13.633 s |
+| **Total** | **70.100 s** | **65.688 s** | **26.489 s** | **22.170 s** |
+
+The wrapper sample saved 4.412 s (6.29%) and the three setup phases
+saved 4.319 s (16.30%). The first case was 0.525 s slower overall
+despite shorter setup. Native selected-case time fell from 60.395 s
+to 56.203 s. Git starts were identical (89 and 135 per case), so this
+does not claim fewer Git commands or plans. No suite-wide inference.
+
+All timing instrumentation was removed. Focused final controls for
+AfterReceiptReplace and sibling recovery passed as real child-process
+scenarios, including receipt identity and exclude protection. Static
+checking passed without findings and Git whitespace checking passed.
+No production code, test cases or real failure assertions were removed
+and no whole-suite run was made.
+
+For the next Journal pass, separate fresh install arrangement from the
+uninstall and migration operations in the remaining high-cost cases
+before changing setup. The managed rejection children and fresh
+rollback/recovery paths are not identified as avoidable. None of their
+raw case totals constitutes a savings estimate.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for

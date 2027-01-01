@@ -22,15 +22,32 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         $script:fixturePowerShell.Streams.ClearStreams()
 
         function Initialize-ProjectJournalInstallation {
-            param([string]$Project, [string]$Name = 'Example', [switch]$Force)
+            param([string]$Project, [string]$Name = 'Example', [switch]$Force, [switch]$UsePublicInstaller)
 
             # Arrange a fresh installation before any interruption is injected.
-            # Public replanning and recovery still run in the separate child scenarios.
+            # Interruption and recovery scenarios still run in separate child processes.
             $previousProfile = $env:USERPROFILE
             $previousLocalAppData = $env:LOCALAPPDATA
             try {
                 $env:USERPROFILE = Join-Path $fixture.CaseDirectory 'profile'
                 $env:LOCALAPPDATA = Join-Path $fixture.CaseDirectory 'local'
+                if ($UsePublicInstaller) {
+                    # This is successful fixture arrangement only, not a child exit-code surrogate.
+                    $null = $script:fixturePowerShell.AddCommand('DeveloperEnvironment\Install-DEConfiguration').AddParameters(@{
+                        ProjectPath = $Project
+                        ConfigurationRoot = $packages
+                        Configuration = $Name
+                        Force = [bool]$Force
+                        WhatIf = $false
+                        Confirm = $false
+                        ErrorAction = 'Stop'
+                    }).Invoke()
+                    if ($script:fixturePowerShell.Streams.Error.Count) { throw $script:fixturePowerShell.Streams.Error[0] }
+                    if ($script:fixturePowerShell.InvocationStateInfo.State -ne [Management.Automation.PSInvocationState]::Completed) {
+                        throw 'Packaged public fixture install did not complete.'
+                    }
+                    return
+                }
                 $pipeline = $script:fixturePowerShell.AddScript({
                     param($Project, $Packages, $Name, [bool]$Force)
 
@@ -570,35 +587,33 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         [IO.File]::ReadAllText($path) | Should -BeExactly $receiptBytes
     }
 
-    It 'protects unchanged exclude claims and restores the original file and receipt after <Phase>' -ForEach @(
-        @{ Phase = 'DuringReceiptReplacement' }
-        @{ Phase = 'AfterReceiptReplace' }
-    ) {
-        $linked = Join-Path $fixture.CaseDirectory 'linked'
-        & git -C $root worktree add --quiet --orphan -b sibling $linked
-        if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
-        $installed = Invoke-ProjectJournalChild -Project $root -Force
-        $installed.Code | Should -Be 0 -Because $installed.Text
-        $path = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example
-        $receiptIdentity = Get-ReceiptObjectIdentity -Path $path
-        $fileIdentity = Get-ReceiptObjectIdentity -Path $replace
-        $receiptBytes = [IO.File]::ReadAllText($path)
-        $excludeBytes = [IO.File]::ReadAllText($exclude)
-        (Read-ConfigurationReceipt -Path $path).ExcludePatterns.Count | Should -BeGreaterThan 0
+    foreach ($linkedPhase in 'DuringReceiptReplacement', 'AfterReceiptReplace') {
+        It 'protects unchanged exclude claims and restores the original file and receipt after <Phase>' -Tag "pv-id:journal.linked-claims-$($linkedPhase.ToLowerInvariant())" -ForEach @{ Phase = $linkedPhase } {
+            $linked = Join-Path $fixture.CaseDirectory 'linked'
+            & git -C $root worktree add --quiet --orphan -b sibling $linked
+            if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
+            Initialize-ProjectJournalInstallation -Project $root -Force -UsePublicInstaller
+            $path = Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration Example
+            $receiptIdentity = Get-ReceiptObjectIdentity -Path $path
+            $fileIdentity = Get-ReceiptObjectIdentity -Path $replace
+            $receiptBytes = [IO.File]::ReadAllText($path)
+            $excludeBytes = [IO.File]::ReadAllText($exclude)
+            (Read-ConfigurationReceipt -Path $path).ExcludePatterns.Count | Should -BeGreaterThan 0
 
-        [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'updated')
-        Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $Phase) -Phase $Phase
-        if ($Phase -eq 'DuringReceiptReplacement') { $path | Should -Not -Exist }
-        (Invoke-ProjectJournalChild -Project $linked -Preview).Text | Should -Match 'Pending recovery'
-        [IO.File]::ReadAllText($exclude) | Should -BeExactly $excludeBytes
-        [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'new')
-        $retry = Invoke-ProjectJournalChild -Project $root
-        $retry.Code | Should -Be 0 -Because $retry.Text
-        $retry.Text | Should -Match 'Pending installation recovery: RolledBack'
-        [IO.File]::ReadAllText($path) | Should -BeExactly $receiptBytes
-        (Get-ReceiptObjectIdentity -Path $path) | Should -BeExactly $receiptIdentity
-        (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $fileIdentity
-        Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path $path) -ProjectRoot $root
+            [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'updated')
+            Assert-InterruptedProject -Result (Invoke-ProjectJournalChild -Project $root -Phase $Phase) -Phase $Phase
+            if ($Phase -eq 'DuringReceiptReplacement') { $path | Should -Not -Exist }
+            (Invoke-ProjectJournalChild -Project $linked -Preview).Text | Should -Match 'Pending recovery'
+            [IO.File]::ReadAllText($exclude) | Should -BeExactly $excludeBytes
+            [IO.File]::WriteAllText((Join-Path $package 'payload.txt'), 'new')
+            $retry = Invoke-ProjectJournalChild -Project $root
+            $retry.Code | Should -Be 0 -Because $retry.Text
+            $retry.Text | Should -Match 'Pending installation recovery: RolledBack'
+            [IO.File]::ReadAllText($path) | Should -BeExactly $receiptBytes
+            (Get-ReceiptObjectIdentity -Path $path) | Should -BeExactly $receiptIdentity
+            (Get-ReceiptObjectIdentity -Path $replace) | Should -BeExactly $fileIdentity
+            Assert-ConfigurationReceiptState -Receipt (Read-ConfigurationReceipt -Path $path) -ProjectRoot $root
+        }
     }
 
     It 'finishes committed payload and receipt backup cleanup interrupted before deletion' -Tag 'pv-id:journal.committed-backup-cleanup' {
@@ -761,13 +776,12 @@ Describe 'Packaged project installation recovery' -Tag 'Windows' -Skip:(-not $Is
         @(Get-ProjectJournalEvidence -Path $root).Count | Should -Be 0
     }
 
-    It 'publishes shared pending evidence for a receipt-only claim release' {
+    It 'publishes shared pending evidence for a receipt-only claim release' -Tag 'pv-id:journal.linked-receipt-only' {
         $linked = Join-Path $fixture.CaseDirectory 'linked'
         & git -C $root worktree add --quiet --orphan -b owner $linked
         if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
         foreach ($project in @($root,$linked)) {
-            $installed = Invoke-ProjectJournalChild -Project $project -Force
-            $installed.Code | Should -Be 0 -Because $installed.Text
+            Initialize-ProjectJournalInstallation -Project $project -Force -UsePublicInstaller
         }
         $sharedExclude = [IO.File]::ReadAllText($exclude)
         foreach ($entry in $configData.files) { $entry.excludeFromGit = $false }
