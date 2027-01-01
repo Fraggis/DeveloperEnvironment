@@ -46,6 +46,46 @@ Remaining coarse inventory (retain pending deeper evidence; not individual asser
 | ExampleConfigurations |6 / 36.89|Shipped composition/sync/v2/shared Codex dependency (L55–end). |
 | PublishRelease |35 / 42.04|Version/index/worktree/atomic remote/races/restoration/WhatIf (L77–end). |
 
+## Priority 0 — legacy compatibility retirement assessment (2027-01-01)
+
+Owner decision: assess legacy compatibility **before further fixture or shared-path implementation**. This supersedes the earlier next-slice ordering below; the rest of the ranked roadmap remains available but paused until retirement candidates are evaluated and dependencies sequenced. No compatibility guarantee, test, or implementation is retired by this document.
+
+**Evidence and method.** Exact source `6491622dc01ec5f0fe3cdfe13d9f811045beedfd` (documentation-only over assessed source 4263d2a). Reused [latest CI job](https://github.com/Fraggis/DeveloperEnvironment/actions/runs/53166867897/job/164639790021) at 5f1fb846; parsed all 751 positive case lines and summed the printed rounded individual case durations for explicit named, nonoverlapping compatibility cohorts. These are gross measured case durations on that CI run, not removable wall time, and current head includes later fixture improvements. No new tests executed. Review source assertions and supported use cases before deciding removal versus porting or retaining coverage.
+
+| Compatibility cohort (case title / source mapping) | Cases | Gross seconds |
+|---|---:|---:|
+| Journal: v4/v5 receipt address migration fault decisions | 8 | 75.170 |
+| Journal: mixed payload/receipt uninstall interruption | 4 | 41.550 |
+| Journal: mixed v4/v5 catalog selection | 3 | 22.950 |
+| Journal: v4 dependency destination/exclude preservation | 1 | 8.600 |
+| Journal: whole-transaction legacy fallback | 1 | 2.480 |
+| Execution: explicit legacy-path fault/rollback/manual cleanup | 6 | 5.615 |
+| Publication: interrupted published refresh using manifest v1 | 1 | 9.600 |
+| StableReceipt: explicit legacy lookup/alias/mixed catalog/v4 relocation | 10 | 2.309 |
+| Manifest: explicit legacy files mapping and mixed-selector checks | 5 | 0.056 |
+| **Initial candidate exposure (not a deletion list)** | **39** | **168.330** |
+
+The 17 Journal cases account for 150.750 s (2m31s); all 39 screened cases account for 168.330 s (2m48s, 9.66% of the historical full suite). Deleting all 39 without replacements is a hypothetical gross ceiling for this identified cohort, not a valid proposal or forecast. Other unnamed legacy arrangement/production overhead is unmeasured. Unsupported v2/v3 project receipt rejection (2 cases, 19.020 s) is **not** a deletion candidate merely because those versions are already unsupported: safe rejection is an independent integrity contract. Retain at least distinct safety obligations, including rollback phases, linked identity, shared claims, publication and unsupported input handling; replace old-format-specific controls only where equivalent current-format controls exist. No observed defect-detection or live adoption inventory supports any unconditional retirement yet.
+
+**Production source exposure.** Counted exact physical source lines (including whitespace/comments) in explicit old non-durable execution branches; not a net code reduction or a complete dependency graph.
+
+| Source region at assessed revision | Physical lines | Disposition |
+|---|---:|---|
+| [ConfigurationExecution.psm1 L830–1182](../Modules/ConfigurationExecution.psm1#L830-L1182) — Invoke-ConfigurationTransaction |353| Candidate old project installation transaction; must preserve supported fallback layouts/user dependencies and error semantics or explicitly change support. |
+| [Uninstall-DEConfiguration.ps1 L416–584](../Public/Uninstall-DEConfiguration.ps1#L416-L584) — non-durable uninstall body |169| Candidate once durable uninstall covers equivalent dependency release, shared exclusions, cleanup, prompts and recovery. |
+| [ConfigurationExecution.psm1 L487–554](../Modules/ConfigurationExecution.psm1#L487-L554) — Invoke-TransactionReceiptWrite |68| Additional candidate only after all callers and module/export dependencies prove obsolete. |
+| **Gross source exposure** | **590** | **522 core physical lines (512 nonblank non-comment); another 68 conditional (66 nonblank non-comment).** |
+
+Do not count shared undo helpers, generic Git/identity work, receipt serializers or user-scope paths as removable without call-graph evidence. Net production LOC after replacement, added functionality or retained migrator is unknown; underlying savings may extend beyond these regions but can also be offset by necessary work. Actual removal is zero lines and zero tests.
+
+**Critical dependency findings.**
+- README requires Windows and PowerShell 7.7.1 or later; no older runtime matrix is established by the retained CI. Verify actual CI/support contracts, don't create an optimization for unsupported versions already absent.
+- Manifest v1 remains a supported input (default schema); v2 stable IDs are not universally executable. [Manifest parser](../Modules/ConfigurationManifest.psm1#L345), [Install command](../Public/Install-DEConfiguration.ps1#L117). V4 is not merely historical: project sync requires v4 today and writes v4; global sync explicitly rejects v5. [Sync plan](../Modules/ConfigurationSync.psm1#L416), [sync receipt writer](../Modules/ConfigurationSync.psm1#L891), [receipt catalog](../Modules/ConfigurationReceipt.psm1#L625). V2/v5 migration cannot proceed for all consumers until sync/global sync preserve real baseline/ownership semantics on v5.
+- User-scope v1 is the active execution format; user v2 is discovery/read-only at relevant boundaries. [User receipt parser/catalog](../Modules/ConfigurationUserScope.psm1#L99), [v2 claim guard](../Modules/ConfigurationUserScope.psm1#L250), [v1 write](../Modules/ConfigurationUserScope.psm1#L737). Durable project uninstall currently rejects user dependency release; legacy project holders actively depend on v4. Do not equate v2 parsing support with install/sync/uninstall parity.
+- Non-durable fallback is intentional for some currently supported layouts; pending journal/legacy transactions and actual historical receipts require safe recovery, not deletion. Verify [transaction documentation](TransactionJournal.md), provenance, supported layouts, mixed ownership, links, all applicable managed scopes and rollback without destructive exploration. No live installation inventory or local managed preflight available in this read-only connector assessment.
+
+**Next evidence-producing step (before implementation).** Existing Coordinator, cheapest suitable executor under a bounded resource envelope: use read-only DeveloperEnvironment discovery/receipts and existing installation records across managed project/user/worktree scopes; classify manifest/receipt versions, live holders, pending journals, locally modified or inaccessible scopes, supported runtime/consumer contracts and fallback capability. Sanitize aggregate state, never expose machine/private receipt details or migrate automatically. Map the exact 39 cases and fallback branches to current obligations, independent modern equivalents and call sites (including user dependency release). Rank the smallest retirement slice with current-version parity cost, migration/rollback cost, gross test seconds, retained/replacement cases, net LOC estimate range and realistic uncertainty. Prefer eliminating a genuinely unused compatibility path to optimizing it; defer broad v5/user-v2 work if its cost exceeds near-term gain. Ask owner only for an actual support-contract change or reserved rollout/promotion decision. No full-suite run for discovery. After independent design review and authorized migration/retirement, compare exact serial affected selection and meaningful milestone full suite, report before/after counts, time, removed/added/net production LOC, retained controls, and adoption/rollback evidence. Keep historical immutable rollback pins; no live deployment/removals now.
+
 ## Ranked serial roadmap
 
 Priority reflects reach, evidence, coverage risk and cost of obtaining the next decision; not additive savings. Promote only measured gains. Existing retained telemetry lives in the project; raw traces remain local.
@@ -56,7 +96,7 @@ Priority reflects reach, evidence, coverage risk and cost of obtaining the next 
 4. **Packaged Journal remaining successful arrangement.** Incomplete historical trace: 2389 rev-parse /140.436 cumulative Git seconds including work and assertions. Linked setup (4.319 s) and selected wrapper (4.412 s) improvements already in source; rejected managed setup 8.585 s and rejection child 2.450 s are not known waste. Remaining gain unknown. Profile one migration and mixed uninstall only if common setup eligibility demonstrated. Preserve fresh child exits, decision/fault/recovery/prompt/linked semantics. [Journal fixture](../Tests/ProjectTransactionJournal.Tests.ps1#L24). High coverage risk; do not mock recovery.
 5. **Pure output/byte assertions only when expensive arrangement dominates.** Existing six standalone reporting cases and eight moved planner cases are already cheap. Identify Execution/Sync/Uninstall pure output with existing helpers, keeping representative public output/prompt and action controls. Retained earlier eight install phases 49.170 s and four snapshot phases 3.760 s are gross, not savings. Preserve real evidence and case-owned roots. [Helpers](../Tests/TestHelpers/InstallerTestHelpers.ps1#L49). Low engineering cost when proven pure; no blanket consolidation.
 
-## Next bounded slice and acceptance
+## Deferred next bounded fixture slice and acceptance (after priority 0)
 
 Start with ConfigurationSync ordinary regular-copy BeforeEach (44 setup calls). First select one successful transfer and one conflict or injected rollback, and attribute setup/install, actual operation and cleanup on identical host/toolchain/serial selection/fresh equivalent roots. Capture exact selected IDs, positive discovery/counts, exits, Git starts, elapsed/phase times and fallback counts. If justified and independently reviewed, reuse the existing guarded one-plan durable fixture in the hook only. Preserve real Git/filesystem, v4 receipt root provenance and identity, exact bytes/excludes, zero pending state; fail guarded unexpected existing receipt/user-dependency/publication/shared claims. No public fallback within the supported boundary; retain independent public-install-to-sync control and manual link/worktree/case-specific installs. If setup is not dominant or the guard fails, stop and rerank against the measured path; do not expand blindly.
 
