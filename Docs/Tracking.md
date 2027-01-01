@@ -726,6 +726,57 @@ warnings and the same 16 informational findings as the tag-only baseline
 full suite run, production code change, or shared verifier change.
 
 
+#### GlobalSync blocked-report fixture checkpoint
+
+The retained complete GlobalSync run ranks the remaining opportunities
+as follows. Historical case totals bound what could be saved; they do
+not measure avoidable time by themselves.
+
+| Priority | Related coverage | Historical case time | Engineering cost and avoidable work |
+| --- | --- | ---: | --- |
+| 1 | Blocked report and preview error routing (2) | 28.89 s | Low: replace eight repeated fixture installs and the repeated conflict plans; preserve the real conflict/provenance and state assertions in their dedicated test. |
+| 2 | Mixed current-preview and local-change reporting (3) | 24.39 s | Medium: split formatting from independent planner outcomes before replacing fixtures. |
+| 3 | Project/global confirmation matrix (10) | 51.21 s | Medium to high: real host prompts and write/decline effects are coverage, not demonstrated waste. Profile startup and setup separately. |
+| 4 | Transaction fault, error payload and recovery-path cases (6) | 86.38 s | High: phase-specific fault injection and real restoration are required; only common setup is a candidate. |
+
+The packaged Journal and ConfigurationExecution remain large files in
+historical suite timings (715.51 s and 299.63 s respectively), but those
+file totals do not establish another avoidable fixture group. Their
+optimized planning paths and distinct recovery and rollback checks are
+not reworked on that evidence alone.
+
+No test was removed. The two blocked cases share a planner-result fixture
+and still invoke the public command to verify one report, blocked status,
+provenance and no completed-work message, and the terminating error and
+attached result under WhatIf with and without PassThru. The real planner,
+non-mutation and transaction checks stay in the integration context.
+
+The matched Windows run used isolated ProjectVerification `6fa554f`,
+PowerShell 7.7.1, Pester 6.2.0, one serial worker, identical case IDs and
+a fresh Git Trace2 destination per run. Both sides of each pair passed
+one selected case with no failures or skips and zero wrapper/native
+exits. The other 111 cases were filtered, not failures.
+
+| Exact case | Before | After | Saved | Git starts observed |
+| --- | ---: | ---: | ---: | ---: |
+| `globalsync.blocked-report-once` | 27.593 s | 4.052 s | 23.541 s (85.32%) | 138 to none observed |
+| `globalsync.blocked-preview-error` | 27.818 s | 4.185 s | 23.633 s (84.96%) | 148 to none observed |
+| **Total wrapper time** | **55.411 s** | **8.237 s** | **47.174 s (85.13%)** | **286 to none observed** |
+
+Native selected-case time (user plus framework) fell from 47.952 s to
+0.962 s. No candidate Trace2 files appeared with tracing configured; this is an
+observation, not proof of the absence of every possible launch. The
+comparison is limited to these two selected cases, not the full suite.
+
+Real controls for blocked provenance and non-mutation, completed reporting,
+and rollback passed, as did six adjacent reporting tests. The blocked
+provenance receipt retained wrapper and native exits (both zero), but not
+the outer process exit; it was not rerun. Static verification completed
+with no errors or warnings and the same 16 informational findings as
+baseline (findings exit 1). The Git whitespace check passed. No full-suite,
+production code or shared verifier change.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for

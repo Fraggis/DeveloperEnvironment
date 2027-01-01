@@ -914,7 +914,7 @@ Describe 'Global configuration synchronization' {
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'prints the plan once and summarizes completed work without repeating provenance' {
+        It 'prints the plan once and summarizes completed work without repeating provenance' -Tag 'pv-id:globalsync.completed-real-report' {
             $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction All -Confirm:$false 6>&1 | Out-String
 
@@ -928,33 +928,6 @@ Describe 'Global configuration synchronization' {
             $report | Should -Not -Match 'proposed|not executed|Receipt files'
             Read-Text $settingsSource | Should -BeExactly 'collected settings'
             Read-Text (Join-Path $two $settingsDestination) | Should -BeExactly 'collected settings'
-        }
-
-        It 'prints one blocked report with provenance and no completion summary' {
-            Write-Text (Join-Path $one $policyDestination) 'policy A'
-            Write-Text (Join-Path $two $policyDestination) 'policy B'
-            $before = Get-GlobalState
-            $messages = [Collections.Generic.List[object]]::new()
-            $captured = $null
-            try {
-                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
-                    -Direction All -Confirm:$false 6>&1 | ForEach-Object { $messages.Add($_) }
-            }
-            catch { $captured = $_ }
-            $report = $messages | Out-String
-
-            $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
-            ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
-            $report | Should -Match 'Status:[ ]+Blocked'
-            $report | Should -Match 'Source updates \(not executed\):'
-            $report | Should -Match 'Example[\\/]settings\.json'
-            $report | Should -Match 'Source updates:\s+0'
-            $report | Should -Match 'Conflicts:'
-            $report | Should -Match 'Summary:'
-            $report | Should -Match '(?m)^Destination updates: not evaluated because source collection is blocked by conflicts\.\r?$'
-            $captured.Exception.Message | Should -Match 'blocked by .* conflict'
-            $report | Should -Not -Match 'completed successfully'
-            Get-GlobalState | Should -BeExactly $before
         }
 
         It 'rolls back every participant when <Name> fails' -ForEach @(
@@ -1084,7 +1057,7 @@ Describe 'Global configuration synchronization' {
             (Get-Item -LiteralPath (Join-Path $one 'linked.txt')).LinkType | Should -BeExactly 'SymbolicLink'
         }
 
-        It 'keeps a valid change as NotExecuted with its provenance when another file conflicts' {
+        It 'keeps a valid change as NotExecuted with its provenance when another file conflicts' -Tag 'pv-id:globalsync.blocked-real-provenance' {
             Write-Text (Join-Path $one $policyDestination) 'policy A'
             Write-Text (Join-Path $two $policyDestination) 'policy B'
             $before = Get-GlobalState
@@ -1107,25 +1080,6 @@ Describe 'Global configuration synchronization' {
             $blocked.Summary.Planned.SourceUpdates | Should -Be 1
             foreach ($count in $blocked.Summary.Executed.PSObject.Properties.Value) { $count | Should -Be 0 }
             $blocked.Executed | Should -BeFalse
-            Get-GlobalState | Should -BeExactly $before
-        }
-
-        It 'fails a blocked plan under WhatIf with the result attached, with or without PassThru' {
-            Write-Text (Join-Path $one $policyDestination) 'policy A'
-            Write-Text (Join-Path $two $policyDestination) 'policy B'
-            $before = Get-GlobalState
-
-            $blocked = Get-BlockedGlobalSync -Direction All -Preview
-            $blocked.Status | Should -BeExactly 'Blocked'
-            @($blocked.Conflicts.Kind) | Should -Contain 'DivergentDestinationChanges'
-            $captured = $null
-            try {
-                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot -WhatIf 6>$null
-            }
-            catch { $captured = $_ }
-            $captured | Should -Not -BeNullOrEmpty
-            $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
-            $captured.TargetObject.Conflicts.Count | Should -Be $blocked.Conflicts.Count
             Get-GlobalState | Should -BeExactly $before
         }
 
@@ -1417,6 +1371,91 @@ Describe 'Global configuration synchronization' {
                         Executed = @{ SourceUpdates = 0; DestinationUpdates = 0; BaselineUpdates = 0; ReceiptUpdates = 0 }
                     }
                 }
+            }
+
+            function Get-BlockedGlobalReportingPlanFixture {
+                param([string]$Direction)
+
+                $one = Join-Path $script:projectsRoot 'project one'
+                $two = Join-Path $script:projectsRoot 'project two'
+                $projects = @(foreach ($project in $one, $two) {
+                    @{
+                        ProjectRoot = $project
+                        Configurations = @(
+                            @{ Configuration = 'Example'; SchemaVersion = 4 }
+                            @{ Configuration = 'LLVM'; SchemaVersion = 4 }
+                        )
+                    }
+                })
+                $result = Get-GlobalReportingResultFixture -Direction $Direction -Projects $projects -Status Blocked
+                $result.DistributionEvaluated = $false
+                $result.Collection = @(@{
+                    ProviderPackage = 'Example'; SourcePath = $script:settingsSource
+                    Outcome = 'NotExecuted'; SourceUpdateProposed = $true
+                    Destinations = @(); IdenticalContributions = $false
+                })
+                $result.Conflicts = @(@{
+                    Kind = 'DivergentDestinationChanges'; Message = 'Destinations changed differently.'
+                    Sources = @(@{
+                        ProviderPackage = 'OpenSource'; SourceRelativePath = 'policy.md'; SourcePath = $script:policySource
+                    })
+                    Destinations = @(foreach ($project in $one, $two) {
+                        @{
+                            ProjectRoot = $project; Destination = $script:policyDestination
+                            DestinationPath = Join-Path $project $script:policyDestination
+                            Configurations = @('LLVM')
+                        }
+                    })
+                })
+                $result.Summary.Conflicts = 1
+                $result.Summary.Planned.SourceUpdates = 1
+                return @{ Result = $result; SourceWrites = @($result.Collection); DestinationWrites = @(); ReceiptUpdates = @() }
+            }
+        }
+
+        It 'prints one blocked report with provenance and no completion summary' -Tag 'pv-id:globalsync.blocked-report-once' {
+            $blockedPlan = Get-BlockedGlobalReportingPlanFixture -Direction All
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $blockedPlan }
+            $messages = [Collections.Generic.List[object]]::new()
+            $captured = $null
+            try {
+                & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
+                    -Direction All -Confirm:$false 6>&1 | ForEach-Object { $messages.Add($_) }
+            }
+            catch { $captured = $_ }
+            $report = $messages | Out-String
+
+            $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
+            ([regex]::Matches($report, 'Global configuration synchronization:')).Count | Should -Be 1
+            $report | Should -Match 'Status:[ ]+Blocked'
+            $report | Should -Match 'Source updates \(not executed\):'
+            $report | Should -Match 'Example[\\/]settings\.json'
+            $report | Should -Match 'Source updates:\s+0'
+            $report | Should -Match 'Conflicts:'
+            $report | Should -Match 'Summary:'
+            $report | Should -Match '(?m)^Destination updates: not evaluated because source collection is blocked by conflicts\.\r?$'
+            $captured.Exception.Message | Should -Match 'blocked by .* conflict'
+            $report | Should -Not -Match 'completed successfully'
+        }
+
+        It 'fails a blocked plan under WhatIf with the result attached, with or without PassThru' -Tag 'pv-id:globalsync.blocked-preview-error' {
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $blockedPlan }
+            foreach ($passThru in $true, $false) {
+                $direction = if ($passThru) { 'All' } else { 'ToSource' }
+                $blockedPlan = Get-BlockedGlobalReportingPlanFixture -Direction $direction
+
+                $captured = $null
+                try {
+                    & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot -Direction $direction -WhatIf -PassThru:$passThru 6>$null
+                }
+                catch { $captured = $_ }
+                $captured | Should -Not -BeNullOrEmpty
+                $captured.FullyQualifiedErrorId | Should -Match 'GlobalSynchronizationBlocked'
+                $captured.TargetObject.Status | Should -BeExactly 'Blocked'
+                $captured.TargetObject.Direction | Should -BeExactly $direction
+                $captured.TargetObject.Conflicts.Kind | Should -BeExactly 'DivergentDestinationChanges'
+                $captured.TargetObject.Collection[0].Outcome | Should -BeExactly 'NotExecuted'
+                $captured.TargetObject.Executed | Should -BeFalse
             }
         }
 
