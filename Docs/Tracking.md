@@ -1196,6 +1196,22 @@ all current acceptance gates. No additional full-suite run for discovery.
 The previously selected 44-case Sync fixture slice is deferred pending
 this assessment; existing baseline and later roadmap remain valid.
 
+**2027-01-02 PM decision — defer broad retirement as a near-term performance milestone.** See the [decision checkpoint](TestOptimizationAssessment.md#decision-checkpoint--2027-01-02-defer-broad-legacy-retirement-as-a-performance-milestone)
+at `f07ced7`. Active v1/v4 and user v1 execution contracts, required v5
+sync parity and durable dependency release make this a product migration,
+not a simple test deletion. Historical usage evidence exists; complete
+current local receipt inventory, pending/fallback state and actual
+migration cost remain unobserved, and no safe removal is justified.
+The identified gross 168.330 s / 590 physical lines are not net savings;
+even the hypothetical all-case removal leaves 26m14s. Broad retirement
+is deferred, not approved for implementation. Keep the remaining
+inventory gap as a prerequisite to any later retirement proposal.
+Resume the ranked independent 44-case Sync fixture assessment under
+the existing bounded process; no full suite for discovery, no migration,
+new infrastructure or scope expansion. The local Coordinator has not
+published a terminal handoff; PM planning disposition is not an audit
+or local inventory completion claim.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
