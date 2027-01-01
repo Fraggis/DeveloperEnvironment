@@ -1062,6 +1062,81 @@ rollback/recovery paths are not identified as avoidable. None of their
 raw case totals constitutes a savings estimate.
 
 
+#### Next planning checkpoint — architectural and test-value assessment
+
+The owner approved pausing incremental optimization for one bounded,
+read-only architectural assessment. The latest full-suite observation is
+[CI 53166867897](https://github.com/Fraggis/DeveloperEnvironment/actions/runs/53166867897)
+at tested feature revision `5f1fb846`: 751 passed, 1742.44 s (29m02s).
+The under-10-minute serial target remains open. GlobalSync (480.19 s)
+and packaged project journal (425.97 s) account for about 52% of that
+observation, but the analysis must also identify shared costs across
+other suites. Recent incremental paired Journal work saved 4.412 s
+over two selected cases; reconcile the change in strategy with the
+latest source at `c7ab015` and the retained evidence.
+
+**Scope and envelope:** one fresh Coordinator checkpoint, 30 min
+planned and 45 min hard ceiling from actual start, including handoff
+and documentation. Prefer one delegated Architect at high reasoning
+(GPT-6.2 Sol High where supported), while the Coordinator uses ordinary
+effort and deterministic/low-cost retrieval. Verify actual role,
+model, effort and clean-context delegation; if the named Architect
+mapping is not available, use an explicitly disclosed primary
+Coordinator/Architect on Sol High rather than mislabeling a role or
+subagent. No Astra escalation, repeated premium calls or further
+budget without separate authorization. Actual role/model evidence
+and unknown cost attribution must be recorded. No product/test
+implementation, new infrastructure, native tests, CI runs, shared
+configuration changes or main promotion in this checkpoint.
+
+**Required assessment:**
+
+- Reuse existing CI case/file durations, local Trace2 and per-phase
+  records, verification receipts, source and historical outcomes.
+  Distinguish gross case time from demonstrable avoidable setup or
+  production cost, and matched observations from bounded estimates.
+  Identify missing attribution without inventing results.
+- Inventory coherent test groups across the 751-case baseline; start
+  with the expensive groups and common call paths. Map groups to
+  requirements, distinct failure modes, assertions and existing
+  overlapping controls. Classify retain as-is, simplify fixture,
+  move to a cheaper unit boundary, consolidate, or candidate
+  retirement (proposal only). Explicitly identify unassessed cases,
+  confidence and missing historical defect-detection evidence. A
+  never-failing test is not automatically low value; separate actual
+  product defects from test reliability and runner failures.
+- Challenge architectural bottlenecks in production and fixtures:
+  repeated Git/planning/receipt/discovery work, process/module startup,
+  snapshots and file operations. Preserve actual transaction,
+  crash/recovery, rollback, root/worktree, confirmation and error
+  semantics; check isolation and concurrency constraints.
+- Rank proposals by attributable current cost, affected case count,
+  likely aggregate serial saving (range/unknown and assumptions),
+  coverage/risk, implementation and verification cost, dependencies
+  and next smallest evidence-producing action. Compare feasible
+  structural alternatives, not only individual fixture edits.
+  Explain whether serial under-10m is credible with known evidence
+  and identify gaps; keep concurrency a separate iteration lever.
+- Recommend test group/selection policy for routine, affected and
+  full acceptance runs without weakening current acceptance gates.
+  Identify continuous concurrency-safety work and preserve project
+  ownership of telemetry. No removals or rollout authorized.
+
+**Required durable handover:** Coordinator records a ranked roadmap
+in this tracking document or a directly linked project-owned
+assessment under the existing documentation structure. Include
+exact assessed revision, input evidence/links, method, test group
+inventory (counts, case IDs or source ranges, requirement/invariant,
+action, coverage gaps), cost attribution and observations/estimates,
+proposed acceptance controls, explicit unassessed scope and limitations,
+and a concrete first implementation slice. Keep raw/private traces
+local; public docs contain shareable evidence only. Distinguish
+architectural proposals from authorized changes. The Architect reads
+and proposes; Coordinator owns tracking, publication and AgentAudit
+handover. No extra full-suite run solely to produce evidence, no
+implementation until PM consumes the assessment and consequential
+design receives required independent review.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
