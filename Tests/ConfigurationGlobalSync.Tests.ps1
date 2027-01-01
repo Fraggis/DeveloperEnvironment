@@ -465,19 +465,24 @@ Describe 'Global configuration synchronization' {
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'discovers every project and configuration, including projects in nested directories' {
+        It 'discovers every project and configuration across independent roots and nested directories' -Tag 'pv-id:globalsync.discovery-disjoint-roots' {
             $one = Initialize-GlobalProject 'project one'
             $two = Initialize-GlobalProject 'group\project two'
-            $three = Initialize-GlobalProject 'group\project three'
+            $otherRoot = Join-Path $caseDirectory 'other projects'
+            $three = Join-Path $otherRoot 'project one'
+            $null = New-Item -ItemType Directory -Path $three -Force
+            & git init --quiet -- $three
+            if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
             Install-GlobalConfiguration $one Example
             Install-GlobalConfiguration $one LLVM
             Install-GlobalConfiguration $two Example
             Install-GlobalConfiguration $three LLVM
 
-            $result = Invoke-GlobalSync
+            $result = Invoke-GlobalSync -SearchPath @($projectsRoot, $otherRoot)
             $result.Status | Should -BeExactly 'NoChanges'
             $result.Summary.Projects | Should -Be 3
             $result.Summary.Installations | Should -Be 4
+            @($result.Projects.ProjectRoot | Sort-Object) | Should -Be @(@($one, $two, $three) | Sort-Object)
             @(($result.Projects | Where-Object ProjectRoot -eq $one).Configurations.Configuration | Sort-Object) |
                 Should -Be @('Example', 'LLVM')
             $result.Conflicts.Count | Should -Be 0
@@ -716,7 +721,7 @@ Describe 'Global configuration synchronization' {
             $entries | ForEach-Object { $_.DestinationUpdated | Should -BeTrue }
         }
 
-        It 'reports a destination that already matches the source as current and advances its baseline' {
+        It 'reports a destination that already matches the source as current and advances its baseline' -Tag 'pv-id:globalsync.baseline-current-integration' {
             Write-Text $settingsSource 'distributed'
             Write-Text (Join-Path $one $settingsDestination) 'distributed'
 
@@ -745,7 +750,7 @@ Describe 'Global configuration synchronization' {
             Read-Text $settingsSource | Should -BeExactly 'distributed'
         }
 
-        It 'preserves a destination that is ahead of an unchanged source and distributes unrelated files' {
+        It 'preserves a destination that is ahead of an unchanged source and distributes unrelated files' -Tag 'pv-id:globalsync.preserved-local-integration' {
             Install-GlobalConfiguration $one OpenSource
             Install-GlobalConfiguration $two OpenSource
             Write-Text (Join-Path $two $settingsDestination) 'local edit'
@@ -854,7 +859,7 @@ Describe 'Global configuration synchronization' {
             }
         }
 
-        It 'rolls back sources, destinations, and receipts when distribution fails' {
+        It 'rolls back sources, destinations, and receipts when distribution fails' -Tag 'pv-id:globalsync.distribution-rollback' {
             Write-Text (Join-Path $one $settingsDestination) 'round trip'
             $before = Get-GlobalState
             $failingPath = Join-Path $three $settingsDestination
@@ -1390,6 +1395,31 @@ Describe 'Global configuration synchronization' {
     }
 
     Context 'Discovery reporting' {
+        BeforeAll {
+            # Presentation fixtures enter through the public command after planning.
+            function Get-GlobalReportingResultFixture {
+                param([string]$Direction, [object[]]$Projects, [string]$Status = 'Planned')
+
+                return [pscustomobject]@{
+                    Direction = $Direction; ConfigurationRoot = $script:packageRoot; Status = $Status; Executed = $false
+                    Discovery = @{
+                        SearchPaths = @($script:projectsRoot); Complete = $true; Blocked = $false
+                        RepositoriesInspected = $Projects.Count; RepositoriesWithoutInstallations = @(); SkippedPaths = @()
+                    }
+                    Projects = $Projects
+                    CollectionEvaluated = $Direction -ne 'ToDestinations'; Collection = @()
+                    DistributionEvaluated = $Direction -ne 'ToSource'; Distribution = @()
+                    NotSynchronized = @(); BaselineUpdates = @(); Conflicts = @(); Notes = @(); Failure = $null
+                    Summary = @{
+                        Installations = @($Projects | ForEach-Object { $_.Configurations }).Count
+                        Conflicts = 0; DestinationsAlreadyCurrent = 0; LocallyModifiedDestinations = 0
+                        Planned = @{ SourceUpdates = 0; DestinationUpdates = 0; BaselineUpdates = 0; ReceiptUpdates = 0 }
+                        Executed = @{ SourceUpdates = 0; DestinationUpdates = 0; BaselineUpdates = 0; ReceiptUpdates = 0 }
+                    }
+                }
+            }
+        }
+
         It 'handles confirmation for <Scope> sync with <Mode>' -ForEach @(
             foreach ($scope in 'Project', 'Global') {
                 @{ Scope = $scope; Mode = 'explicit approval'; Preference = 'High'; Options = '-Confirm'; Answer = 'Y'; Applied = $true }
@@ -1568,22 +1598,42 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             }
         }
 
-        It 'groups actionable files by project and directory for collection and distribution previews' {
-            $package = Write-GlobalPackage Grouped @(
-                @{ source = 'alpha.txt'; destination = 'config/alpha.txt' }
-                @{ source = 'beta.txt'; destination = 'config/beta.txt' }
-                @{ source = 'local.txt'; destination = 'config/local.txt' }
-            )
-            foreach ($name in 'alpha.txt', 'beta.txt', 'local.txt') {
-                Write-Text (Join-Path $package $name) "baseline $name"
+        It 'groups actionable files by project and directory for collection and distribution previews' -Tag 'pv-id:globalsync.report-grouped-preview' {
+            $package = Join-Path $packageRoot 'Grouped'
+            $one = Join-Path $projectsRoot 'project one'
+            $two = Join-Path $projectsRoot 'project two'
+            $projects = @(foreach ($project in $one, $two) {
+                @{ ProjectRoot = $project; Configurations = @(@{ Configuration = 'Grouped'; SchemaVersion = 4 }) }
+            })
+            $collectionResult = Get-GlobalReportingResultFixture -Direction ToSource -Projects $projects
+            $collectionResult.Collection = @(foreach ($name in 'alpha.txt', 'beta.txt', 'local.txt') {
+                $proposed = $name -ne 'local.txt'
+                @{
+                    SourcePath = Join-Path $package $name
+                    SourceUpdateProposed = $proposed
+                    Outcome = $(if ($proposed) { 'Planned' } else { 'AlreadyCurrent' })
+                    Destinations = @(foreach ($project in $one, $two) {
+                        $contributed = $proposed -and ($project -eq $one -or $name -eq 'alpha.txt')
+                        $destination = "config\$name"
+                        @{
+                            ProjectRoot = $project; Destination = $destination
+                            DestinationPath = Join-Path $project $destination
+                            Configurations = @('Grouped'); Contributed = $contributed; Modified = $contributed
+                            MatchesSource = !$proposed
+                        }
+                    })
+                    IdenticalContributions = $name -eq 'alpha.txt'
+                    ContributingProjects = @(if ($proposed) { $one }; if ($name -eq 'alpha.txt') { $two })
+                }
+            })
+            $collectionResult.Summary.Planned.SourceUpdates = 2
+            $collectionPlan = @{
+                Result = $collectionResult; SourceWrites = @($collectionResult.Collection | Where-Object SourceUpdateProposed)
+                DestinationWrites = @(); ReceiptUpdates = @()
             }
-            $one = Initialize-GlobalProject 'project one'
-            $two = Initialize-GlobalProject 'project two'
-            foreach ($project in $one, $two) { Install-GlobalConfiguration $project Grouped }
-            Write-Text (Join-Path $one 'config\alpha.txt') 'collected alpha'
-            Write-Text (Join-Path $one 'config\beta.txt') 'collected beta'
-            Write-Text (Join-Path $two 'config\alpha.txt') 'collected alpha'
-            $before = Get-GlobalState
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $collectionPlan } -ParameterFilter {
+                $Direction -eq 'ToSource'
+            }
 
             $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToSource -WhatIf -PassThru -Verbose 4>&1 6>&1
@@ -1595,17 +1645,31 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $verbose | Should -Match 'Source files unchanged:\s+1'
             $verbose | Should -Match ([regex]::Escape((Join-Path $package 'alpha.txt')))
             $verbose | Should -Match ([regex]::Escape((Join-Path $one 'config\alpha.txt')))
-            Get-GlobalState | Should -BeExactly $before
 
-            foreach ($project in $one, $two) {
-                foreach ($name in 'alpha.txt', 'beta.txt') {
-                    Write-Text (Join-Path $project "config\$name") "baseline $name"
+            $distributionResult = Get-GlobalReportingResultFixture -Direction ToDestinations -Projects $projects
+            $distributionResult.Distribution = @(foreach ($project in $one, $two) {
+                foreach ($name in 'alpha.txt', 'beta.txt', 'local.txt') {
+                    $destination = "config\$name"
+                    $proposed = $name -ne 'local.txt'
+                    $outcome = if ($proposed) { 'Planned' } elseif ($project -eq $one) { 'LocallyModified' } else { 'AlreadyCurrent' }
+                    @{
+                        ProjectRoot = $project; Destination = $destination; DestinationPath = Join-Path $project $destination
+                        Configurations = @('Grouped'); UpdateProposed = $proposed; Outcome = $outcome
+                        Sources = @(@{ SourcePath = Join-Path $package $name }); Message = ''
+                    }
                 }
+            })
+            $distributionResult.Summary.Planned.DestinationUpdates = 4
+            $distributionResult.Summary.DestinationsAlreadyCurrent = 1
+            $distributionResult.Summary.LocallyModifiedDestinations = 1
+            $distributionPlan = @{
+                Result = $distributionResult; SourceWrites = @(); ReceiptUpdates = @()
+                DestinationWrites = @($distributionResult.Distribution | Where-Object UpdateProposed)
             }
-            Write-Text (Join-Path $package 'alpha.txt') 'updated alpha'
-            Write-Text (Join-Path $package 'beta.txt') 'updated beta'
-            Write-Text (Join-Path $one 'config\local.txt') 'preserved local'
-            $before = Get-GlobalState
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $distributionPlan } -ParameterFilter {
+                $Direction -eq 'ToDestinations'
+            }
+
             $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToDestinations -WhatIf -PassThru -Verbose 4>&1 6>&1
             $result = @($output | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
@@ -1623,7 +1687,6 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $verbose | Should -Match ([regex]::Escape((Join-Path $package 'alpha.txt')))
             $verbose | Should -Match ([regex]::Escape((Join-Path $two 'config\alpha.txt')))
             $verbose | Should -Match '\[AlreadyCurrent\].*local\.txt'
-            Get-GlobalState | Should -BeExactly $before
         }
 
         It 'does not describe an unchanged collection outcome as matching destinations' {
@@ -1641,7 +1704,7 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
                 Should -Not -Match 'Source files unchanged:|(?m)^Source updates:'
         }
 
-        It 'reports proposed file and receipt updates under WhatIf and the executed updates after commit' {
+        It 'reports proposed file and receipt updates under WhatIf and the executed updates after commit' -Tag 'pv-id:globalsync.preview-receipt-commit' {
             $one = Initialize-GlobalProject 'project one'
             $two = Initialize-GlobalProject 'project two'
             Install-GlobalConfiguration $one Example
@@ -1793,41 +1856,51 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             }
         }
 
-        It 'reports baseline-only updates on the verbose stream' {
-            $project = Initialize-GlobalProject 'project'
-            Install-GlobalConfiguration $project Example
-            Write-Text $settingsSource 'matching change'
-            Write-Text (Join-Path $project $settingsDestination) 'matching change'
-            $before = Get-GlobalState
+        It 'reports baseline-only updates on the verbose stream' -Tag 'pv-id:globalsync.report-baseline-only' {
+            $project = Join-Path $projectsRoot 'project'
+            $result = Get-GlobalReportingResultFixture -Direction ToDestinations -Projects @(
+                @{ ProjectRoot = $project; Configurations = @(@{ Configuration = 'Example'; SchemaVersion = 4 }) }
+            )
+            $result.BaselineUpdates = @(@{
+                ProjectRoot = $project; Destination = $settingsDestination; Configurations = @('Example')
+                PreviousState = 'old baseline'; NewState = 'new baseline'
+            })
+            $result.Summary.Planned.BaselineUpdates = 1
+            $result.Summary.Planned.ReceiptUpdates = 1
+            $baselinePlan = @{ Result = $result; SourceWrites = @(); DestinationWrites = @(); ReceiptUpdates = @(@{}) }
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $baselinePlan }
+
             $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToDestinations -WhatIf -Verbose 4>&1 6>&1
             ($output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
                 Should -Match 'Baseline update:.*settings\.json'
             ($output | Where-Object { $_ -is [Management.Automation.InformationRecord] } | Out-String) |
                 Should -Not -Match 'Baseline update:|settings\.json'
-            Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'groups new files and disambiguates project references across search roots' {
+        It 'groups new files and disambiguates project references across search roots' -Tag 'pv-id:globalsync.report-new-files' {
             $otherRoot = Join-Path $caseDirectory 'other projects'
-            $one = Initialize-GlobalProject 'same'
+            $one = Join-Path $projectsRoot 'same'
             $two = Join-Path $otherRoot 'same'
-            $null = New-Item -ItemType Directory -Path $two -Force
-            & git init --quiet -- $two
-            if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
-            Install-GlobalConfiguration $one Example
-            Install-GlobalConfiguration $one LLVM
-            Install-GlobalConfiguration $two Example
+            $result = Get-GlobalReportingResultFixture -Direction All -Status NoChanges -Projects @(
+                @{ ProjectRoot = $one; Configurations = @(
+                    @{ Configuration = 'Example'; SchemaVersion = 4 }
+                    @{ Configuration = 'LLVM'; SchemaVersion = 4 }
+                ) }
+                @{ ProjectRoot = $two; Configurations = @(@{ Configuration = 'Example'; SchemaVersion = 4 }) }
+            )
+            $result.Discovery.SearchPaths = @($projectsRoot, $otherRoot)
+            $result.NotSynchronized = @(foreach ($project in $one, $two) {
+                foreach ($name in 'new.md', 'other.md') {
+                    @{
+                        ProjectRoot = $project; Destination = $name; Configurations = @('Example')
+                        Reason = 'NotInstalled'; Message = 'installation does not own it'
+                    }
+                }
+            })
+            $noChangePlan = @{ Result = $result; SourceWrites = @(); DestinationWrites = @(); ReceiptUpdates = @() }
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $noChangePlan }
 
-            $manifestPath = Join-Path $example 'configuration.json'
-            $manifest = (Read-Text $manifestPath) | ConvertFrom-Json -AsHashtable
-            foreach ($name in 'new.md', 'other.md') {
-                $manifest.files += @{ source = $name; destination = $name }
-                Write-Text (Join-Path $example $name) 'not installed'
-            }
-            Write-Text $manifestPath ($manifest | ConvertTo-Json -Depth 8)
-            $before = Get-GlobalState
-            $otherBefore = Get-Snapshot $two
             $output = & $globalScript -ProjectSearchPath $projectsRoot, $otherRoot -ConfigurationRoot $packageRoot `
                 -Direction All -PassThru -Confirm:$false -Verbose 4>&1 6>&1
             $result = @($output | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
@@ -1847,8 +1920,6 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $report | Should -Not -Match 'installation does not own it'
             ($output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String) |
                 Should -Match 'Not synchronized \[NotInstalled\].*installation does not own it'
-            Get-GlobalState | Should -BeExactly $before
-            Get-Snapshot $two | Should -BeExactly $otherBefore
         }
 
         It 'reports zero configured worktrees when the search finds no installations' {

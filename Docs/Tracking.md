@@ -666,6 +666,66 @@ informational findings (findings exit 1). The Git whitespace check passed.
 No full suite ran or shared verification installation changed.
 
 
+#### GlobalSync reporting fixture group checkpoint
+
+The retained completed GlobalSync log recorded 10.23 s for new-file
+labels, 9.78 s for grouping collection and distribution previews, and
+3.49 s for baseline-only output (23.50 s combined case time). The three
+cases previously created five Git repositories, installed six
+configurations and ran four real global plans to make presentation
+assertions. The matched baseline confirms that they started 261 Git
+commands. The tests now pass compact planner-result fixtures to the
+same public command: the real formatter, stream routing, WhatIf and
+PassThru calls, grouped paths and hints, and verbose-only baseline
+messages remain under test.
+
+No cases were removed. The three cases consolidate repeated integration
+setup into a shared reporting-result fixture; they no longer assert a
+fresh filesystem snapshot around each rendering. Real tests still cover
+multi-worktree planning, preview/provenance and non-mutation, already
+current receipt-baseline advancement, local-change preservation, actual
+receipt commit and rollback. One repository in the existing real discovery
+control now lives under an independent second search root with the same
+leaf name as another repository, preserving multi-root aggregation and
+nested discovery without adding a repository, install or case. Real
+new-file ownership, confirmation and crash recovery cases remain.
+
+The matched Windows measurements used the isolated ProjectVerification
+`6fa554f` package, PowerShell 7.7.1, Pester 6.2.0, one serial worker,
+the same test file and case IDs, and fresh Trace2 destinations. Each row
+is one ordered pair, one selected pass per run, both wrapper and native
+exits zero; the other 111 cases were filtered, not failures.
+
+| Exact case | Before | After | Saved | Git starts observed |
+| --- | ---: | ---: | ---: | ---: |
+| `globalsync.report-grouped-preview` | 26.350 s | 4.746 s | 21.604 s (81.99%) | 118 to none observed |
+| `globalsync.report-baseline-only` | 13.528 s | 4.318 s | 9.210 s (68.08%) | 38 to none observed |
+| `globalsync.report-new-files` | 25.018 s | 4.160 s | 20.858 s (83.37%) | 105 to none observed |
+| **Total wrapper time** | **64.896 s** | **13.224 s** | **51.672 s (79.62%)** | **261 to none observed** |
+
+Native selected-case time (user plus framework) fell from 52.580 s to
+1.779 s. The candidate produced no Trace2 files despite successfully
+setting the per-run trace destination; this is an observation, not a
+claim that instrumentation proves the absence of every possible launch.
+An initial candidate failed the grouped PassThru assertion because a
+fixture returned a hashtable instead of the planner's object. The fixture
+shape was corrected without changing the assertion. That failed run is
+retained separately and is not included in the comparison. No suite-wide
+savings are inferred.
+
+Five real exact controls passed: preview provenance/non-mutation,
+preview-to-receipt commit, already-current receipt-baseline advancement,
+local-change preservation, and rollback of distribution. The adjacent
+reporting file passed all six cases. These checks do not call the fixture
+helper, so they were not repeated after its name-only correction for an
+analyzer warning. The separate real disjoint-root discovery control also
+passed after independent review; this did not change the three measured
+cases. Final parsing and analysis completed with no errors or
+warnings and the same 16 informational findings as the tag-only baseline
+(findings exit 1). The Git whitespace check passed. No full GlobalSync or
+full suite run, production code change, or shared verifier change.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
