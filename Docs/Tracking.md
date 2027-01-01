@@ -595,6 +595,36 @@ non-mutation check. Actual confirmation, discovery and transaction paths
 remain integration coverage. The project-wide ten-minute target is open.
 
 
+#### Exact-selection GlobalSync reporting checkpoint
+
+The reporting case now uses a planned-result fixture to check quiet output,
+explicit `-Verbose`, and ambient verbose preference through the real public
+command. It still checks stream routing, configured-worktree counts and
+planned output, now also checking the planner arguments and that rendering
+leaves the result unchanged. No test repository or installation is needed.
+The separate real WhatIf control verifies provenance and unchanged source,
+destination, receipt and Git state. Confirmation and transaction tests
+were not changed.
+
+The exact serial case `globalsync.preview-verbose-current-files` used the
+same private ProjectVerification `6fa554f` package, Pester 6.2.0, PowerShell
+7.7.1, case ID and Trace2 settings on both sides. One ordered pair measured
+18.268 s before and 5.412 s after (12.856 s, **70.37%**); native case user
+time was 14.122 s and 0.639 s. Git Trace2 recorded 87 commands before and
+none after, including 66 to zero rev-parse calls. Both runs discovered
+112 cases, selected and passed exactly one, filtered 111 and had all
+exits zero. The two alternatives that retained integration setup were
+slower (21.553 s and 22.458 s) and were discarded. This is measured savings
+for one case, not an estimate of GlobalSync or full-suite savings.
+
+The exact real preview/non-mutation control
+`globalsync.preview-provenance-nonmutation` passed (all exits zero). The
+unchanged adjacent reporting file passed six cases during the checkpoint.
+Static checks found no errors or warnings and only the 16 unchanged
+positional-parameter infos; whitespace checks passed. No full GlobalSync
+file or full suite was rerun and no shared verifier was changed.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for

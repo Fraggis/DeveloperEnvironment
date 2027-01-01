@@ -879,7 +879,7 @@ Describe 'Global configuration synchronization' {
             Write-Text (Join-Path $two $policyDestination) 'collected policy'
         }
 
-        It 'shows the global plan with provenance under WhatIf without mutating any participant' {
+        It 'shows the global plan with provenance under WhatIf without mutating any participant' -Tag 'pv-id:globalsync.preview-provenance-nonmutation' {
             $before = Get-GlobalState
 
             $result = Invoke-GlobalSync -Direction All -Preview
@@ -1713,12 +1713,52 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'shows actionable changes by default and current file details only on the verbose stream' {
-            $project = Initialize-GlobalProject 'project'
-            Install-GlobalConfiguration $project Example
-            Install-GlobalConfiguration $project LLVM
-            Write-Text $settingsSource 'source update'
-            $before = Get-GlobalState
+        It 'shows actionable changes by default and current file details only on the verbose stream' -Tag 'pv-id:globalsync.preview-verbose-current-files' {
+            # The real WhatIf integration test covers planning, provenance, and non-mutation.
+            # Here the public command exercises only rendering and verbose stream routing.
+            $project = Join-Path $projectsRoot 'project'
+            $distribution = @(foreach ($mapping in @(
+                @{ Destination = $settingsDestination; Configuration = 'Example'; Source = $settingsSource; Outcome = 'Planned' }
+                @{ Destination = $policyDestination; Configuration = 'LLVM'; Source = $policySource; Outcome = 'AlreadyCurrent' }
+                @{ Destination = 'llvm.md'; Configuration = 'LLVM'; Source = $llvmSource; Outcome = 'AlreadyCurrent' }
+            )) {
+                @{
+                    ProjectRoot = $project
+                    Destination = $mapping.Destination
+                    DestinationPath = Join-Path $project $mapping.Destination
+                    Configurations = @($mapping.Configuration)
+                    UpdateProposed = $mapping.Outcome -eq 'Planned'
+                    Outcome = $mapping.Outcome
+                    Sources = @(@{ SourcePath = $mapping.Source })
+                    Message = ''
+                }
+            })
+            $result = @{
+                Direction = 'ToDestinations'; ConfigurationRoot = $packageRoot; Status = 'Planned'; Executed = $false
+                Discovery = @{
+                    SearchPaths = @($projectsRoot); Complete = $true; Blocked = $false; RepositoriesInspected = 1
+                    RepositoriesWithoutInstallations = @(); SkippedPaths = @()
+                }
+                Projects = @(@{ ProjectRoot = $project; Configurations = @(
+                    @{ Configuration = 'Example'; SchemaVersion = 4 }
+                    @{ Configuration = 'LLVM'; SchemaVersion = 4 }
+                ) })
+                CollectionEvaluated = $false; Collection = @(); DistributionEvaluated = $true; Distribution = $distribution
+                NotSynchronized = @(); BaselineUpdates = @(); Conflicts = @(); Notes = @(); Failure = $null
+                Summary = @{
+                    Installations = 2; Conflicts = 0; DestinationsAlreadyCurrent = 2; LocallyModifiedDestinations = 0
+                    Planned = @{ SourceUpdates = 0; DestinationUpdates = 1; BaselineUpdates = 0; ReceiptUpdates = 0 }
+                    Executed = @{ SourceUpdates = 0; DestinationUpdates = 0; BaselineUpdates = 0; ReceiptUpdates = 0 }
+                }
+            }
+            $reportPlan = @{
+                Result = $result
+                SourceWrites = @()
+                DestinationWrites = @($distribution | Where-Object UpdateProposed)
+                ReceiptUpdates = @()
+            }
+            $before = $result | ConvertTo-Json -Depth 20
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $reportPlan }
 
             $report = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToDestinations -WhatIf 6>&1 | Out-String
@@ -1746,7 +1786,11 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             }
             ($preferred | Where-Object { $_ -is [Management.Automation.VerboseRecord] } |
                 Out-String) | Should -Match '\[AlreadyCurrent\].*policy\.md'
-            Get-GlobalState | Should -BeExactly $before
+            ($result | ConvertTo-Json -Depth 20) | Should -BeExactly $before
+            Should -Invoke -ModuleName ConfigurationSync Get-ConfigurationGlobalSyncPlan -Times 3 -Exactly -ParameterFilter {
+                $Direction -eq 'ToDestinations' -and $ConfigurationRoot -eq $packageRoot -and
+                    @($ProjectSearchPath).Count -eq 1 -and $ProjectSearchPath[0] -eq $projectsRoot
+            }
         }
 
         It 'reports baseline-only updates on the verbose stream' {
