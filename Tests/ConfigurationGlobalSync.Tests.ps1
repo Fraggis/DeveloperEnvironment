@@ -39,10 +39,35 @@ Describe 'Global configuration synchronization' {
         }
 
         function Install-GlobalConfiguration {
-            param([string]$Project, [string]$Configuration)
+            param([string]$Project, [string]$Configuration, [switch]$FreshExample)
 
-            & $script:installScript -ProjectPath $Project -ConfigurationRoot $script:packageRoot `
-                -Configuration $Configuration -Confirm:$false *>&1 | Out-Null
+            # Only the ordinary shared BeforeEach calls opt in, immediately after Git init.
+            $arranged = $false
+            if ($FreshExample) {
+                if ($Configuration -cne 'Example') {
+                    throw 'The fresh GlobalSync fixture only arranges the Example package.'
+                }
+                if ($IsWindows) {
+                    $arranged = & (Get-Module DeveloperEnvironment) {
+                        param($ProjectPath, $Root)
+
+                        $plan = New-ConfigurationPlan -ProjectPath $ProjectPath -ConfigurationRoot $Root `
+                            -Configuration Example -EnableProjectV2
+                        if ($plan.Receipt -or $plan.UserScopeDependencies.Count -gt 0 -or
+                            $plan.HasPublication -or $plan.StableExecution -or $plan.SharedClaims.Count -gt 0) {
+                            throw 'Expected a fresh, standalone v4 Example installation fixture.'
+                        }
+                        if (-not (Test-ProjectInstallationJournalCapability -Plan $plan)) { return $false }
+                        $plan | Add-Member -NotePropertyName InstallationId -NotePropertyValue ([guid]::NewGuid().ToString('D'))
+                        $null = Invoke-DurableProjectInstallation -Plan $plan
+                        return $true
+                    } $Project $script:packageRoot
+                }
+            }
+            if (-not $arranged) {
+                & $script:installScript -ProjectPath $Project -ConfigurationRoot $script:packageRoot `
+                    -Configuration $Configuration -Confirm:$false *>&1 | Out-Null
+            }
             Test-Path -LiteralPath (Get-ConfigurationReceiptPath $Project $Configuration) | Should -BeTrue
         }
 
@@ -596,7 +621,7 @@ Describe 'Global configuration synchronization' {
             $script:one = Initialize-GlobalProject 'project one'
             $script:two = Initialize-GlobalProject 'project two'
             $script:three = Initialize-GlobalProject 'project three'
-            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration $project Example }
+            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration -Project $project -Configuration Example -FreshExample }
             $script:baselineHash = Get-TextHash 'baseline settings'
         }
 
@@ -680,7 +705,7 @@ Describe 'Global configuration synchronization' {
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'writes a collected dependency change to the provider package rather than the consumer' {
+        It 'writes a collected dependency change to the provider package rather than the consumer' -Tag 'pv-id:globalsync.real-provider-dependency' {
             Install-GlobalConfiguration $one LLVM
             Install-GlobalConfiguration $two LLVM
             Write-Text (Join-Path $two $policyDestination) 'policy from two'
@@ -705,7 +730,7 @@ Describe 'Global configuration synchronization' {
         BeforeEach {
             $script:one = Initialize-GlobalProject 'project one'
             $script:two = Initialize-GlobalProject 'project two'
-            foreach ($project in $one, $two) { Install-GlobalConfiguration $project Example }
+            foreach ($project in $one, $two) { Install-GlobalConfiguration -Project $project -Configuration Example -FreshExample }
         }
 
         It 'distributes a source change to every destination and advances their baselines' {
@@ -818,7 +843,7 @@ Describe 'Global configuration synchronization' {
             $script:one = Initialize-GlobalProject 'project one'
             $script:two = Initialize-GlobalProject 'project two'
             $script:three = Initialize-GlobalProject 'project three'
-            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration $project Example }
+            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration -Project $project -Configuration Example -FreshExample }
         }
 
         It 'collects then distributes and leaves every installation with the final baseline' {
@@ -1269,7 +1294,7 @@ Describe 'Global configuration synchronization' {
             $script:one = Initialize-GlobalProject 'project one'
             $script:two = Initialize-GlobalProject 'project two'
             $script:three = Initialize-GlobalProject 'project three'
-            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration $project Example }
+            foreach ($project in $one, $two, $three) { Install-GlobalConfiguration -Project $project -Configuration Example -FreshExample }
             $script:baselineHash = Get-TextHash 'baseline settings'
         }
 
@@ -1316,7 +1341,7 @@ Describe 'Global configuration synchronization' {
             (Invoke-GlobalSync -Direction All).Status | Should -BeExactly 'NoChanges'
         }
 
-        It 'treats a destination that already holds the collected change as current rather than conflicting' {
+        It 'treats a destination that already holds the collected change as current rather than conflicting' -Tag 'pv-id:globalsync.baseline-transitions-current' {
             Write-Text (Join-Path $one $settingsDestination) 'first'
             Invoke-GlobalSync | Out-Null
             Write-Text (Join-Path $one $settingsDestination) 'second'

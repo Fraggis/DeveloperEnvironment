@@ -830,6 +830,59 @@ informational findings (findings exit 1); Git whitespace checking passed.
 No production or shared verifier change, and no whole-suite run.
 
 
+#### GlobalSync shared fresh-install fixture checkpoint
+
+The four ordinary ToSource, ToDestinations, All, and baseline-transition
+contexts account for 21 cases and 58 fresh Example installs in shared
+setup, counting the three direction rows separately. That is a source
+count, not a count of the file's textual install-helper references or
+a suite-wide timing estimate. Earlier Execution traces ranked repeated
+Git metadata resolution above Git initialization, and the Journal
+already avoids arranging a fresh fixture through the public plan/replan
+sequence. Those measurements motivated this targeted comparison, not
+an assumption about its savings.
+
+Only these four controlled setup hooks opt in. Each still starts a fresh
+repository and creates the installation with the real planner and durable
+writer, including the normal installation ID and receipt. The shortcut
+is for standalone v4 Example fixtures with no existing selected receipt,
+user dependencies, publication or shared claims; unsupported journal
+locations and non-Windows environments keep the public setup path.
+Package/dependency, linked-worktree, confirmation and recovery setup
+outside these hooks keep using the public installer. No tests were removed
+and the sync operations under test are unchanged.
+
+The matched Windows measurements used isolated ProjectVerification
+`6fa554f`, PowerShell 7.7.1, Pester 6.2.0, one serial worker, the same
+exact case IDs, fresh Git Trace2 files and identical temporary phase
+probes on each side. Each exact launch selected and passed one case;
+wrapper and native exits were zero. Other cases were filtered.
+
+| Exact case | Before | After | Saved | Git starts |
+| --- | ---: | ---: | ---: | ---: |
+| `globalsync.source-only-real-outcome` | 27.026 s | 24.322 s | 2.704 s (10.01%) | 114 to 90 |
+| `globalsync.baseline-current-integration` | 19.220 s | 16.636 s | 2.584 s (13.44%) | 65 to 49 |
+| `globalsync.distribution-rollback` | 26.066 s | 24.037 s | 2.029 s (7.78%) | 114 to 90 |
+| **Total wrapper time** | **72.312 s** | **64.995 s** | **7.317 s (10.12%)** | **293 to 229** |
+
+Eight install phases accounted for 49.170 s before and 42.627 s after,
+saving 6.543 s (13.31%). There were eight fresh-path rows and no candidate
+public fallback. Four snapshot phases accounted for 3.760 s before
+and 3.625 s after. This ranks repeated installation ahead of snapshot
+work in the measured sample. Trace2 recorded 48 fewer rev-parse starts,
+eight fewer ls-files and eight fewer check-ignore starts; Git init,
+status and worktree command counts were unchanged. Native selected-case
+time (user plus framework) fell from 59.677 s to 53.063 s. Neither the
+phase times nor the wrapper delta are a suite-wide estimate.
+
+The temporary timing probes were removed before final verification. The
+four final exact serial controls passed: real provider dependency, local
+change preservation, distribution rollback, and baseline transitions.
+Static checking completed with no errors or warnings and 16
+baseline-identical informational findings (findings exit 1), and the Git
+whitespace check passed. The full suite was not run.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
