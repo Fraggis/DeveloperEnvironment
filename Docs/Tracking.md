@@ -1212,6 +1212,23 @@ new infrastructure or scope expansion. The local Coordinator has not
 published a terminal handoff; PM planning disposition is not an audit
 or local inventory completion claim.
 
+**Owner direction — ordinary operations must migrate superseded formats.**
+The owner rejected indefinite parallel-format execution. See [automatic
+format migration design requirement](TestOptimizationAssessment.md#owner-direction--automatic-format-migration-not-indefinite-parallel-execution-2027-01-02).
+Fresh install writes current state; ordinary install/sync upgrades a
+supported older receipt atomically through existing transaction/recovery
+semantics, without manual reinstall or special migration command.
+Read-only/WhatIf stays nonmutating; repeated current-state operation
+is a no-op. Retain safe legacy readers only as needed for migration and
+pending recovery; retire old writers/execution after verified adoption.
+Supersedes near-term deferral as a planning priority, not an immediate
+implementation or rollout authorization. Establish smallest complete
+stable identity and format-conversion design, current-version parity for
+sync/global, user/holder and dependency operations, supported layouts,
+actual scope and bounded cost before implementing. Continue existing
+serial telemetry and meaningful coverage gates; avoid optimizing
+compatibility paths intended for removal. No tests or state changed.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
