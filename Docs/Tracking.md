@@ -883,6 +883,60 @@ baseline-identical informational findings (findings exit 1), and the Git
 whitespace check passed. The full suite was not run.
 
 
+#### Comparable serial full-suite checkpoint — 2027-01-01
+
+The reviewed optimization feature tree at `5f1fb8469459cfea03a221566b6f78efdfd07fc1`
+passed [CI run 53166867897](https://github.com/Fraggis/DeveloperEnvironment/actions/runs/53166867897):
+751 passed, zero failed, skipped, inconclusive or not run, across 20 files
+(previously 19; presentation coverage was relocated, not removed). Pester
+reported **1742.44 s (29m 02s)** and the workflow took 31m 47s. One manual
+Windows CI dispatch, one serial Pester process, no retries. The workflow
+and Test-Release.ps1 blobs are identical to the original baseline;
+all three runs report Windows Server 2025, windows-2025-vs2026 image
+20261213.340.1 and runner version 2.338.2, with PowerShell 7.7.1 and
+Pester 6.2.0 pinned by the workflow. Different hosted runner instances
+and load are not controlled.
+
+| Full-suite run | Pester time | Cases passed | Observed reduction vs that baseline |
+| --- | ---: | ---: | ---: |
+| [PR #7 baseline](https://github.com/Fraggis/DeveloperEnvironment/actions/runs/52872413014) | 2848.97 s | 751 | 38.84% (1106.53 s) |
+| [Same-tree mainline repeat](https://github.com/Fraggis/DeveloperEnvironment/actions/runs/52879508359) | 2439.10 s | 751 | 28.56% (696.66 s) |
+| [Optimized feature](https://github.com/Fraggis/DeveloperEnvironment/actions/runs/53166867897) | 1742.44 s | 751 | — |
+
+The reductions are observed workflow comparisons, not isolated causal
+attribution to code or individual fixtures. The two unchanged-tree baseline
+runs differed by 409.87 s. The 15 test files with identical file contents
+between main and the optimized feature sum to 832.42, 728.50 and 569.67 s
+respectively (intervals between file-start timestamps); they can also
+exercise changed product code, so they are not a pure machine-speed control.
+Use matched focused phase measurements for causal fixture comparisons.
+
+Remaining hotspots from consecutive file-start log timestamps
+(reporting-file intervals listed separately below; file intervals include
+framework overhead and differ from summed per-case/native durations):
+
+| File | Original (s) | Mainline repeat (s) | Optimized (s) |
+| --- | ---: | ---: | ---: |
+| ConfigurationGlobalSync.Tests.ps1 | 869.59 | 697.58 | 480.19 |
+| ProjectTransactionJournal.Tests.ps1 | 715.51 | 646.24 | 425.97 |
+| ConfigurationExecution.Tests.ps1 | 299.63 | 248.81 | 172.62 |
+| ConfigurationSync.Tests.ps1 | 162.51 | 138.54 | 110.34 |
+| ConfigurationPublication.Tests.ps1 | 144.46 | 130.52 | 100.83 |
+| ConfigurationUninstall.Tests.ps1 | 139.51 | 116.79 | 95.72 |
+| ConfigurationTransactionJournal.Tests.ps1 | 131.72 | 117.84 | 93.74 |
+| ConfigurationDependency.Tests.ps1 | 103.36 | 86.60 | 64.21 |
+| ConfigurationGlobalSyncReporting.Tests.ps1 | — | — | 0.17 |
+
+GlobalSync and the packaged project journal still consume 906.16 s,
+approximately 52% of the optimized suite. Continue with the largest
+measurable repeated setup/operation costs in these groups; preserve actual
+transaction, recovery, confirmation and non-mutation guarantees. Establish
+the distinct eligible case population and avoidable cost, rather than
+assuming all remaining execution time is waste. The under-10-minute
+serial target remains open (another 1142.44 s would need to be removed
+from this observation). Use this verified fresh baseline to guide selected
+iterations; do not repeat full suite until a meaningful next milestone.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
