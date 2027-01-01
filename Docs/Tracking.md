@@ -1699,6 +1699,12 @@ Suppose projects A and B both depend on Codex. The user receipt records both pro
 | 7 | Planned | Independent project outcomes and grouped reconciliation reporting during global sync |
 | 8 | Planned | Migrate Codex packages, complete example dependency coverage, update documentation and verify end to end |
 
+**Next design checkpoint:** [Automatic format migration](AutomaticFormatMigration.md)
+reconciles and completes Stages 5–8 for owner-directed ordinary-operation
+migration and eventual retirement. It is a provisional design requiring
+independent review, current local discovery and implementation gates.
+No alternate migration infrastructure or automatic live deployment.
+
 ### Why receipts come next
 
 Suppose we rename the Codex package and change how its markers look. The old receipt is filed under the original name, and the installed file still contains the original markers. If we search only for the new name and markers, we could miss the existing installation entirely.
@@ -1724,8 +1730,14 @@ Start with `Modules/ConfigurationReceipt.psm1`, `Modules/ConfigurationUserScope.
 Existing installations must remain usable when the module is upgraded. For
 example, installing the newer module should not rewrite a project receipt just
 because the reader now understands a newer schema. Continue reading project
-v4 and user v1 receipts and retain legacy write formats where the installation
-does not require the new functionality. Receipt versions apply to the entire
+v4 and user v1 receipts for migration and pending recovery. **Owner direction
+supersedes the original retain-legacy-writers choice:** after the migration-
+capable release completes supported operation parity, current identity and
+receipt validation, ordinary authorized install/sync upgrades older supported
+receipts, even when payload is unchanged; new installations always write the
+current format. Reading/discovery/WhatIf never migrates state. See the
+[automatic format migration completion design](AutomaticFormatMigration.md)
+for the staged transition, activation and subsequent retirement gates. Receipt versions apply to the entire
 receipt, which can describe a mixture of copy, link and merge file entries in
 the new formats.
 
