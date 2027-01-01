@@ -625,6 +625,47 @@ positional-parameter infos; whitespace checks passed. No full GlobalSync
 file or full suite was rerun and no shared verifier was changed.
 
 
+#### Planning Git-directory reuse checkpoint
+
+Retained post-optimization Execution Trace2 evidence recorded 1,042
+standalone `rev-parse --absolute-git-dir` subprocesses totaling 52.843
+Git seconds. That is an upper bound on this candidate's opportunity, not
+an attribution: some calls belong to execution and recovery. Each
+successful plan resolved the same worktree's Git directory two or three
+times for receipt discovery, receipt addressing and the plan's receipt
+root. Planning now resolves it once and passes the normalized,
+worktree-specific result to both receipt helpers. No value is reused
+across plans or replanning, across worktrees, or in live transaction or
+recovery checks. Git common-directory and shared exclude handling,
+receipt path safety, and the mutation boundary are unchanged.
+
+Matched Windows serial runs used the isolated ProjectVerification
+`6fa554f` package, PowerShell 7.7.1, Pester 6.2.0 and Git Trace2 on both
+sides. Each row is one ordered pair with one worker and exactly one
+selected case passed on each side, all exits zero.
+
+| Exact case | Before | After | Saved | Absolute Git-directory lookups |
+| --- | ---: | ---: | ---: | ---: |
+| `execution.receipt-reapply` | 14.520 s | 14.298 s | 0.222 s (1.53%) | 28 to 16 |
+| `execution.linked-shared-exclude` | 22.905 s | 21.294 s | 1.611 s (7.03%) | 54 to 34 |
+| `journal.uninstall-preserves-v4-owner` | 23.781 s | 23.095 s | 0.686 s (2.88%) | 19 to 15 |
+| Total wrapper time | 61.206 s | 58.687 s | **2.519 s (4.12%)** | **101 to 65** |
+
+All 36 fewer Git commands (316 to 280) were standalone absolute-directory
+lookups; summed subprocess time for those lookups fell from 3.986 s to
+2.606 s. Subprocess time does not decompose the wall-clock delta. These
+three cases exercise shared production planning from Execution and Journal,
+not a file-wide, suite-wide or production-wide speedup estimate.
+
+Separate exact linked-worktree rollback and stale-plan rejection checks
+passed. Serial receipt and managed-section planning verification discovered
+79 cases: 76 passed, none failed, and three symlink cases skipped because the
+host requires administrator privilege. Static verification checked all three
+changed PowerShell files: no parse or analyzer errors, no warnings, and 58
+informational findings (findings exit 1). The Git whitespace check passed.
+No full suite ran or shared verification installation changed.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for

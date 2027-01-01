@@ -304,7 +304,7 @@ Describe 'Configuration execution' {
         }
     }
 
-    It 'rejects a stale plan at the public command boundary before mutation' {
+    It 'rejects a stale plan at the public command boundary before mutation' -Tag 'pv-id:execution.rejects-stale-plan' {
         $planned = New-ConfigurationPlan $repo $packageRoot Example -Force
         $stalePlan = New-ConfigurationPlan $repo $packageRoot Example -Force
         $stalePlan.Entries[0].SourceBytes = [Text.Encoding]::UTF8.GetBytes('different planned content')
@@ -647,7 +647,7 @@ Describe 'Configuration execution' {
         }
     }
 
-    It 'uses the shared exclusion file for a linked worktree and rolls it back' {
+    It 'uses the shared exclusion file for a linked worktree and rolls it back' -Tag 'pv-id:execution.linked-exclude-rollback' {
         $worktree = Join-Path $caseDirectory 'linked-worktree'
         & git -C $repo worktree add --quiet --orphan -b test-worktree $worktree
         if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
@@ -662,7 +662,7 @@ Describe 'Configuration execution' {
         Get-Snapshot $worktree | Should -BeExactly $before
     }
 
-    It 'preserves a shared exclude until the final linked-worktree claim is released by an update' {
+    It 'preserves a shared exclude until the final linked-worktree claim is released by an update' -Tag 'pv-id:execution.linked-shared-exclude' {
         $worktree = Join-Path $caseDirectory 'linked-worktree'
         & git -C $repo worktree add --quiet --orphan -b test-worktree $worktree
         if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
@@ -861,7 +861,7 @@ Describe 'Configuration execution' {
         Get-Snapshot $repo | Should -BeExactly $before
     }
 
-    It 'creates a receipt, repeats unchanged and updates a managed copy' {
+    It 'creates a receipt, repeats unchanged and updates a managed copy' -Tag 'pv-id:execution.receipt-reapply' {
         New-Item -ItemType Directory -Path (Join-Path $repo 'nested') | Out-Null
         Write-ExecutionManifest @(@{ source = 'one.txt'; destination = 'nested/deep/one.txt' })
         Install-DEConfiguration $repo $packageRoot Example -Confirm:$false

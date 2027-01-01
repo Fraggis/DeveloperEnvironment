@@ -58,11 +58,16 @@ function ConvertTo-ReceiptRelativePath {
 function Get-ConfigurationReceiptPath {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot, [string]$Configuration,
-        [string]$PackageId, [string]$ConfigurationRootIdentity)
+        [string]$PackageId, [string]$ConfigurationRootIdentity,
+        [ValidateScript({ [IO.Path]::IsPathFullyQualified($_) })][string]$ResolvedGitDirectory)
 
-    $gitDirectory = [IO.Path]::GetFullPath(
-        (Get-GitPath -RepositoryPath $ProjectRoot -GitArgument '--absolute-git-dir')
-    )
+    # Reuse only a Git directory just resolved for this same worktree.
+    $gitDirectory = if ($PSBoundParameters.ContainsKey('ResolvedGitDirectory')) {
+        [IO.Path]::GetFullPath($ResolvedGitDirectory)
+    }
+    else {
+        [IO.Path]::GetFullPath((Get-GitPath -RepositoryPath $ProjectRoot -GitArgument '--absolute-git-dir'))
+    }
     $leaf = Get-ReceiptFileName -Configuration $Configuration -PackageId $PackageId -ConfigurationRootIdentity $ConfigurationRootIdentity
     $path = Join-Path (Join-Path $gitDirectory 'developer-environment\receipts') $leaf
     Assert-SafeDestinationParent -RepositoryRoot $gitDirectory -Path $path
@@ -588,9 +593,14 @@ function Assert-ConfigurationReceiptState {
 function Get-ConfigurationReceiptCatalog {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot, [switch]$ForExecution,
-        [switch]$AllowPublicationClaims, [string[]]$TransactionBackups = @())
+        [switch]$AllowPublicationClaims, [string[]]$TransactionBackups = @(),
+        [string]$ResolvedGitDirectory)
 
-    $probePath = Get-ConfigurationReceiptPath -ProjectRoot $ProjectRoot -Configuration '__catalog_probe__'
+    $probe = @{ ProjectRoot = $ProjectRoot; Configuration = '__catalog_probe__' }
+    if ($PSBoundParameters.ContainsKey('ResolvedGitDirectory')) {
+        $probe.ResolvedGitDirectory = $ResolvedGitDirectory
+    }
+    $probePath = Get-ConfigurationReceiptPath @probe
     $directory = Split-Path -Parent $probePath
     $item = Get-ExistingItem $directory
     if ($null -eq $item) { return @() }

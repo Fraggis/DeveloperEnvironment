@@ -172,7 +172,9 @@ function New-ConfigurationPlan {
         throw "Project directory does not exist: $ProjectPath"
     }
     $root = [IO.Path]::GetFullPath((Get-GitPath $ProjectPath '--show-toplevel'))
-    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root)
+    # Share the worktree-specific Git directory within this plan, not between plans.
+    $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
+    $catalog = @(Get-ConfigurationReceiptCatalog -ProjectRoot $root -ResolvedGitDirectory $receiptRoot)
     foreach ($catalogReceipt in $catalog) {
         $catalogReceipt | Add-Member -NotePropertyName ObjectIdentity `
             -NotePropertyValue (Get-ReceiptObjectIdentity -Path $catalogReceipt.Path)
@@ -216,16 +218,16 @@ function New-ConfigurationPlan {
         Assert-ConfigurationReceiptState -Receipt $receipt -ProjectRoot $root -SkipPublishedFiles
     }
     $configurationOrigin = if ($stableExecution -or $publicationPaths.Count) { Get-ConfigurationRootOrigin $ConfigurationRoot }
+    $receiptLocation = @{ ProjectRoot = $root; ResolvedGitDirectory = $receiptRoot }
     $receiptPath = if ($stableExecution) {
-        Get-ConfigurationReceiptPath -ProjectRoot $root -PackageId $manifest.Id -ConfigurationRootIdentity $configurationOrigin.Identity
+        Get-ConfigurationReceiptPath @receiptLocation -PackageId $manifest.Id -ConfigurationRootIdentity $configurationOrigin.Identity
     }
         elseif ($PlanManagedSections -and $receipt) { $receipt.Path }
-        else { Get-ConfigurationReceiptPath -ProjectRoot $root -Configuration $manifest.Name }
+        else { Get-ConfigurationReceiptPath @receiptLocation -Configuration $manifest.Name }
     if ($stableExecution -and $receipt -and $receipt.SchemaVersion -eq 5 -and
         @($receipt.Dependencies | Where-Object Scope -eq 'user').Count) {
         throw 'Project schema version 2 cross-scope installation requires Stage 6.'
     }
-    $receiptRoot = [IO.Path]::GetFullPath((Get-GitPath $root '--absolute-git-dir'))
     $receiptDirectories = if ($null -eq $receipt) {
         @(Get-MissingDirectory (Split-Path -Parent $receiptPath))
     } else { @() }
