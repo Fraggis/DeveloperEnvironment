@@ -777,6 +777,59 @@ baseline (findings exit 1). The Git whitespace check passed. No full-suite,
 production code or shared verifier change.
 
 
+#### GlobalSync mixed preview and local-change reporting checkpoint
+
+The retained complete run attributed 11.00 s to configured-worktree
+counts, 3.45 s to unchanged collection reporting, and 9.94 s to mixed
+local-change/conflict reporting (24.39 s total). These three cases
+repeated Git initialization, public installation and discovery to build
+report inputs. The matched baseline below measures the cost before
+changing those inputs.
+
+No cases were removed. The count and unchanged-collection cases use
+compact planner results but still exercise the public command,
+WhatIf, PassThru, and information/verbose separation. Genuine
+configured/unconfigured discovery and installation counts stay in the
+real discovery tests. The real source-only update test now explicitly
+asserts that collection reports AlreadyCurrent even though the
+destinations do not match the modified source.
+
+The mixed local-change/conflict case still uses a real installation,
+planner, blocked command and filesystem/receipt non-mutation checks.
+One installed package now supplies the same three distinct outcomes
+(LocallyModified, Conflict, AlreadyCurrent) without needing a second
+repository or two additional installs. Confirmation and transaction
+and rollback cases remain unchanged.
+
+The matched Windows runs used isolated ProjectVerification `6fa554f`,
+PowerShell 7.7.1, Pester 6.2.0, one serial worker, the same exact case IDs
+and separate Git Trace2 destinations. Each run selected and passed one
+case with zero wrapper and native exits; the other 111 cases were
+filtered. Two initial fixture attempts exposed missing strict renderer
+properties; their failures are retained and excluded from the passing
+comparison.
+
+| Exact case | Before | After | Saved | Git starts observed |
+| --- | ---: | ---: | ---: | ---: |
+| `globalsync.current-preview-counts` | 26.951 s | 4.819 s | 22.132 s (82.12%) | 114 to none observed |
+| `globalsync.current-collection-report` | 12.380 s | 4.311 s | 8.069 s (65.18%) | 32 to none observed |
+| `globalsync.mixed-local-conflict-report` | 24.874 s | 14.955 s | 9.919 s (39.88%) | 102 to 48 |
+| **Total wrapper time** | **64.205 s** | **24.085 s** | **40.120 s (62.49%)** | **248 to 48 observed** |
+
+Native selected-case time (user plus framework) fell from 52.038 s to
+12.654 s. The two presentation runs produced no candidate Trace2 files despite
+configured trace destinations. That is not proof of the absence of
+every possible launch. The mixed case still reads real Git, package and
+receipt state. No suite-wide speedup is inferred.
+
+All four focused real controls passed: source-only outcome, configured
+and unconfigured discovery, disjoint-root discovery and completed
+local-change preservation. Six adjacent reporting tests passed. Static
+checking completed with no errors or warnings and 16 baseline-identical
+informational findings (findings exit 1); Git whitespace checking passed.
+No production or shared verifier change, and no whole-suite run.
+
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for

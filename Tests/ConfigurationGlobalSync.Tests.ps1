@@ -665,13 +665,18 @@ Describe 'Global configuration synchronization' {
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'does not let unchanged destinations overwrite a changed source' {
+        It 'does not let unchanged destinations overwrite a changed source' -Tag 'pv-id:globalsync.source-only-real-outcome' {
             Write-Text $settingsSource 'source change'
             $before = Get-GlobalState
 
             $result = Invoke-GlobalSync
             $result.Status | Should -BeExactly 'NoChanges'
             Read-Text $settingsSource | Should -BeExactly 'source change'
+            $result.Collection[0].Outcome | Should -BeExactly 'AlreadyCurrent'
+            @($result.Collection[0].Destinations).Count | Should -Be 3
+            foreach ($destination in $result.Collection[0].Destinations) {
+                $destination.MatchesSource | Should -BeFalse
+            }
             Get-GlobalState | Should -BeExactly $before
         }
 
@@ -1572,14 +1577,34 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             Get-GlobalState | Should -BeExactly $before
         }
 
-        It 'counts configured worktrees separately from their installations in a current preview' {
-            $one = Initialize-GlobalProject 'project one'
-            $two = Initialize-GlobalProject 'project two'
-            $null = Initialize-GlobalProject 'without installation'
-            Install-GlobalConfiguration $one Example
-            Install-GlobalConfiguration $two Example
-            Install-GlobalConfiguration $one OpenSource
-            $before = Get-GlobalState
+        It 'counts configured worktrees separately from their installations in a current preview' -Tag 'pv-id:globalsync.current-preview-counts' {
+            $one = Join-Path $projectsRoot 'project one'
+            $two = Join-Path $projectsRoot 'project two'
+            $projects = @(
+                @{ ProjectRoot = $one; Configurations = @(
+                    @{ Configuration = 'Example'; SchemaVersion = 4 }
+                    @{ Configuration = 'OpenSource'; SchemaVersion = 4 }
+                ) }
+                @{ ProjectRoot = $two; Configurations = @(@{ Configuration = 'Example'; SchemaVersion = 4 }) }
+            )
+            $current = Get-GlobalReportingResultFixture -Direction All -Projects $projects -Status NoChanges
+            $current.Discovery.RepositoriesInspected = 3
+            $current.Discovery.RepositoriesWithoutInstallations = @(Join-Path $projectsRoot 'without installation')
+            $current.Collection = @(
+                @{ SourcePath = $settingsSource; Outcome = 'AlreadyCurrent'; SourceUpdateProposed = $false; IdenticalContributions = $false; Destinations = @() }
+                @{ SourcePath = $policySource; Outcome = 'AlreadyCurrent'; SourceUpdateProposed = $false; IdenticalContributions = $false; Destinations = @() }
+            )
+            $current.Distribution = @(
+                @{ ProjectRoot = $one; Destination = $settingsDestination; DestinationPath = Join-Path $one $settingsDestination
+                    Outcome = 'AlreadyCurrent'; UpdateProposed = $false; Message = ''; Configurations = @('Example'); Sources = @(@{ SourcePath = $settingsSource }) }
+                @{ ProjectRoot = $two; Destination = $settingsDestination; DestinationPath = Join-Path $two $settingsDestination
+                    Outcome = 'AlreadyCurrent'; UpdateProposed = $false; Message = ''; Configurations = @('Example'); Sources = @(@{ SourcePath = $settingsSource }) }
+                @{ ProjectRoot = $one; Destination = $policyDestination; DestinationPath = Join-Path $one $policyDestination
+                    Outcome = 'AlreadyCurrent'; UpdateProposed = $false; Message = ''; Configurations = @('OpenSource'); Sources = @(@{ SourcePath = $policySource }) }
+            )
+            $current.Summary.DestinationsAlreadyCurrent = 3
+            $currentPlan = @{ Result = $current; SourceWrites = @(); DestinationWrites = @(); ReceiptUpdates = @() }
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $currentPlan }
 
             $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction All -WhatIf -PassThru -Verbose 4>&1 6>&1
@@ -1598,7 +1623,6 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $report | Should -Not -Match '(?m)^(Source updates|Destination updates):'
             $output | Where-Object { $_ -is [Management.Automation.VerboseRecord] } | Out-String |
                 Should -Match '(?s)Git worktrees inspected.*3.*Configuration installations found: 3.*Source files unchanged: 2.*Destination files already up to date: 3'
-            Get-GlobalState | Should -BeExactly $before
         }
 
         It 'distinguishes proposed and executed updates in both directions' {
@@ -1728,10 +1752,22 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $verbose | Should -Match '\[AlreadyCurrent\].*local\.txt'
         }
 
-        It 'does not describe an unchanged collection outcome as matching destinations' {
-            $project = Initialize-GlobalProject 'project'
-            Install-GlobalConfiguration $project Example
-            Write-Text $settingsSource 'source-only change'
+        It 'does not describe an unchanged collection outcome as matching destinations' -Tag 'pv-id:globalsync.current-collection-report' {
+            $project = Join-Path $projectsRoot 'project'
+            $current = Get-GlobalReportingResultFixture -Direction ToSource -Status NoChanges -Projects @(
+                @{ ProjectRoot = $project; Configurations = @(@{ Configuration = 'Example'; SchemaVersion = 4 }) }
+            )
+            $current.Collection = @(@{
+                Outcome = 'AlreadyCurrent'; SourceUpdateProposed = $false; IdenticalContributions = $false; SourcePath = $settingsSource
+                Destinations = @(@{
+                    ProjectRoot = $project; Destination = $settingsDestination
+                    DestinationPath = Join-Path $project $settingsDestination
+                    Configurations = @('Example'); Contributed = $false; Modified = $false; MatchesSource = $false
+                })
+            })
+            $currentPlan = @{ Result = $current; SourceWrites = @(); DestinationWrites = @(); ReceiptUpdates = @() }
+            Mock Get-ConfigurationGlobalSyncPlan -ModuleName ConfigurationSync { $currentPlan }
+
             $output = & $globalScript -ProjectSearchPath $projectsRoot -ConfigurationRoot $packageRoot `
                 -Direction ToSource -WhatIf -PassThru -Verbose 4>&1 6>&1
             $result = @($output | Where-Object { $_.PSObject.Properties['Discovery'] })[0]
@@ -1784,15 +1820,22 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             }
         }
 
-        It 'distinguishes preserved locally modified destination files from conflict records' {
-            $one = Initialize-GlobalProject 'project one'
-            $two = Initialize-GlobalProject 'project two'
-            Install-GlobalConfiguration $one Example
-            Install-GlobalConfiguration $two Example
-            Install-GlobalConfiguration $one OpenSource
-            Write-Text (Join-Path $one $settingsDestination) 'local settings'
-            Write-Text $policySource 'source policy'
-            Write-Text (Join-Path $one $policyDestination) 'local policy'
+        It 'distinguishes preserved locally modified destination files from conflict records' -Tag 'pv-id:globalsync.mixed-local-conflict-report' {
+            # Keep all three real planner outcomes in a single installed package.
+            $package = Write-GlobalPackage -Name Mixed -Files @(
+                @{ source = 'settings.json'; destination = $settingsDestination }
+                @{ source = 'policy.md'; destination = $policyDestination }
+                @{ source = 'current.txt'; destination = 'current.txt' }
+            )
+            $mixedPolicySource = Join-Path $package 'policy.md'
+            Write-Text (Join-Path $package 'settings.json') 'baseline settings'
+            Write-Text $mixedPolicySource 'baseline policy'
+            Write-Text (Join-Path $package 'current.txt') 'unchanged'
+            $project = Initialize-GlobalProject 'project'
+            Install-GlobalConfiguration $project Mixed
+            Write-Text (Join-Path $project $settingsDestination) 'local settings'
+            Write-Text $mixedPolicySource 'source policy'
+            Write-Text (Join-Path $project $policyDestination) 'local policy'
             $before = Get-GlobalState
             $messages = [Collections.Generic.List[object]]::new()
             $captured = $null
@@ -1807,6 +1850,9 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $result.Summary.LocallyModifiedDestinations | Should -Be 1
             $result.Conflicts.Count | Should -Be 1
             $result.Conflicts[0].Kind | Should -BeExactly 'DestinationModified'
+            ($result.Distribution | Where-Object Destination -eq $settingsDestination).Outcome | Should -BeExactly 'LocallyModified'
+            ($result.Distribution | Where-Object Destination -eq $policyDestination).Outcome | Should -BeExactly 'Conflict'
+            ($result.Distribution | Where-Object Destination -eq 'current.txt').Outcome | Should -BeExactly 'AlreadyCurrent'
             $report = $messages | Out-String
             $report | Should -Match '(?s)Local changes preserved:.*settings\.json'
             $report | Should -Match 'Conflicts:\s+1'
@@ -1974,7 +2020,7 @@ Sync-DEConfiguration $scopeArguments -ConfigurationRoot '$($packageRoot.Replace(
             $report | Should -Not -Match '(?m)^(Source updates|Destination updates|Configuration updates required):'
         }
 
-        It 'reports repositories without installations and excluded paths' {
+        It 'reports repositories without installations and excluded paths' -Tag 'pv-id:globalsync.discovery-unconfigured-control' {
             $one = Initialize-GlobalProject 'project one'
             $empty = Initialize-GlobalProject 'empty project'
             $excluded = Initialize-GlobalProject 'ignored\project'
