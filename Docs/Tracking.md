@@ -1137,6 +1137,38 @@ handover. No extra full-suite run solely to produce evidence, no
 implementation until PM consumes the assessment and consequential
 design receives required independent review.
 
+**Assessment completed (2027-01-01).** See
+[architectural assessment and ranked optimization roadmap](TestOptimizationAssessment.md),
+published at `52ffcd32` and based on exact source `4263d2a`.
+The original local checkpoint stopped at managed preflight/model mapping;
+a single clean-context Sol High Architect in ChatGPT recovered the
+read-only assessment. Local AgentAudit acceptance, independent review
+and attributable credits remain unverified; this is planning evidence,
+not an implementation or audit pass.
+
+- All 751 cases inventoried; 472 mapped to detailed requirement/control
+  groups and 279 coarsely mapped. No retirement is justified by current
+  evidence; defect-detection history and individual assertion overlap
+  remain unassessed. Preserve real transaction, recovery and identity.
+- Latest full run 1742.44 s vs PR baseline 2848.97 s (38.84% observed
+  reduction; hosted variance, not causal). Two same-tree baselines
+  differ by 409.87 s. Even removing both largest suites hypothetically
+  leaves 836.28 s. Serial under-10m remains unproven.
+- Ranked next: ordinary shared setup (44 ConfigurationSync / 32
+  Uninstall initial public installs), same-read-phase Git metadata
+  batching, catalog/manifest/path attribution, remaining legitimate
+  Journal setup, and pure output boundaries only on evidence.
+- PM priority: first matched serial ConfigurationSync setup/operation/
+  cleanup attribution for one ordinary transfer and one conflict or
+  injected rollback; use existing guarded durable fixture only if
+  supported and independently reviewed. Affected 69-case file and
+  distinct public installation control required. Scenario saving 11–33 s
+  for 44 eligible setups is not a measurement. Re-rank on evidence;
+  no blanket fixture rewrite, removal, or full rerun for discovery.
+- Existing verification/resource gates, project-owned outcome telemetry,
+  serial benchmarking, and separate concurrency reliability policy
+  remain in force. Implementation is a separate checkpoint.
+
 #### Next priority — telemetry-led optimization and test value
 
 Use the existing Windows baseline, not a new full-suite run solely for
